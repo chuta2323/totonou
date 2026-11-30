@@ -6,6 +6,7 @@ const HISTORY_WEIGHT_LIMIT = 4_000_000;
 let doc = {title: '無題', roots: [Tree.node('テーマ')]};
 let selected = null;
 let editingNode = false;
+let composingNode = false;
 let view = 'map';
 let zoom = 1;
 let folded = new Set();
@@ -133,20 +134,39 @@ function flush() {
   return true;
 }
 /** @brief 編集後の階層を検証する。
- * @param [in] action 変更操作 */
+ * @param [in] action 変更操作
+ * @retval true 変更成功
+ * @retval false 変更なし、または失敗 */
 function edit(action) {
-  if (!flush()) return;
+  if (!flush()) return false;
   const previous = snapshot();
-  try { if (action(Tree.find(doc.roots, selected)) === false) return; Tree.normalize(doc.roots, false); }
-  catch (err) { doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return; }
+  try {
+    if (action(Tree.find(doc.roots, selected)) === false) return false;
+    Tree.normalize(doc.roots, false);
+  } catch (err) {
+    doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return false;
+  }
   pushHistory(past, previous); future = [];
-  notify(''); render();
+  notify(''); render(); return true;
 }
 /** @brief 項目を選択する。
- * @param [in] id 項目ID */
+ * @param [in] id 項目ID
+ * @retval true 選択成功
+ * @retval false 未確定の入力が不正 */
 function selectNode(id) {
-  if (!flush() || selected === id) return;
-  editingNode = false; selected = id; render(false);
+  if (selected === id) return true;
+  if (!flush()) return false;
+  editingNode = false; selected = id; render(false); return true;
+}
+/** @brief マウス・キーボードでの項目操作は直接編集、タッチでは選択を優先する。
+ * @param [in] id 項目ID
+ * @param [in] event クリックイベント */
+function activateNode(id, event) {
+  if (!selectNode(id)) return;
+  if (event.pointerType === 'touch' || event.pointerType === 'pen') return;
+  if (event.detail === 0 || event.pointerType === 'mouse' || matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    if (!editingNode) { beginNodeEdit(); }
+  }
 }
 /** @brief 項目をアウトラインとして描画する。 */
 function renderOutline() {
@@ -160,7 +180,7 @@ function renderOutline() {
       const fold = document.createElement('button'); fold.className = 'fold'; fold.textContent = item.children.length ? (folded.has(item.id) ? '▸' : '▾') : '·'; fold.disabled = !item.children.length; fold.setAttribute('aria-label', '子項目の表示切替');
       fold.onclick = () => { if (!flush()) return; if (folded.has(item.id)) { folded.delete(item.id); } else { folded.add(item.id); } renderOutline(); if (selected && !selectedElement) { selected = null; editingNode = false; } render(false); };
       row.onclick = event => { if (event.target === row) { selectNode(item.id); } };
-      const label = document.createElement('button'); label.className = 'node-label'; label.textContent = item.text; label.onclick = () => selectNode(item.id); label.ondblclick = beginNodeEdit;
+      const label = document.createElement('button'); label.className = 'node-label'; label.textContent = item.text; label.onclick = event => activateNode(item.id, event);
       row.append(fold, label); fragment.append(row);
       if (!folded.has(item.id)) visit(item.children, depth + 1);
     }
@@ -185,7 +205,7 @@ function renderMap() {
   for (const n of layout.nodes) {
     const el = document.createElement(n.id ? 'button' : 'div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
     Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.textContent = n.lines.join('\n'); el.title = n.text;
-    if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } el.onclick = () => selectNode(n.id); el.ondblclick = beginNodeEdit; }
+    if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } el.onclick = event => activateNode(n.id, event); }
     fragment.append(el);
   }
   world.replaceChildren(fragment);
@@ -211,8 +231,8 @@ function switchView(next) { if (next === view || !flush()) return; view = next; 
 /** @brief 子または兄弟の項目を追加する。
  * @param [in] sibling 兄弟として追加するか */
 function add(sibling) {
-  edit(pos => { const item = Tree.node('新しい項目'); if (pos && sibling) { pos.siblings.splice(pos.index + 1, 0, item); } else if (pos) { pos.item.children.push(item); folded.delete(pos.item.id); } else { doc.roots.push(item); } selected = item.id; });
-  if (selectedElement) { selectedElement.scrollIntoView({block:'nearest', inline:'nearest'}); beginNodeEdit(); }
+  const added = edit(pos => { const item = Tree.node('新しい項目'); if (pos && sibling) { pos.siblings.splice(pos.index + 1, 0, item); } else if (pos) { pos.item.children.push(item); folded.delete(pos.item.id); } else { doc.roots.push(item); } selected = item.id; });
+  if (added && selectedElement) { selectedElement.scrollIntoView({block:'nearest', inline:'nearest'}); beginNodeEdit(); }
 }
 /** @brief 履歴からドキュメントを復元する。
  * @param [in] undo 元に戻す方向か */
@@ -243,7 +263,10 @@ async function copy(content) {
 }
 for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => switchView(tab.dataset.view);
 $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
-$('nodeText').oninput = refreshStatus; $('nodeText').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); finishNodeEdit(); } };
+$('nodeText').oninput = refreshStatus;
+$('nodeText').addEventListener('compositionstart', () => { composingNode = true; });
+$('nodeText').addEventListener('compositionend', () => { composingNode = false; });
+$('nodeText').addEventListener('keydown', handleNodeKey);
 $('applyNode').onclick = finishNodeEdit;
 $('editNode').onclick = beginNodeEdit;
 $('emptyAdd').onclick = () => add(false);
@@ -270,7 +293,7 @@ window.addEventListener('beforeunload', event => { if (dirty()) { event.preventD
 function syncContext() {
   const visible = view !== 'markdown' && Boolean(selectedElement);
   $('contextPanel').hidden = !visible;
-  $('contextActions').hidden = editingNode;
+  $('contextActions').hidden = editingNode && !matchMedia('(hover: hover) and (pointer: fine)').matches;
   $('nodeEditor').hidden = !editingNode;
   document.body.classList.toggle('context-open', visible);
   if (visible) { positionContext(); }
@@ -303,7 +326,22 @@ function positionContext() {
 /** @brief 選択項目を編集状態に切り替える。 */
 function beginNodeEdit() {
   if (!selectedElement || view === 'markdown') return;
-  editingNode = true; syncContext(); $('nodeText').focus(); $('nodeText').select();
+  editingNode = true; syncContext(); $('nodeText').focus({preventScroll:true}); $('nodeText').select();
+}
+/** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
+ * @param [in] event キーボードイベント */
+function handleNodeKey(event) {
+  if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
+  if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault(); add(false);
+  } else if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey || !matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      finishNodeEdit();
+    } else {
+      add(true);
+    }
+  }
 }
 /** @brief 入力を確定して操作パネルへ戻る。 */
 function finishNodeEdit() {
@@ -324,7 +362,16 @@ window.visualViewport?.addEventListener('resize', positionContext);
 window.visualViewport?.addEventListener('scroll', positionContext);
 for (const id of ['zoomIn', 'zoomOut', 'fit']) { $(id).addEventListener('click', () => requestAnimationFrame(positionContext)); }
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]') || view === 'markdown' || !selected) return;
+  if (event.defaultPrevented || composingNode || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')) return;
+  const target = event.target;
+  const textInput = target?.matches?.('input, textarea, select, [contenteditable="true"]');
+  if (!textInput && (event.ctrlKey || event.metaKey) && !event.altKey) {
+    const key = event.key.toLowerCase();
+    if (key === 'z' || key === 'y') {
+      event.preventDefault(); history(key === 'z' && !event.shiftKey); return;
+    }
+  }
+  if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();
   if (editingNode) {
     $('nodeText').value = selectedText; editingNode = false; syncContext(); refreshStatus(); $('editNode').focus({preventScroll:true});
