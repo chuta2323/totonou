@@ -55,4 +55,4 @@ MindmapとMarkdownは相互に切り替えられます。見出しは太枠、�
 
 [MIT License](LICENSE) — Copyright (c) 2026 chuta2323
 
-Ver.1.2.0
+Ver.1.2.1
