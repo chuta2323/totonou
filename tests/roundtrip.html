@@ -40,6 +40,24 @@ function run() {
     const md = '# Heading\n- **ちゃっぴー**\n\n- _em_\n'; const rich = Tree.parse(md,'markdown'); if (Tree.toMarkdown(rich)!==md || rich.roots[0].children[0].text!=='**ちゃっぴー**' || Tree.toMarkdown(Tree.parse(Tree.toJson(rich),'json'))!==md) throw Error('Markdown source retention');
     if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'lost'}]}),'json').warning)throw Error('No JSON warning');
     const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
+    const n = Tree.node;
+    const headingCases = [
+      {roots:[n('A',[n('B',[n('C',[n('D',[n('**E**')]),n('F')])])])], expected:'# A\n## B\n### C\n- D\n  - **E**\n- F\n'},
+      {roots:[n('A')], expected:'- A\n'},
+      {roots:[n('A',[n('B'),n('C',[n('D')])])], expected:'# A\n- B\n## C\n- D\n'},
+      {roots:[n('A',[n('B',[n('C')]),n('D'),n('E',[n('F')])])], expected:'# A\n- B\n  - C\n- D\n## E\n- F\n'},
+      {roots:[n('A',[n('B')]),n('C')], expected:'- A\n  - B\n- C\n'},
+      {roots:[n('A',[n('B')]),n('C',[n('D')])], expected:'# A\n- B\n# C\n- D\n'},
+      {roots:[], expected:''}
+    ];
+    for (const {roots, expected} of headingCases) {
+      const doc = {title:'test',roots};
+      const output = Tree.toMarkdown(doc);
+      if (output !== expected) throw Error('Heading output: '+output);
+      const restored = Tree.parse(output,'markdown','test.md');
+      if (Tree.toJson(restored) !== Tree.toJson(doc)) throw Error('Heading roundtrip: '+output);
+      tests += 2;
+    }
     // Layout uses the same rightward, ordered geometry for the map and SVG.
     for (const doc of cases) {
       const before = Tree.toJson(doc);

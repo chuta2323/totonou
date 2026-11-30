@@ -4,6 +4,7 @@ const Tree = (() => {
   const MAX_NODES = 3000;
   const MAX_DEPTH = 80;
   const MAX_LABEL = 300;
+  const MAX_HEADING_DEPTH = 3;
   let nextId = 0;
   /** @brief 新しい項目を生成する。
    * @param [in] text 項目名
@@ -110,21 +111,42 @@ const Tree = (() => {
   }
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
-   * @param [in] markdown 箇条書きの使用
+   * @param [in] markdown Markdown見出しと箇条書きを使用するか
    * @return テキスト */
   function toText(roots, markdown) {
     const lines = [];
     /** @brief 項目を順番に出力する。
      * @param [in] items 項目配列
-     * @param [in] depth 深さ */
-    function visit(items, depth) {
-      for (const item of items) {
-        lines.push(`${'  '.repeat(depth)}${markdown ? '- ' + escapeMarkdown(item.text) : item.text}`);
-        visit(item.children, depth + 1);
+     * @param [in] depth 実際の階層（ルートは1）
+     * @param [in] listDepth 箇条書きの深さ。-1は見出しを使用可能 */
+    function visit(items, depth, listDepth) {
+      // 見出し後の同階層の葉はMarkdownでは見出しの子になる。
+      // 最後の葉までを箇条書きにして、親子関係と順序を維持する。
+      let lastLeaf = -1;
+      if (markdown && listDepth === -1 && depth <= MAX_HEADING_DEPTH) {
+        for (let i = 0; i < items.length; i++) {
+          if (!items[i].children.length) {
+            lastLeaf = i;
+          }
+        }
+      }
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!markdown) {
+          lines.push('  '.repeat(depth - 1) + item.text);
+          visit(item.children, depth + 1, -1);
+        } else if (listDepth === -1 && depth <= MAX_HEADING_DEPTH && i > lastLeaf && item.children.length) {
+          lines.push('#'.repeat(depth) + ' ' + item.text);
+          visit(item.children, depth + 1, -1);
+        } else {
+          const indent = Math.max(0, listDepth);
+          lines.push('  '.repeat(indent) + '- ' + escapeMarkdown(item.text));
+          visit(item.children, depth + 1, indent + 1);
+        }
       }
     }
-    visit(roots, 0);
-    return lines.length ? `${lines.join('\n')}\n` : '';
+    visit(roots, 1, -1);
+    return lines.length ? lines.join('\n') + '\n' : '';
   }
   /** @brief XML内の特殊文字をエスケープする。
    * @param [in] value 文字列
