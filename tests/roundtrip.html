@@ -40,6 +40,21 @@ function run() {
     if(!Tree.parse('# Heading\n- child','markdown').warning)throw Error('No MD warning');
     if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'lost'}]}),'json').warning)throw Error('No JSON warning');
     const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
+    // Layout uses the same rightward, ordered geometry for the map and SVG.
+    for (const doc of cases) {
+      const before = Tree.toJson(doc);
+      const layout = Tree.layout(doc);
+      if (layout.nodes[0].x !== 40 || layout.edges.some(edge => edge.to.x <= edge.from.x || edge.side !== 1)) throw Error('Rightward layout');
+      if (layout.nodes.some(n => n.x < 0 || n.y < 0 || n.x + n.w > layout.width || n.y + n.h > layout.height)) throw Error('Layout bounds');
+      const levels = new Map();
+      for (const item of layout.nodes) {
+        const prev = levels.get(item.x);
+        if (prev && prev.y + prev.h > item.y) throw Error('Layout overlap or order');
+        levels.set(item.x, item);
+      }
+      if (Tree.toJson(doc) !== before) throw Error('Layout modified tree');
+      tests++;
+    }
     return {modelChecks:tests+5};
   
 }

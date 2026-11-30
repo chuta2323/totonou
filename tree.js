@@ -262,7 +262,7 @@ const Tree = (() => {
   function toJson(doc) {
     return JSON.stringify({schemaVersion: 1, title: doc.title, roots: doc.roots}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
-  /** @brief 項目を左右に展開し、重ならない座標を計算する。
+  /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
    * @return ノード、接続線、サイズ */
   function layout(doc) {
@@ -292,44 +292,27 @@ const Tree = (() => {
       return {item, lines, h, kids, childrenH, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
-    const left = [], right = [];
-    let leftH = 0, rightH = 0;
-    for (const child of center.kids) {
-      if (rightH <= leftH) { right.push(child); rightH += child.span + GAP_Y; }
-      else { left.push(child); leftH += child.span + GAP_Y; }
-    }
-    const totalH = Math.max(center.h, leftH - GAP_Y, rightH - GAP_Y);
-    /** @brief 部分木を左右どちらかに配置する。
+    const totalH = center.span;
+    /** @brief 部分木を右方向へ配置する。
      * @param [in] entry 部分木
      * @param [in] x 横位置
      * @param [in] y 中心縦位置
-     * @param [in] side 展開方向
      * @param [in] parent 親の配置 */
-    function place(entry, x, y, side, parent) {
+    function place(entry, x, y, parent) {
       const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent};
       nodes.push(current);
       if (parent) {
-        edges.push({from: parent, to: current, side});
+        edges.push({from: parent, to: current, side: 1});
       }
-      if (!parent) return;
       let top = y - entry.childrenH / 2;
       for (const child of entry.kids) {
-        place(child, x + side * (WIDTH + GAP_X), top + child.span / 2, side, current);
+        place(child, x + WIDTH + GAP_X, top + child.span / 2, current);
         top += child.span + GAP_Y;
       }
     }
-    place(center, 0, totalH / 2, 1, null);
-    for (const [items, side, span] of [[left, -1, leftH], [right, 1, rightH]]) {
-      let top = (totalH - span + GAP_Y) / 2;
-      for (const child of items) {
-        place(child, side * (WIDTH + GAP_X), top + child.span / 2, side, nodes[0]);
-        top += child.span + GAP_Y;
-      }
-    }
-    const minX = Math.min(...nodes.map(n => n.x));
-    const maxX = Math.max(...nodes.map(n => n.x + n.w));
-    for (const n of nodes) { n.x += PAD - minX; n.y += PAD; }
-    return {nodes, edges, width: maxX - minX + PAD * 2, height: totalH + PAD * 2};
+    place(center, PAD, PAD + totalH / 2, null);
+    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w), 0) + PAD;
+    return {nodes, edges, width, height: totalH + PAD * 2};
   }
   /** @brief 接続線のパスを生成する。
    * @param [in] edge 接続線
