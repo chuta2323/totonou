@@ -18,7 +18,7 @@ function run() {
     for(const doc of cases) {
       for(const [format,output] of [['markdown',Tree.toText(doc.roots,true)],['outline',Tree.toText(doc.roots,false)],['opml',Tree.toOpml(doc)],['mindmap',Tree.toMindmap(doc)],['json',Tree.toJson(doc)]]) {
         const restored=Tree.parse(output,format,doc.title+'.txt');
-        if(Tree.toJson(restored)!==Tree.toJson(doc))throw Error('Roundtrip '+format+' '+doc.title+'\n'+JSON.stringify(restored.roots.slice(0,2)));
+        if(restored.title!==doc.title || Tree.rootsKey(restored.roots)!==Tree.rootsKey(doc.roots))throw Error('Roundtrip '+format+' '+doc.title+'\n'+JSON.stringify(restored.roots.slice(0,2)));
         if(restored.warning) throw Error('Unexpected warning '+format+' '+restored.warning);
         tests++;
       }
@@ -27,7 +27,7 @@ function run() {
     const encode={markdown:d=>Tree.toText(d.roots,true),outline:d=>Tree.toText(d.roots,false),opml:Tree.toOpml,mindmap:Tree.toMindmap,json:Tree.toJson};
     for(const [a,exportA] of Object.entries(encode))for(const [b,exportB] of Object.entries(encode)){
       const d=cases[0], middle=Tree.parse(exportA(d),a,d.title+'.txt'), result=Tree.parse(exportB(middle),b,d.title+'.txt');
-      if(Tree.toJson(d)!==Tree.toJson(result))throw Error('Pair '+a+' '+b);tests++;
+      if(d.title!==result.title || Tree.rootsKey(d.roots)!==Tree.rootsKey(result.roots))throw Error('Pair '+a+' '+b);tests++;
     }
     for(const raw of ['```js\nx\n```','> quote','| a | b |','a | b\n---|---','<div>foo</div>','---','- ```','- > quote','    indented code']) {
       let rejected=false;try{Tree.parse(raw,'markdown')}catch{rejected=true}if(!rejected)throw Error('Accepted unsupported '+raw);tests++;
@@ -57,9 +57,22 @@ function run() {
       const output = Tree.toMarkdown(doc);
       if (output !== expected) throw Error('Heading output: '+output);
       const restored = Tree.parse(output,'markdown','test.md');
-      if (Tree.toJson(restored) !== Tree.toJson(doc)) throw Error('Heading roundtrip: '+output);
+      if (Tree.rootsKey(restored.roots) !== Tree.rootsKey(doc.roots)) throw Error('Heading roundtrip: '+output);
       tests += 2;
     }
+    const formatted = Tree.parse('# A\n- B\n## C\n- D\n','markdown');
+    if (Tree.headingPlan(formatted.roots).get(formatted.roots[0].children[1].id) !== 2) throw Error('Explicit heading');
+    delete formatted.markdownSource;
+    formatted.roots[0].children[1].text = 'C2';
+    if (Tree.toMarkdown(formatted) !== '# A\n- B\n## C2\n- D\n') throw Error('Heading retained');
+    if (Tree.toJson(Tree.parse(Tree.toJson(formatted),'json')) !== Tree.toJson(formatted)) throw Error('Format JSON');
+    const leaf = Tree.node('leaf');
+    const root = Tree.node('root',[leaf]);
+    leaf.format = Tree.toggleFormat([root],leaf.id);
+    if (leaf.format !== 'heading' || Tree.toText([root],true) !== '# root\n## leaf\n') throw Error('Toggle leaf heading');
+    leaf.format = Tree.toggleFormat([root],leaf.id);
+    if (leaf.format !== 'list' || Tree.toText([root],true) !== '# root\n- leaf\n') throw Error('Toggle list');
+    tests += 5;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

@@ -71,6 +71,21 @@ document.getElementById('app').addEventListener('load', () => {
     check(source.value === '- A\n  - **ちゃっぴー**', 'Markdown indent');
     source.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
     check(source.value === '- A\n- **ちゃっぴー**', 'Markdown outdent');
+    source.value = '# A\n- B\n## C\n';
+    d.getElementById('tab-map').click();
+    node = Array.from(d.querySelectorAll('.map-node[data-node-id]')).find(n => n.title === 'C');
+    check(node.classList.contains('heading'), 'Markdown heading thick border');
+    node.click();
+    const toggle = d.getElementById('toggleHeading');
+    check(toggle.getAttribute('aria-pressed') === 'true', 'Heading selected');
+    toggle.click();
+    node = Array.from(d.querySelectorAll('.map-node[data-node-id]')).find(n => n.title === 'C');
+    check(!node.classList.contains('heading'), 'Toggle to list');
+    toggle.click();
+    node = Array.from(d.querySelectorAll('.map-node[data-node-id]')).find(n => n.title === 'C');
+    check(node.classList.contains('heading'), 'Toggle back to heading');
+    d.getElementById('tab-markdown').click();
+    check(source.value === '# A\n- B\n## C\n', 'Both directions');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

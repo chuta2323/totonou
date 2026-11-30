@@ -290,7 +290,7 @@ function renderMap() {
   }
   fragment.append(svg);
   for (const n of layout.nodes) {
-    const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
+    const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
     Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.text;
     for (const [i, line] of n.styledLines.entries()) {
       if (i) {
@@ -359,6 +359,16 @@ $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
 $('applyNode').onclick = finishNodeEdit;
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
+$('toggleHeading').onclick = () => {
+  if (edit(pos => {
+    if (!pos) return false;
+    const format = Tree.toggleFormat(doc.roots, pos.item.id);
+    if (!format) return false;
+    pos.item.format = format;
+  })) {
+    focusSelectedNode();
+  }
+};
 $('remove').onclick = () => edit(pos => { if (!pos) return false; if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false; pos.siblings.splice(pos.index, 1); selected = null; editingNode = false; });
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
@@ -531,6 +541,11 @@ function syncContext() {
   const visible = view !== 'markdown' && Boolean(selectedElement) && (!editingNode || touch);
   $('contextPanel').hidden = !visible;
   $('contextActions').hidden = editingNode;
+  const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
+  const toggle = $('toggleHeading');
+  toggle.disabled = !selected || !Tree.toggleFormat(doc.roots, selected);
+  toggle.setAttribute('aria-pressed', String(heading));
+  toggle.title = toggle.disabled ? '親子関係を維持できないため見出しに変更できません' : heading ? '箇条書きに変更' : '見出しに変更';
   $('applyNode').hidden = !editingNode || !touch;
   document.body.classList.toggle('context-open', visible);
   if (visible) { positionContext(); }

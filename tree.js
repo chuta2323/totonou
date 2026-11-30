@@ -9,8 +9,15 @@ const Tree = (() => {
   /** @brief 新しい項目を生成する。
    * @param [in] text 項目名
    * @param [in] children 子項目
+   * @param [in] format 明示した書式（省略時は自動）
    * @return 項目 */
-  function node(text, children = []) { return {id: `n${++nextId}`, text, children}; }
+  function node(text, children = [], format) {
+    const item = {id: `n${++nextId}`, text, children};
+    if (format !== undefined) {
+      item.format = format;
+    }
+    return item;
+  }
   /** @brief 外部データを検証し新しいIDで正規化する。
    * @param [in] roots 外部の項目配列
    * @param [in] copy 新しいIDのコピーを作成するか
@@ -25,8 +32,9 @@ const Tree = (() => {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
       if (!item.text.trim() || item.text.length > MAX_LABEL || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字で入力してください。');
+      if (item.format !== undefined && !['heading', 'list'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (copy) {
-        return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)));
+        return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)), item.format);
       }
       for (const child of item.children) visit(child, depth + 1);
       return item;
@@ -86,7 +94,7 @@ const Tree = (() => {
       if (heading) {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
-        const item = node(heading[2].trim());
+        const item = node(heading[2].trim(), [], 'heading');
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
@@ -101,16 +109,66 @@ const Tree = (() => {
       if (markdown && !marker && indent >= 4) throw Error('インデント付きコード・複数行項目は変換対象外です。');
       if (markdown && !marker) {
         list = [];
-        (headings.at(-1)?.item.children ?? roots).push(node(body));
+        (headings.at(-1)?.item.children ?? roots).push(node(body, [], 'list'));
         continue;
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
       if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
-      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim());
+      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim(), [], markdown ? 'list' : undefined);
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
     }
     return normalize(roots, false);
+  }
+  /** @brief 階層を維持できる実際の見出しレベルを決定する。
+   * @param [in] roots 項目配列
+   * @param [in] override 切替の試算用のIDと書式
+   * @return IDごとの見出しレベル（0は箇条書き） */
+  function headingPlan(roots, override = null) {
+    const levels = new Map();
+    const formatOf = item => override?.id === item.id ? override.format : item.format;
+    /** @brief 兄弟の箇条書き接頭部と見出し接尾部を決める。
+     * @param [in] items 兄弟項目
+     * @param [in] depth 階層
+     * @param [in] allowed 見出しを許可するか */
+    function visit(items, depth, allowed) {
+      let firstHeading = items.length;
+      if (allowed && depth <= 6) {
+        let lastList = -1;
+        for (let i = 0; i < items.length; i++) {
+          if (formatOf(items[i]) === 'list') {
+            lastList = i;
+          }
+        }
+        const automatic = depth <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
+        for (let i = lastList + 1; i < items.length; i++) {
+          const format = formatOf(items[i]);
+          if (format === 'heading' || (format === undefined && automatic)) {
+            firstHeading = i;
+            break;
+          }
+        }
+      }
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i], heading = i >= firstHeading;
+        levels.set(item.id, heading ? depth : 0);
+        visit(item.children, depth + 1, heading);
+      }
+    }
+    visit(roots, 1, true);
+    return levels;
+  }
+  /** @brief 選択項目の実際の書式を反転できるか試算する。
+   * @param [in] roots 項目配列
+   * @param [in] id 選択ID
+   * @return 切替先の書式、またはnull */
+  function toggleFormat(roots, id) {
+    const current = headingPlan(roots);
+    if (!current.has(id)) return null;
+    const format = current.get(id) ? 'list' : 'heading';
+    const next = headingPlan(roots, {id, format});
+    if (format === 'heading' && !next.get(id)) return null;
+    return format;
   }
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
@@ -118,19 +176,18 @@ const Tree = (() => {
    * @return テキスト */
   function toText(roots, markdown) {
     const lines = [];
+    const levels = markdown ? headingPlan(roots) : null;
     /** @brief 項目を順番に出力する。
      * @param [in] items 項目配列
      * @param [in] depth 実際の階層（ルートは1）
      * @param [in] listDepth 箇条書きの深さ。-1は見出しを使用可能 */
     function visit(items, depth, listDepth) {
-      // 兄弟全体が章立て可能な場合だけ見出しを使う。
-      const useHeadings = markdown && listDepth === -1 && depth <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
       for (const item of items) {
         if (!markdown) {
           lines.push('  '.repeat(depth - 1) + item.text);
           visit(item.children, depth + 1, -1);
-        } else if (useHeadings) {
-          lines.push('#'.repeat(depth) + ' ' + item.text);
+        } else if (levels.get(item.id)) {
+          lines.push('#'.repeat(levels.get(item.id)) + ' ' + item.text);
           visit(item.children, depth + 1, -1);
         } else {
           const indent = Math.max(0, listDepth);
@@ -256,14 +313,30 @@ const Tree = (() => {
       if (data?.schemaVersion !== 1 || typeof data.title !== 'string') throw Error('totonou JSON v1ではありません。');
       const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
       if (data.markdownSource !== undefined) {
-        if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000 || rootsKey(parseText(data.markdownSource, true)) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
+        if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000) throw Error('Markdown原文が正しくありません。');
+        const parsed = parseText(data.markdownSource, true);
+        if (rootsKey(parsed) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
+        // 旧JSONには書式がないため、保持された原文から補う。
+        const pairs = result.roots.map((item, i) => [item, parsed[i]]);
+        while (pairs.length) {
+          const [item, sourceItem] = pairs.pop();
+          if (item.format === undefined) {
+            item.format = sourceItem.format;
+          }
+          item.children.forEach((child, i) => pairs.push([child, sourceItem.children[i]]));
+        }
+        const levels = headingPlan(result.roots);
+        const sourceLevels = headingPlan(parsed);
+        const actual = [...levels.values()].map(Boolean);
+        const expected = [...sourceLevels.values()].map(Boolean);
+        if (actual.some((value, i) => value !== expected[i])) throw Error('Markdown原文と書式が一致しません。');
         result.markdownSource = data.markdownSource;
       }
       const stack = [...data.roots];
       let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource'].includes(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
-        ignored = Object.keys(item).some(key => !['id', 'text', 'children'].includes(key));
+        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format'].includes(key));
         stack.push(...item.children);
       }
       if (ignored) {
@@ -285,11 +358,11 @@ const Tree = (() => {
     }
     return result;
   }
-  /** @brief IDを除いた階層の同一性を判定するためのキーを生成する。
+  /** @brief IDと書式を除いた階層の同一性を判定するキーを生成する。
    * @param [in] roots 項目配列
    * @return 階層のキー */
   function rootsKey(roots) {
-    return JSON.stringify(roots, (key, value) => key === 'id' ? undefined : value);
+    return JSON.stringify(roots, (key, value) => ['id', 'format'].includes(key) ? undefined : value);
   }
   /** @brief 原文が保持されていればそのまま出力する。
    * @param [in] doc ドキュメント
@@ -340,6 +413,7 @@ const Tree = (() => {
   function layout(doc) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [];
+    const levels = headingPlan(doc.roots);
     const root = doc.roots.length === 1 ? doc.roots[0] : {id: null, text: doc.title, children: doc.roots};
     /** @brief 装飾を保持して表示文字列を折り返す。
      * @param [in] runs 装飾付き文字列
@@ -387,7 +461,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent};
+      const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -424,7 +498,7 @@ const Tree = (() => {
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
-    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
+    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
@@ -434,6 +508,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
