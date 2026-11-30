@@ -22,8 +22,6 @@ let selectedElement = null;
 let selectedText = '';
 let mdBase = '';
 const PREVIEW_DELAY_MS = 180;
-let previewEnabled = false;
-let markdownAutoHeight = false;
 let markdownHeightFrame = null;
 let previewTimer = null;
 let previewSource = null;
@@ -366,8 +364,6 @@ $('mdIndent').onclick = () => applyMarkdownCommand('indent');
 $('mdOutdent').onclick = () => applyMarkdownCommand('outdent');
 $('mdUp').onclick = () => applyMarkdownCommand('up');
 $('mdDown').onclick = () => applyMarkdownCommand('down');
-$('mdTogglePreview').onclick = () => setPreviewEnabled(!previewEnabled);
-$('mdAutoHeight').onclick = () => setMarkdownAutoHeight(!markdownAutoHeight);
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
@@ -423,7 +419,7 @@ function cancelPreview() {
 /** @brief 現在のソースを描画する。モード外・同じソースでは処理しない。 */
 function updatePreview() {
   cancelPreview();
-  if (view !== 'markdown' || !previewEnabled) return;
+  if (view !== 'markdown') return;
   const source = $('markdownText').value;
   if (source === previewSource) return;
   Preview.render($('markdownPreview'), source);
@@ -432,28 +428,18 @@ function updatePreview() {
 /** @brief 入力停止後のみプレビューを更新する。 */
 function schedulePreview() {
   cancelPreview();
-  if (view !== 'markdown' || !previewEnabled) return;
+  if (view !== 'markdown') return;
   previewTimer = setTimeout(updatePreview, PREVIEW_DELAY_MS);
 }
-/** @brief プレビューの表示状態を反映する。ソースは常時表示する。 */
+/** @brief Markdown表示中はプレビューとソースの高さを更新する。 */
 function syncMarkdownPreview() {
   cancelPreview();
   if (view !== 'markdown') {
     cancelMarkdownHeight();
     return;
   }
-  $('markdownWorkspace').dataset.layout = previewEnabled ? 'split' : 'source';
-  $('markdownPreview').hidden = !previewEnabled;
-  $('mdTogglePreview').setAttribute('aria-pressed', String(previewEnabled));
-  $('mdTogglePreview').title = previewEnabled ? 'プレビューを非表示' : 'プレビューを表示';
   updatePreview();
   scheduleMarkdownHeight();
-}
-/** @brief プレビューのON/OFFを切り替える。
- * @param [in] enabled プレビューを表示するか */
-function setPreviewEnabled(enabled) {
-  previewEnabled = enabled;
-  syncMarkdownPreview();
 }
 /** @brief 予約済みの高さ計算をキャンセルする。 */
 function cancelMarkdownHeight() {
@@ -466,26 +452,19 @@ function cancelMarkdownHeight() {
 function resizeMarkdownSource() {
   markdownHeightFrame = null;
   const source = $('markdownText');
-  if (view !== 'markdown' || !markdownAutoHeight || source.hidden) return;
+  if (view !== 'markdown') return;
+  source.style.minHeight = '0px';
   source.style.height = '0px';
   const border = source.offsetHeight - source.clientHeight;
-  source.style.height = (source.scrollHeight + border) + 'px';
+  const height = Math.max(120, source.scrollHeight + border);
+  source.style.height = '';
+  source.style.minHeight = height + 'px';
 }
 /** @brief 描画フレーム単位で高さ計算をまとめる。 */
 function scheduleMarkdownHeight() {
   cancelMarkdownHeight();
-  if (view !== 'markdown' || !markdownAutoHeight || $('markdownText').hidden) return;
+  if (view !== 'markdown') return;
   markdownHeightFrame = requestAnimationFrame(resizeMarkdownSource);
-}
-/** @brief 固定表示と自動全体表示を切り替える。
- * @param [in] enabled 自動全体表示を有効にするか */
-function setMarkdownAutoHeight(enabled) {
-  markdownAutoHeight = enabled;
-  $('markdownWorkspace').dataset.autoHeight = String(enabled);
-  $('mdAutoHeight').setAttribute('aria-pressed', String(enabled));
-  $('mdAutoHeight').title = enabled ? '固定表示に戻す' : '内容に合わせて高さを自動調整';
-  $('markdownText').style.height = '';
-  scheduleMarkdownHeight();
 }
 /** @brief ノードの編集状態を解除し、通常表示に戻す。 */
 function detachNodeEditor() {
