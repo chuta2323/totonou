@@ -32,7 +32,7 @@ function run() {
     for(const raw of ['```js\nx\n```','> quote','| a | b |','a | b\n---|---','<div>foo</div>','---','- ```','- > quote','    indented code']) {
       let rejected=false;try{Tree.parse(raw,'markdown')}catch{rejected=true}if(!rejected)throw Error('Accepted unsupported '+raw);tests++;
     }
-    for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\nline']) {
+    for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\rline']) {
       let rejected=false;try{Tree.normalize([{text:raw,children:[]}])}catch{rejected=true}if(!rejected)throw Error('Accepted invalid label');tests++;
     }
     if(!Tree.parse('<opml><body><outline text="abc" _note="loss"/></body></opml>','opml').warning)throw Error('No OPML warning');
@@ -73,6 +73,15 @@ function run() {
     leaf.format = Tree.toggleFormat([root],leaf.id);
     if (leaf.format !== 'list' || Tree.toText([root],true) !== '# root\n- leaf\n') throw Error('Toggle list');
     tests += 5;
+    const multiline = {title:'multi',roots:[n('題名\n補足',[n('**太字**\n\n次の行'),n('literal <br>\nbackslash\\\nend')]),n('<br>を文字で保持')]};
+    for (const [format,output] of Object.entries(encode).map(([format,fn])=>[format,fn(multiline)])) {
+      if (Tree.rootsKey(Tree.parse(output,format,'multi.txt').roots) !== Tree.rootsKey(multiline.roots)) throw Error('Multiline roundtrip: '+format);
+      tests++;
+    }
+    const multilineLayout = Tree.layout(multiline);
+    if (multilineLayout.nodes.find(x=>x.text==='**太字**\n\n次の行').lines.join('|') !== '太字||次の行') throw Error('Multiline layout');
+    if (!Tree.toOpml(multiline).includes('&#10;') || !Tree.toMindmap(multiline).includes('&#10;')) throw Error('XML newline encoding');
+    tests += 2;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

@@ -3,7 +3,7 @@
 const Preview = (() => {
   const MAX_SOURCE_LENGTH = 3_000_000;
   const MAX_LINES = 3000;
-  const MAX_LINE_LENGTH = 1200;
+  const MAX_LINE_LENGTH = 1800;
 
   /** @brief 装飾付き文字列を安全なDOMへ追加する。
    * @param [in,out] parent 出力先
@@ -65,7 +65,7 @@ const Preview = (() => {
       if (heading || !item) {
         stack.length = 0;
         const element = document.createElement(heading ? 'h' + heading[1].length : 'p');
-        appendInline(element, heading ? heading[2] : raw.trim());
+        appendInline(element, Tree.decodeBreaks(heading ? heading[2] : raw.trim()));
         fragment.append(element);
         continue;
       }
@@ -88,7 +88,7 @@ const Preview = (() => {
         stack.push(frame);
       }
       const li = document.createElement('li');
-      appendInline(li, item[3]);
+      appendInline(li, Tree.decodeListLabel(item[3]));
       frame.list.append(li);
       frame.last = li;
     }

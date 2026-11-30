@@ -52,7 +52,7 @@ function dirty() { return contentKey !== saved || pending(); }
 /** @brief 未確定の入力があるか判定する。
  * @return 未確定の入力の有無 */
 function pending() {
-  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : editingLabel !== null && editingLabel.textContent !== selectedText);
+  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : editingLabel !== null && nodeEditorText() !== selectedText);
 }
 /** @brief 操作結果を表示する。
  * @param [in] message メッセージ
@@ -120,7 +120,7 @@ function flush() {
   try { title = Tree.validateTitle($('docTitle').value); }
   catch (err) { notify(err.message, true); return false; }
   const pos = Tree.find(doc.roots, selected);
-  const label = (editingLabel?.textContent ?? selectedText).trim();
+  const label = nodeEditorText().trim();
   if (view !== 'markdown' && pos) {
     try { Tree.normalize([{text: label, children: []}], false); }
     catch (err) {
@@ -236,14 +236,14 @@ function bindNodeInteraction(element, id) {
     }
   });
   element.addEventListener('beforeinput', event => {
-    if (editingLabel === element && ['insertParagraph', 'insertLineBreak', 'insertFromDrop'].includes(event.inputType)) {
+    if (editingLabel === element && ['insertParagraph', 'insertFromDrop'].includes(event.inputType)) {
       event.preventDefault();
     }
   });
   element.addEventListener('paste', event => {
     if (editingLabel !== element) return;
     event.preventDefault();
-    const text = event.clipboardData?.getData('text/plain').replace(/[\r\n]+/g, ' ') ?? '';
+    const text = event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n') ?? '';
     if (text) {
       document.execCommand('insertText', false, text);
     }
@@ -527,7 +527,7 @@ function attachNodeEditor() {
   label.textContent = selectedText;
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
-  label.setAttribute('aria-multiline', 'false');
+  label.setAttribute('aria-multiline', 'true');
   label.classList.add('inline-node-editor');
 }
 /** @brief 選択項目に応じて操作パネルを表示する。 */
@@ -595,12 +595,38 @@ function beginNodeEdit(selectAll = true) {
   selection.removeAllRanges();
   selection.addRange(range);
 }
+/** @brief 編集DOMの改行を含むプレーンテキストを取得する。
+ * @return ノードの編集中テキスト */
+function nodeEditorText() {
+  return editingLabel ? (editingLabel.innerText ?? editingLabel.textContent).replace(/\r\n?/g, '\n') : selectedText;
+}
+/** @brief 選択位置に改行を挿入する。通常はブラウザのUndo履歴を利用する。 */
+function insertNodeBreak() {
+  if (!editingLabel) return;
+  if (!document.execCommand('insertLineBreak', false, null)) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!editingLabel.contains(range.commonAncestorContainer)) return;
+    range.deleteContents();
+    const line = document.createTextNode('\n');
+    range.insertNode(line);
+    range.setStartAfter(line);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  refreshStatus();
+}
 /** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
   if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
+  } else if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    insertNodeBreak();
   } else if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey || !matchMedia('(hover: hover) and (pointer: fine)').matches) {

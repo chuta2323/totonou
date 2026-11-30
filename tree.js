@@ -31,7 +31,7 @@ const Tree = (() => {
     function visit(item, depth) {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
-      if (!item.text.trim() || item.text.length > MAX_LABEL || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字で入力してください。');
+      if (!item.text.trim() || item.text.length > MAX_LABEL || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1〜300文字で入力してください。');
       if (item.format !== undefined && !['heading', 'list'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (copy) {
         return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)), item.format);
@@ -77,11 +77,45 @@ const Tree = (() => {
   function unescapeMarkdown(text) {
     return text.startsWith('\\') && unsupportedBlock(text.replace(/^\\+/, '')) ? text.slice(1) : text;
   }
+  /** @brief ノード内の改行を1行のテキストへ可逆に変換する。
+   * @param [in] text ノードの文字列
+   * @return 改行を<br>に置換した文字列 */
+  function encodeBreaks(text) {
+    return text.replace(/\\*(?:<br>|\n)/g, match => {
+      const literal = match.endsWith('<br>');
+      const slashes = match.length - (literal ? 4 : 1);
+      return '\\'.repeat(slashes * 2 + (literal ? 1 : 0)) + '<br>';
+    });
+  }
+  /** @brief 改行記号を復元する。奇数個の直前のバックスラッシュはリテラル指定。
+   * @param [in] text 符号化されたノード文字列
+   * @return 復元した文字列 */
+  function decodeBreaks(text) {
+    return text.replace(/\\*<br>/g, match => {
+      const slashes = match.length - 4;
+      return '\\'.repeat(Math.floor(slashes / 2)) + (slashes % 2 ? '<br>' : '\n');
+    });
+  }
+  /** @brief 箇条書きのブロックエスケープと改行記号を復元する。
+   * @param [in] text 項目文字列
+   * @return 復元した文字列 */
+  function decodeListLabel(text) {
+    return decodeBreaks(/^\\*<br>/.test(text) ? text : unescapeMarkdown(text));
+  }
+  /** @brief 箇条書き用の1行表現を生成する。
+   * @param [in] text 項目文字列
+   * @return 符号化された文字列 */
+  function encodeListLabel(text) {
+    const encoded = encodeBreaks(text);
+    return /^\\*<br>/.test(encoded) ? encoded : escapeMarkdown(encoded);
+  }
   /** @brief テキストの階層を解釈する。
    * @param [in] source テキスト
    * @param [in] markdown Markdownとして解釈するか
+   * @param [in] breaks 改行記号を解釈するか（旧JSONの照合時はfalse）
    * @return 項目配列 */
-  function parseText(source, markdown) {
+  function parseText(source, markdown, breaks = true) {
+    const decode = breaks ? decodeBreaks : text => text;
     const roots = [];
     const headings = [];
     let list = [];
@@ -94,7 +128,7 @@ const Tree = (() => {
       if (heading) {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
-        const item = node(heading[2].trim(), [], 'heading');
+        const item = node(decode(heading[2]).trim(), [], 'heading');
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
@@ -109,12 +143,13 @@ const Tree = (() => {
       if (markdown && !marker && indent >= 4) throw Error('インデント付きコード・複数行項目は変換対象外です。');
       if (markdown && !marker) {
         list = [];
-        (headings.at(-1)?.item.children ?? roots).push(node(body, [], 'list'));
+        (headings.at(-1)?.item.children ?? roots).push(node(decode(body).trim(), [], 'list'));
         continue;
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
       if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
-      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim(), [], markdown ? 'list' : undefined);
+      const label = markdown ? (breaks ? decodeListLabel(marker[1]) : unescapeMarkdown(marker[1])) : decode(body);
+      const item = node(label.trim(), [], markdown ? 'list' : undefined);
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
     }
@@ -184,14 +219,14 @@ const Tree = (() => {
     function visit(items, depth, listDepth) {
       for (const item of items) {
         if (!markdown) {
-          lines.push('  '.repeat(depth - 1) + item.text);
+          lines.push('  '.repeat(depth - 1) + encodeBreaks(item.text));
           visit(item.children, depth + 1, -1);
         } else if (levels.get(item.id)) {
-          lines.push('#'.repeat(levels.get(item.id)) + ' ' + item.text);
+          lines.push('#'.repeat(levels.get(item.id)) + ' ' + encodeBreaks(item.text));
           visit(item.children, depth + 1, -1);
         } else {
           const indent = Math.max(0, listDepth);
-          lines.push('  '.repeat(indent) + '- ' + escapeMarkdown(item.text));
+          lines.push('  '.repeat(indent) + '- ' + encodeListLabel(item.text));
           visit(item.children, depth + 1, indent + 1);
         }
       }
@@ -202,7 +237,7 @@ const Tree = (() => {
   /** @brief XML内の特殊文字をエスケープする。
    * @param [in] value 文字列
    * @return XML用文字列 */
-  function xml(value) { return String(value).replace(/[&<>"'\t]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;', '\t':'&#9;'}[char])); }
+  function xml(value) { return String(value).replace(/[&<>"'\t\n]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;', '\t':'&#9;', '\n':'&#10;'}[char])); }
   /** @brief OPMLを読み込む。
    * @param [in] source XML文字列
    * @return ドキュメント */
@@ -314,8 +349,18 @@ const Tree = (() => {
       const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
       if (data.markdownSource !== undefined) {
         if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000) throw Error('Markdown原文が正しくありません。');
-        const parsed = parseText(data.markdownSource, true);
-        if (rootsKey(parsed) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
+        let parsed;
+        let legacySource = false;
+        try {
+          parsed = parseText(data.markdownSource, true);
+        } catch {
+          // 旧版のリテラル改行記号を含む原文は後で照合する。
+        }
+        if (!parsed || rootsKey(parsed) !== rootsKey(result.roots)) {
+          parsed = parseText(data.markdownSource, true, false);
+          if (rootsKey(parsed) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
+          legacySource = true;
+        }
         // 旧JSONには書式がないため、保持された原文から補う。
         const pairs = result.roots.map((item, i) => [item, parsed[i]]);
         while (pairs.length) {
@@ -330,7 +375,11 @@ const Tree = (() => {
         const actual = [...levels.values()].map(Boolean);
         const expected = [...sourceLevels.values()].map(Boolean);
         if (actual.some((value, i) => value !== expected[i])) throw Error('Markdown原文と書式が一致しません。');
-        result.markdownSource = data.markdownSource;
+        if (legacySource) {
+          result.warning = '旧版の改行記号を文字として保持するため、Markdownの表記を再構成しました。';
+        } else {
+          result.markdownSource = data.markdownSource;
+        }
       }
       const stack = [...data.roots];
       let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource'].includes(key));
@@ -340,7 +389,7 @@ const Tree = (() => {
         stack.push(...item.children);
       }
       if (ignored) {
-        result.warning = 'JSONの補助情報は保持しません。';
+        result.warning = [result.warning, 'JSONの補助情報は保持しません。'].filter(Boolean).join('\n');
       }
       return result;
     }
@@ -425,13 +474,14 @@ const Tree = (() => {
         let segment = '';
         for (const char of run.text) {
           const w = char.codePointAt(0) > 255 ? 2 : 1;
-          if (width + w > 20) {
+          if (char === '\n' || width + w > 20) {
             if (segment) {
               lines.at(-1).push({...run, text:segment});
             }
             lines.push([]);
             segment = '';
             width = 0;
+            if (char === '\n') continue;
           }
           segment += char;
           width += w;
@@ -498,7 +548,7 @@ const Tree = (() => {
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
-    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
+    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5 + i * 20}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
@@ -508,6 +558,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, decodeBreaks, decodeListLabel, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
