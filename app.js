@@ -7,7 +7,7 @@ let doc = {title: '無題', roots: [Tree.node('テーマ')]};
 let selected = null;
 let editingNode = false;
 let editingLabel = null;
-let originalDisplayText = '';
+let originalDisplayNodes = [];
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
 const DOUBLE_TAP_DISTANCE = 24;
@@ -289,7 +289,13 @@ function renderMap() {
   fragment.append(svg);
   for (const n of layout.nodes) {
     const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
-    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.textContent = n.lines.join('\n'); el.title = n.text;
+    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.text;
+    for (const [i, line] of n.styledLines.entries()) {
+      if (i) {
+        el.append(document.createTextNode('\n'));
+      }
+      Preview.appendRuns(el, line, false);
+    }
     if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } bindNodeInteraction(el, n.id); }
     fragment.append(el);
   }
@@ -488,7 +494,8 @@ function detachNodeEditor() {
   editingLabel.removeAttribute('aria-multiline');
   editingLabel.setAttribute('role', 'button');
   editingLabel.classList.remove('inline-node-editor');
-  editingLabel.textContent = originalDisplayText;
+  editingLabel.replaceChildren(...originalDisplayNodes);
+  originalDisplayNodes = [];
   editingLabel = null;
   composingNode = false;
 }
@@ -498,7 +505,7 @@ function attachNodeEditor() {
   if (!label || editingLabel === label) return;
   detachNodeEditor();
   editingLabel = label;
-  originalDisplayText = label.textContent;
+  originalDisplayNodes = Array.from(label.childNodes);
   label.textContent = selectedText;
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');

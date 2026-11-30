@@ -5,41 +5,42 @@ const Preview = (() => {
   const MAX_LINES = 3000;
   const MAX_LINE_LENGTH = 1200;
 
-  /** @brief 対応するインライン記法をDOMへ追加する。HTML・画像は実行しない。
+  /** @brief 装飾付き文字列を安全なDOMへ追加する。
    * @param [in,out] parent 出力先
-   * @param [in] source 1行のMarkdown */
-  function appendInline(parent, source) {
-    const pattern = /\\([!-/:-@\[-\x60{-~])|\x60([^\x60]+)\x60|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|!?\[([^\]]+)\]\(([^()\s]+)\)/g;
-    let end = 0;
-    for (const match of source.matchAll(pattern)) {
-      if (match.index > end) {
-        parent.append(document.createTextNode(source.slice(end, match.index)));
+   * @param [in] runs 装飾付き文字列
+   * @param [in] interactive リンクをクリック可能にするか */
+  function appendRuns(parent, runs, interactive = true) {
+    for (const run of runs) {
+      if (run.kind === 'text') {
+        parent.append(document.createTextNode(run.text));
+        continue;
       }
-      const [raw, escaped, code, bold, boldAlt, italic, italicAlt, label, url] = match;
-      if (escaped !== undefined) {
-        parent.append(document.createTextNode(escaped));
-      } else if (url !== undefined) {
-        if (!raw.startsWith('!') && /^(?:https?:\/\/|mailto:)/i.test(url)) {
-          const link = document.createElement('a');
-          link.href = url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = label;
-          parent.append(link);
+      const tag = {code:'code', bold:'strong', italic:'em', boldItalic:'strong', strike:'del', link:interactive ? 'a' : 'span'}[run.kind];
+      const element = document.createElement(tag);
+      if (run.kind === 'link') {
+        if (interactive) {
+          element.href = run.url;
+          element.target = '_blank';
+          element.rel = 'noopener noreferrer';
         } else {
-          parent.append(document.createTextNode(raw));
+          element.className = 'node-link';
         }
-      } else {
-        const tag = code !== undefined ? 'code' : bold !== undefined || boldAlt !== undefined ? 'strong' : 'em';
-        const element = document.createElement(tag);
-        element.textContent = code ?? bold ?? boldAlt ?? italic ?? italicAlt;
-        parent.append(element);
       }
-      end = match.index + raw.length;
+      if (run.kind === 'boldItalic') {
+        const emphasis = document.createElement('em');
+        emphasis.textContent = run.text;
+        element.append(emphasis);
+      } else {
+        element.textContent = run.text;
+      }
+      parent.append(element);
     }
-    if (end < source.length) {
-      parent.append(document.createTextNode(source.slice(end)));
-    }
+  }
+  /** @brief インラインMarkdownをDOMへ追加する。
+   * @param [in,out] parent 出力先
+   * @param [in] source Markdown文字列 */
+  function appendInline(parent, source) {
+    appendRuns(parent, Tree.inlineRuns(source));
   }
 
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
@@ -93,5 +94,5 @@ const Preview = (() => {
     }
     target.replaceChildren(fragment);
   }
-  return {render};
+  return {render, appendRuns};
 })();

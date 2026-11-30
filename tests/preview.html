@@ -2,6 +2,7 @@
 <html lang="ja">
 <head><meta charset="utf-8"><title>totonou. preview tests</title></head>
 <body><h1>Preview tests</h1><pre id="result">Running…</pre><div id="output"></div>
+<script src="../tree.js"></script>
 <script src="../preview.js"></script>
 <script>
 /** @file @brief Markdownプレビューの描画と安全性を検証する。 */
@@ -28,6 +29,9 @@ function run() {
   check(!target.querySelector('img, script, a, em'), 'no unsafe elements');
   check(target.textContent.includes('*literal*'), 'escaped text');
   check(target.textContent.includes('javascript:alert'), 'unsafe link as text');
+  Preview.render(target, '- ***both***\n- ~~strike~~');
+  check(target.querySelector('strong > em')?.textContent === 'both', 'bold italic');
+  check(target.querySelector('del')?.textContent === 'strike', 'strikethrough');
   Preview.render(target, 'x'.repeat(1201));
   check(target.textContent.includes('表示上限'), 'line limit');
   Preview.render(target, Array(3001).fill('- item').join('\n'));

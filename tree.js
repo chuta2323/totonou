@@ -300,6 +300,37 @@ const Tree = (() => {
   function toJson(doc) {
     return JSON.stringify({schemaVersion: 1, title: doc.title, roots: doc.roots, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
+  /** @brief 両モード共通のインラインMarkdownを装飾付き文字列へ分解する。
+   * @param [in] source Markdown文字列
+   * @return 装飾付き文字列の配列 */
+  function inlineRuns(source) {
+    const pattern = /\\([!-/:-@\[-\x60{-~])|\x60([^\x60]+)\x60|\*\*\*([^*]+)\*\*\*|___([^_]+)___|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_|!?\[([^\]]+)\]\(([^()\s]+)\)/g;
+    const runs = [];
+    let end = 0;
+    for (const match of source.matchAll(pattern)) {
+      if (match.index > end) {
+        runs.push({kind:'text', text:source.slice(end, match.index)});
+      }
+      const [raw, escaped, code, both, bothAlt, bold, boldAlt, strike, italic, italicAlt, label, url] = match;
+      if (escaped !== undefined) {
+        runs.push({kind:'text', text:escaped});
+      } else if (url !== undefined) {
+        if (!raw.startsWith('!') && /^(?:https?:\/\/|mailto:)/i.test(url)) {
+          runs.push({kind:'link', text:label, url});
+        } else {
+          runs.push({kind:'text', text:raw});
+        }
+      } else {
+        const kind = code !== undefined ? 'code' : both !== undefined || bothAlt !== undefined ? 'boldItalic' : bold !== undefined || boldAlt !== undefined ? 'bold' : strike !== undefined ? 'strike' : 'italic';
+        runs.push({kind, text:code ?? both ?? bothAlt ?? bold ?? boldAlt ?? strike ?? italic ?? italicAlt});
+      }
+      end = match.index + raw.length;
+    }
+    if (end < source.length) {
+      runs.push({kind:'text', text:source.slice(end)});
+    }
+    return runs;
+  }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
    * @return ノード、接続線、サイズ */
@@ -307,27 +338,43 @@ const Tree = (() => {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [];
     const root = doc.roots.length === 1 ? doc.roots[0] : {id: null, text: doc.title, children: doc.roots};
-    /** @brief 表示用の折り返しを計算する。
-     * @param [in] text 項目名
-     * @return 行配列 */
-    function linesOf(text) {
-      const lines = []; let line = '', width = 0;
-      for (const char of text) {
-        const w = char.codePointAt(0) > 255 ? 2 : 1;
-        if (width + w > 20) { lines.push(line); line = ''; width = 0; }
-        line += char; width += w;
+    /** @brief 装飾を保持して表示文字列を折り返す。
+     * @param [in] runs 装飾付き文字列
+     * @return 装飾付き行配列 */
+    function linesOf(runs) {
+      const lines = [[]];
+      let width = 0;
+      for (const run of runs) {
+        let segment = '';
+        for (const char of run.text) {
+          const w = char.codePointAt(0) > 255 ? 2 : 1;
+          if (width + w > 20) {
+            if (segment) {
+              lines.at(-1).push({...run, text:segment});
+            }
+            lines.push([]);
+            segment = '';
+            width = 0;
+          }
+          segment += char;
+          width += w;
+        }
+        if (segment) {
+          lines.at(-1).push({...run, text:segment});
+        }
       }
-      lines.push(line);
       return lines;
     }
     /** @brief 部分木の高さを計算する。
      * @param [in] item 項目
      * @return 配置用部分木 */
     function measure(item) {
-      const lines = linesOf(item.text), h = Math.max(48, 24 + lines.length * 20);
+      const styledLines = linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
+      const lines = styledLines.map(line => line.map(run => run.text).join(''));
+      const h = Math.max(48, 24 + lines.length * 20);
       const kids = item.children.map(measure);
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, lines, h, kids, childrenH, span: Math.max(h, childrenH)};
+      return {item, lines, styledLines, h, kids, childrenH, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -337,7 +384,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent};
+      const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -361,13 +408,20 @@ const Tree = (() => {
     const y1 = from.y + from.h / 2, y2 = to.y + to.h / 2, mid = (x1 + x2) / 2;
     return `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`;
   }
+  /** @brief 装飾付き文字列を安全なSVGテキストに変換する。
+   * @param [in] run 装飾付き文字列
+   * @return SVG文字列 */
+  function svgInline(run) {
+    const attrs = {text:'', bold:' font-weight="bold"', italic:' font-style="italic"', boldItalic:' font-weight="bold" font-style="italic"', strike:' text-decoration="line-through"', code:' font-family="monospace"', link:' text-decoration="underline"'}[run.kind];
+    return '<tspan' + attrs + '>' + xml(run.text) + '</tspan>';
+  }
   /** @brief マップを独立したSVG画像として出力する。
    * @param [in] doc ドキュメント
    * @return SVG文字列 */
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.map(edge => `<path d="${edgePath(edge)}" fill="none" stroke="#A49B8B" stroke-width="2"/>`).join('');
-    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="sans-serif" font-size="14" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.lines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${xml(line)}</tspan>`).join('')}</text></g>`).join('');
+    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
@@ -377,6 +431,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, toOpml, toMindmap, toJson, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

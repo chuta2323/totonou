@@ -60,6 +60,12 @@ function run() {
       if (Tree.toJson(restored) !== Tree.toJson(doc)) throw Error('Heading roundtrip: '+output);
       tests += 2;
     }
+    const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
+    const styled = Tree.layout(styledDoc).nodes[0];
+    if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');
+    const svg = Tree.toSvg(styledDoc);
+    if (!svg.includes('font-weight="bold"') || !svg.includes('font-style="italic"') || !svg.includes('text-decoration="line-through"')) throw Error('SVG formatting');
+    tests += 2;
     // Layout uses the same rightward, ordered geometry for the map and SVG.
     for (const doc of cases) {
       const before = Tree.toJson(doc);
