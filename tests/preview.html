@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>totonou. preview tests</title></head>
+<body><h1>Preview tests</h1><pre id="result">Running…</pre><div id="output"></div>
+<script src="../preview.js"></script>
+<script>
+/** @file @brief Markdownプレビューの描画と安全性を検証する。 */
+'use strict';
+/** @brief 基本記法・ネスト・安全な表示・上限をチェックする。 */
+function run() {
+  const target = document.getElementById('output');
+  let checks = 0;
+  /** @brief 条件が偽の場合に検証を失敗させる。
+   * @param [in] condition 条件
+   * @param [in] message エラー内容 */
+  function check(condition, message) {
+    if (!condition) throw Error(message);
+    checks++;
+  }
+  Preview.render(target, '# Heading\n- **bold**\n  - *italic*\n  - \x60code\x60\n- [safe](https://example.com)\n3. ordered');
+  check(target.querySelector('h1')?.textContent === 'Heading', 'heading');
+  check(target.querySelector('ul > li > ul > li > em')?.textContent === 'italic', 'nested list');
+  check(target.querySelector('strong')?.textContent === 'bold', 'bold');
+  check(target.querySelector('code')?.textContent === 'code', 'inline code');
+  check(target.querySelector('a')?.href === 'https://example.com/', 'link');
+  check(target.querySelector('ol')?.start === 3, 'ordered start');
+  Preview.render(target, '- \\*literal\\*\n- <img src=x onerror=alert(1)>\n- ![image](https://example.com/x.png)\n- [unsafe](javascript:alert)\n- <script>alert(1)</' + 'script>');
+  check(!target.querySelector('img, script, a, em'), 'no unsafe elements');
+  check(target.textContent.includes('*literal*'), 'escaped text');
+  check(target.textContent.includes('javascript:alert'), 'unsafe link as text');
+  Preview.render(target, 'x'.repeat(1201));
+  check(target.textContent.includes('表示上限'), 'line limit');
+  Preview.render(target, Array(3001).fill('- item').join('\n'));
+  check(target.textContent.includes('表示上限'), 'line count limit');
+  Preview.render(target, '');
+  check(!target.textContent, 'empty');
+  document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
+}
+try { run(); } catch (err) { document.getElementById('result').textContent = 'FAIL — ' + err.message; throw err; }
+</script></body></html>

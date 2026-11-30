@@ -20,6 +20,11 @@ let nodeCount = 1;
 let selectedElement = null;
 let selectedText = '';
 let mdBase = '';
+const PREVIEW_DELAY_MS = 180;
+const COMPACT_PREVIEW_QUERY = '(max-width: 680px)';
+let previewMode = 'source';
+let previewTimer = null;
+let previewSource = null;
 let importName = '';
 let layout = null;
 /** @brief 現在のドキュメントを複製する。
@@ -102,6 +107,7 @@ function render(redraw = true) {
     selectedElement?.classList.add('selected');
   }
   syncContext();
+  syncMarkdownPreview();
   refreshStatus();
 }
 /** @brief 保存状態と項目数を表示する。 */
@@ -307,18 +313,67 @@ $('outdent').onclick = () => edit(pos => { if (!pos?.parent) return; const paren
 for (const [id, offset] of [['up', -1], ['down', 1]]) $(id).onclick = () => edit(pos => { if (!pos || !pos.siblings[pos.index + offset]) return; [pos.siblings[pos.index], pos.siblings[pos.index + offset]] = [pos.siblings[pos.index + offset], pos.siblings[pos.index]]; });
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
-$('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); };
+$('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); };
+$('mdSource').onclick = () => setPreviewMode('source');
+$('mdSplit').onclick = () => setPreviewMode('split');
+$('mdPreviewOnly').onclick = () => setPreviewMode('preview');
+matchMedia(COMPACT_PREVIEW_QUERY).addEventListener('change', syncMarkdownPreview);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toText(doc.roots, true)); };
 $('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[Tree.node('テーマ')]}; selected = null; editingNode = false; saved = Tree.toJson(doc); folded.clear(); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; importName = ''; $('importDialog').showModal(); };
 $('fileInput').onchange = async () => { const file = $('fileInput').files[0]; if (!file) return; $('importError').textContent = ''; $('importText').value = ''; importName = ''; try { if (file.size > 24_000_000) throw Error('ファイルが大きすぎます。'); const value = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer()); $('importText').value = value; importName = file.name; } catch (err) { $('importError').textContent = err.message; } };
 $('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; selected = null; editingNode = false; saved = Tree.toJson(doc); folded.clear(); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
-$('exportBtn').onclick = () => { if (!flush()) return; $('exportFormat').value = view === 'markdown' ? 'markdown' : view === 'outline' ? 'opml' : 'mindmap'; $('exportFormat').dispatchEvent(new Event('change')); $('exportDialog').showModal(); };
+$('exportBtn').onclick = () => { if (!flush()) return; $('exportFormat').dispatchEvent(new Event('change')); $('exportDialog').showModal(); };
 $('exportFormat').onchange = () => { const format = $('exportFormat').value; $('exportNote').textContent = {markdown:'階層付き箇条書き。文書名はファイル名として保存します。', outline:'インデント付きテキスト。文書名はファイル名として保存します。', opml:'対応するアウトライナーで再利用できます。', mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。', json:'タイトルと階層を保持するtotonouの編集用形式です。', svg:'画像として保存します。再編集用にはJSONを保存してください。'}[format]; };
 $('copyExport').onclick = () => copy(exportData($('exportFormat').value)[0]);
 $('downloadExport').onclick = () => { const format = $('exportFormat').value; const [content, extension, mime] = exportData(format); const url = URL.createObjectURL(new Blob([content], {type:`${mime};charset=utf-8`})); const link = document.createElement('a'); link.href = url; link.download = `${doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'untitled'}.${extension}`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); if (format !== 'svg') saved = contentKey; $('exportDialog').close(); refreshStatus(); notify('エクスポートを開始しました。'); };
 window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
+/** @brief 非表示時に未実行のプレビューをキャンセルする。 */
+function cancelPreview() {
+  if (previewTimer !== null) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+}
+/** @brief 現在のソースを描画する。モード外・同じソースでは処理しない。 */
+function updatePreview() {
+  cancelPreview();
+  if (view !== 'markdown' || previewMode === 'source') return;
+  const source = $('markdownText').value;
+  if (source === previewSource) return;
+  Preview.render($('markdownPreview'), source);
+  previewSource = source;
+}
+/** @brief 入力停止後のみプレビューを更新する。 */
+function schedulePreview() {
+  cancelPreview();
+  if (view !== 'markdown' || previewMode === 'source') return;
+  previewTimer = setTimeout(updatePreview, PREVIEW_DELAY_MS);
+}
+/** @brief 端末幅と表示モードをプレビュー領域に反映する。 */
+function syncMarkdownPreview() {
+  cancelPreview();
+  if (view !== 'markdown') return;
+  const compact = matchMedia(COMPACT_PREVIEW_QUERY).matches;
+  if (compact && previewMode === 'split') {
+    previewMode = 'preview';
+  }
+  $('mdSplit').hidden = compact;
+  $('markdownWorkspace').dataset.layout = previewMode;
+  $('markdownText').hidden = previewMode === 'preview';
+  $('markdownPreview').hidden = previewMode === 'source';
+  for (const [id, mode] of [['mdSource', 'source'], ['mdSplit', 'split'], ['mdPreviewOnly', 'preview']]) {
+    $(id).setAttribute('aria-pressed', String(mode === previewMode));
+  }
+  updatePreview();
+}
+/** @brief ソース・分割・プレビューを切り替える。
+ * @param [in] mode 表示方法 */
+function setPreviewMode(mode) {
+  previewMode = mode;
+  syncMarkdownPreview();
+}
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
   const visible = view !== 'markdown' && Boolean(selectedElement);
