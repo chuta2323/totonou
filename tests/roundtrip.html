@@ -44,10 +44,12 @@ function run() {
     const headingCases = [
       {roots:[n('A',[n('B',[n('C',[n('D',[n('**E**')]),n('F')])])])], expected:'# A\n## B\n### C\n- D\n  - **E**\n- F\n'},
       {roots:[n('A')], expected:'- A\n'},
-      {roots:[n('A',[n('B'),n('C',[n('D')])])], expected:'# A\n- B\n## C\n- D\n'},
-      {roots:[n('A',[n('B',[n('C')]),n('D'),n('E',[n('F')])])], expected:'# A\n- B\n  - C\n- D\n## E\n- F\n'},
+      {roots:[n('A',[n('B'),n('C',[n('D')])])], expected:'# A\n- B\n- C\n  - D\n'},
+      {roots:[n('A',[n('B',[n('C')]),n('D'),n('E',[n('F')])])], expected:'# A\n- B\n  - C\n- D\n- E\n  - F\n'},
       {roots:[n('A',[n('B')]),n('C')], expected:'- A\n  - B\n- C\n'},
       {roots:[n('A',[n('B')]),n('C',[n('D')])], expected:'# A\n- B\n# C\n- D\n'},
+      {roots:[n('旅行計画',[n('事前準備',[n('宿泊予約'),n('交通手段'),n('持ち物',[n('着替え'),n('充電器')])]),n('観光',[n('温泉'),n('食事')])])], expected:'# 旅行計画\n## 事前準備\n- 宿泊予約\n- 交通手段\n- 持ち物\n  - 着替え\n  - 充電器\n## 観光\n- 温泉\n- 食事\n'},
+      {roots:[n('A'),n('B',[n('C')])], expected:'- A\n- B\n  - C\n'},
       {roots:[], expected:''}
     ];
     for (const {roots, expected} of headingCases) {

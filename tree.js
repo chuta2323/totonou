@@ -120,22 +120,13 @@ const Tree = (() => {
      * @param [in] depth 実際の階層（ルートは1）
      * @param [in] listDepth 箇条書きの深さ。-1は見出しを使用可能 */
     function visit(items, depth, listDepth) {
-      // 見出し後の同階層の葉はMarkdownでは見出しの子になる。
-      // 最後の葉までを箇条書きにして、親子関係と順序を維持する。
-      let lastLeaf = -1;
-      if (markdown && listDepth === -1 && depth <= MAX_HEADING_DEPTH) {
-        for (let i = 0; i < items.length; i++) {
-          if (!items[i].children.length) {
-            lastLeaf = i;
-          }
-        }
-      }
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
+      // 兄弟全体が章立て可能な場合だけ見出しを使う。
+      const useHeadings = markdown && listDepth === -1 && depth <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
+      for (const item of items) {
         if (!markdown) {
           lines.push('  '.repeat(depth - 1) + item.text);
           visit(item.children, depth + 1, -1);
-        } else if (listDepth === -1 && depth <= MAX_HEADING_DEPTH && i > lastLeaf && item.children.length) {
+        } else if (useHeadings) {
           lines.push('#'.repeat(depth) + ' ' + item.text);
           visit(item.children, depth + 1, -1);
         } else {
