@@ -412,7 +412,7 @@ const Tree = (() => {
    * @param [in] run 装飾付き文字列
    * @return SVG文字列 */
   function svgInline(run) {
-    const attrs = {text:'', bold:' font-weight="bold"', italic:' font-style="italic"', boldItalic:' font-weight="bold" font-style="italic"', strike:' text-decoration="line-through"', code:' font-family="monospace"', link:' text-decoration="underline"'}[run.kind];
+    const attrs = {text:'', bold:' font-weight="bold"', italic:' font-style="italic"', boldItalic:' font-weight="bold" font-style="italic"', strike:' text-decoration="line-through"', code:' font-family="Noto Sans Mono, Noto Sans Mono CJK JP, monospace"', link:' text-decoration="underline"'}[run.kind];
     return '<tspan' + attrs + '>' + xml(run.text) + '</tspan>';
   }
   /** @brief マップを独立したSVG画像として出力する。
@@ -421,7 +421,7 @@ const Tree = (() => {
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.map(edge => `<path d="${edgePath(edge)}" fill="none" stroke="#A49B8B" stroke-width="2"/>`).join('');
-    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
+    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
