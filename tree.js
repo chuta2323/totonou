@@ -49,16 +49,25 @@ const Tree = (() => {
     }
     return null;
   }
-  /** @brief Markdownの特殊文字をテキストとして保持する。
-   * @param [in] text 項目名
-   * @return エスケープ済み文字列 */
-  function escapeMarkdown(text) {
-    return text.replace(/[\\\x60*_[\]<>~&|]/g, '\\$&').replace(/^[-+#]|^\d{1,9}[.)](?=\s|$)/g, marker => marker.replace(/[^\d]/g, '\\$&'));
+  /** @brief 階層として扱えないブロック開始記号を識別する。
+   * @param [in] text 項目の文字列
+   * @retval true 非対応ブロックの開始
+   * @retval false 通常の文字列 */
+  function unsupportedBlock(text) {
+    return /^(?:```|~~~|>|\||<(?:[a-zA-Z!/])|(?:[-*_]\s*){3,}$|:?-{3,}:?\s*\|)/.test(text);
   }
-  /** @brief Markdownのバックスラッシュエスケープを復元する。
+  /** @brief インラインMarkdownは保持し、衝突するブロック記号だけをエスケープする。
    * @param [in] text 項目名
-   * @return 復元した文字列 */
-  function unescapeMarkdown(text) { return text.replace(/\\([!-/:-@\[-\x60{-~])/g, '$1'); }
+   * @return Markdown箇条書き用文字列 */
+  function escapeMarkdown(text) {
+    return unsupportedBlock(text.replace(/^\\+/, '')) ? '\\' + text : text;
+  }
+  /** @brief ブロック衝突を避けるための先頭エスケープだけを復元する。
+   * @param [in] text 項目名
+   * @return 項目名 */
+  function unescapeMarkdown(text) {
+    return text.startsWith('\\') && unsupportedBlock(text.replace(/^\\+/, '')) ? text.slice(1) : text;
+  }
   /** @brief テキストの階層を解釈する。
    * @param [in] source テキスト
    * @param [in] markdown Markdownとして解釈するか
@@ -74,7 +83,7 @@ const Tree = (() => {
       if (heading) {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
-        const item = node(unescapeMarkdown(heading[2]));
+        const item = node(heading[2]);
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
@@ -89,7 +98,7 @@ const Tree = (() => {
       if (markdown && !marker && indent >= 4) throw Error('インデント付きコード・複数行項目は変換対象外です。');
       if (markdown && !marker) {
         list = [];
-        (headings.at(-1)?.item.children ?? roots).push(node(unescapeMarkdown(body)));
+        (headings.at(-1)?.item.children ?? roots).push(node(body));
         continue;
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
@@ -230,8 +239,12 @@ const Tree = (() => {
       const data = JSON.parse(source);
       if (data?.schemaVersion !== 1 || typeof data.title !== 'string') throw Error('totonou JSON v1ではありません。');
       const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
+      if (data.markdownSource !== undefined) {
+        if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000 || rootsKey(parseText(data.markdownSource, true)) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
+        result.markdownSource = data.markdownSource;
+      }
       const stack = [...data.roots];
-      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots'].includes(key));
+      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource'].includes(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
         ignored = Object.keys(item).some(key => !['id', 'text', 'children'].includes(key));
@@ -251,16 +264,28 @@ const Tree = (() => {
     if (format !== 'markdown' && format !== 'outline') throw Error('未対応の形式です。');
     const roots = parseText(source, format === 'markdown');
     const result = {title: validateTitle(title), roots};
-    if (format === 'markdown' && source.replace(/\r\n/g, '\n').trimEnd() !== toText(roots, true).trimEnd()) {
-      result.warning = 'Markdownを階層付き箇条書きに正規化します。書式は保持しません。';
+    if (format === 'markdown' && source !== toText(roots, true)) {
+      result.markdownSource = source;
     }
     return result;
+  }
+  /** @brief IDを除いた階層の同一性を判定するためのキーを生成する。
+   * @param [in] roots 項目配列
+   * @return 階層のキー */
+  function rootsKey(roots) {
+    return JSON.stringify(roots, (key, value) => key === 'id' ? undefined : value);
+  }
+  /** @brief 原文が保持されていればそのまま出力する。
+   * @param [in] doc ドキュメント
+   * @return Markdownソース */
+  function toMarkdown(doc) {
+    return doc.markdownSource ?? toText(doc.roots, true);
   }
   /** @brief 保存用JSONを生成する。
    * @param [in] doc ドキュメント
    * @return JSON文字列 */
   function toJson(doc) {
-    return JSON.stringify({schemaVersion: 1, title: doc.title, roots: doc.roots}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
+    return JSON.stringify({schemaVersion: 1, title: doc.title, roots: doc.roots, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
@@ -339,6 +364,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, parse, validateTitle, toText, toOpml, toMindmap, toJson, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, toOpml, toMindmap, toJson, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
