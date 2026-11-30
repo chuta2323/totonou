@@ -41,6 +41,15 @@ document.getElementById('app').addEventListener('load', () => {
     edit(label);
     check(label.isContentEditable && label.isConnected && d.activeElement === label, 'Outline direct editing');
     label.textContent = 'outline';
+    label.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    let active = d.activeElement;
+    active.textContent = 'second';
+    active.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+    active = d.activeElement;
+    check(active.isContentEditable && active.parentElement.style.paddingLeft === '20px' && active.textContent === 'second', 'Outline Tab indents same item and resumes editing');
+    active.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+    active = d.activeElement;
+    check(active.isContentEditable && active.parentElement.style.paddingLeft === '0px' && active.textContent === 'second', 'Outline Shift+Tab outdents same item');
     d.getElementById('tab-markdown').click();
     check(d.getElementById('markdownText').value.includes('outline'), 'mode switch commits');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

@@ -250,7 +250,13 @@ function bindNodeInteraction(element, id) {
       handleNodeKey(event);
       return;
     }
-    if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
+    if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    if (view === 'outline' && selected === id && event.key === 'Tab') {
+      event.preventDefault();
+      changeOutlineDepth(!event.shiftKey);
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === 'F2') {
       event.preventDefault();
       if (selectNode(id) && !editingNode) { beginNodeEdit(); }
@@ -273,7 +279,7 @@ function renderOutline() {
       const row = document.createElement('div'); row.className = `outline-row${item.id === selected ? ' selected' : ''}`; row.style.paddingLeft = `${depth * 20}px`; row.dataset.nodeId = item.id; if (item.id === selected) { selectedElement = row; }
       const fold = document.createElement('button'); fold.className = 'fold'; fold.textContent = item.children.length ? (folded.has(item.id) ? '▸' : '▾') : '·'; fold.disabled = !item.children.length; fold.setAttribute('aria-label', '子項目の表示切替');
       fold.onclick = () => { if (!flush()) return; if (folded.has(item.id)) { folded.delete(item.id); } else { folded.add(item.id); } renderOutline(); if (selected && !selectedElement) { selected = null; editingNode = false; } render(false); };
-      row.onclick = event => { if (event.target === row) { selectNode(item.id); } };
+      row.onclick = event => { if (event.target === row && selectNode(item.id)) { focusSelectedNode(); } };
       const label = document.createElement('div'); label.className = 'node-label'; label.textContent = item.text; bindNodeInteraction(label, item.id);
       row.append(fold, label); fragment.append(row);
       if (!folded.has(item.id)) visit(item.children, depth + 1);
@@ -328,6 +334,33 @@ function add(sibling) {
   const added = edit(pos => { const item = Tree.node('新しい項目'); if (pos && sibling) { pos.siblings.splice(pos.index + 1, 0, item); } else if (pos) { pos.item.children.push(item); folded.delete(pos.item.id); } else { doc.roots.push(item); } selected = item.id; });
   if (added && selectedElement) { selectedElement.scrollIntoView({block:'nearest', inline:'nearest'}); beginNodeEdit(); }
 }
+/** @brief Outlineの選択項目を1段移動し、子項目と編集状態を維持する。
+ * @param [in] indent 階層を下げる場合はtrue、上げる場合はfalse */
+function changeOutlineDepth(indent) {
+  if (view !== 'outline') return;
+  const position = Tree.find(doc.roots, selected);
+  if (!position || (indent ? position.index === 0 : !position.parent)) return;
+  const resumeEdit = editingNode;
+  const changed = edit(pos => {
+    if (indent) {
+      const parent = pos.siblings[pos.index - 1];
+      pos.siblings.splice(pos.index, 1);
+      parent.children.push(pos.item);
+      folded.delete(parent.id);
+    } else {
+      const parent = Tree.find(doc.roots, pos.parent.id);
+      pos.siblings.splice(pos.index, 1);
+      parent.siblings.splice(parent.index + 1, 0, pos.item);
+    }
+  });
+  if (!changed) return;
+  selectedElement?.scrollIntoView({block:'nearest', inline:'nearest'});
+  if (resumeEdit) {
+    beginNodeEdit(false);
+  } else {
+    focusSelectedNode();
+  }
+}
 /** @brief 履歴からドキュメントを復元する。
  * @param [in] undo 元に戻す方向か */
 function history(undo) {
@@ -361,8 +394,8 @@ $('applyNode').onclick = finishNodeEdit;
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('remove').onclick = () => edit(pos => { if (!pos) return; if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false; pos.siblings.splice(pos.index, 1); selected = null; editingNode = false; });
-$('indent').onclick = () => edit(pos => { if (!pos || !pos.index) return; const parent = pos.siblings[pos.index - 1]; pos.siblings.splice(pos.index, 1); parent.children.push(pos.item); folded.delete(parent.id); });
-$('outdent').onclick = () => edit(pos => { if (!pos?.parent) return; const parent = Tree.find(doc.roots, pos.parent.id); pos.siblings.splice(pos.index, 1); parent.siblings.splice(parent.index + 1, 0, pos.item); });
+$('indent').onclick = () => changeOutlineDepth(true);
+$('outdent').onclick = () => changeOutlineDepth(false);
 for (const [id, offset] of [['up', -1], ['down', 1]]) $(id).onclick = () => edit(pos => { if (!pos || !pos.siblings[pos.index + offset]) return; [pos.siblings[pos.index], pos.siblings[pos.index + offset]] = [pos.siblings[pos.index + offset], pos.siblings[pos.index]]; });
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
@@ -529,8 +562,9 @@ function positionContext() {
   panel.style.top = Math.max(8, Math.min(innerHeight - height - 8, y)) + 'px';
   panel.style.bottom = '';
 }
-/** @brief 選択項目を編集状態に切り替える。 */
-function beginNodeEdit() {
+/** @brief 選択項目を編集状態に切り替える。
+ * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
+function beginNodeEdit(selectAll = true) {
   if (!selectedElement || view === 'markdown') return;
   editingNode = true;
   syncContext();
@@ -541,6 +575,9 @@ function beginNodeEdit() {
   editingLabel.focus({preventScroll:true});
   const range = document.createRange();
   range.selectNodeContents(editingLabel);
+  if (!selectAll) {
+    range.collapse(false);
+  }
   const selection = window.getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
@@ -549,7 +586,10 @@ function beginNodeEdit() {
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
-  if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+  if (view === 'outline' && event.key === 'Tab' && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    changeOutlineDepth(!event.shiftKey);
+  } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
   } else if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
