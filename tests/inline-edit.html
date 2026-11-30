@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>Inline edit regression</title></head><body>
+<pre id="result">Running…</pre><iframe id="app" src="../index.html" style="width:100%;height:600px;border:0"></iframe>
+<script>
+/** @file @brief ノードの同一DOM要素を直接編集することを実ブラウザで検証する。 */
+'use strict';
+document.getElementById('app').addEventListener('load', () => {
+  const frame = document.getElementById('app');
+  const d = frame.contentDocument, w = frame.contentWindow;
+  let checks = 0;
+  /** @brief 検証条件を確認する。
+   * @param [in] condition 条件
+   * @param [in] message エラー内容 */
+  function check(condition, message) {
+    if (!condition) throw Error(message);
+    checks++;
+  }
+  /** @brief 対象にダブルクリックを送る。
+   * @param [in] node 対象 */
+  function edit(node) {
+    node.dispatchEvent(new w.MouseEvent('dblclick', {bubbles:true}));
+  }
+  try {
+    let node = d.querySelector('.map-node[data-node-id]');
+    const rect = node.getBoundingClientRect();
+    edit(node);
+    check(node.isContentEditable && d.activeElement === node && node.isConnected, 'Mindmap direct editing and focus');
+    const after = node.getBoundingClientRect();
+    check(rect.x === after.x && rect.y === after.y && rect.width === after.width && rect.height === after.height, 'geometry');
+    check(!d.querySelector('#nodeText'), 'no separate editor');
+    node.textContent = 'edited';
+    node.dispatchEvent(new w.Event('input', {bubbles:true}));
+    node.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));
+    node = d.querySelector('.map-node[data-node-id]');
+    check(!node.isContentEditable && node.textContent === 'edited', 'commit');
+    edit(node); node.textContent = 'discard';
+    node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(!node.isContentEditable && node.textContent === 'edited', 'cancel');
+    d.getElementById('tab-outline').click();
+    const label = d.querySelector('.node-label');
+    edit(label);
+    check(label.isContentEditable && label.isConnected && d.activeElement === label, 'Outline direct editing');
+    label.textContent = 'outline';
+    d.getElementById('tab-markdown').click();
+    check(d.getElementById('markdownText').value.includes('outline'), 'mode switch commits');
+    document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
+  } catch (err) {
+    document.getElementById('result').textContent = 'FAIL — ' + err.message;
+    throw err;
+  }
+}, {once:true});
+</script></body></html>

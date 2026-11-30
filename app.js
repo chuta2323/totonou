@@ -7,6 +7,7 @@ let doc = {title: '無題', roots: [Tree.node('テーマ')]};
 let selected = null;
 let editingNode = false;
 let editingLabel = null;
+let originalDisplayText = '';
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
 const DOUBLE_TAP_DISTANCE = 24;
@@ -54,7 +55,7 @@ function dirty() { return contentKey !== saved || pending(); }
 /** @brief 未確定の入力があるか判定する。
  * @return 未確定の入力の有無 */
 function pending() {
-  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : $('nodeText').value !== selectedText);
+  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : editingLabel !== null && editingLabel.textContent !== selectedText);
 }
 /** @brief 操作結果を表示する。
  * @param [in] message メッセージ
@@ -70,8 +71,6 @@ function render(redraw = true) {
   $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
   selectedText = pos?.item.text ?? '';
-  $('nodeText').value = selectedText;
-  $('nodeText').disabled = !pos;
   $('applyNode').disabled = !pos;
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
@@ -125,17 +124,18 @@ function refreshStatus() {
 /** @brief テキスト編集中の内容を確定する。
  * @return 反映できたか */
 function flush() {
+  if (composingNode) return false;
   let title;
   try { title = Tree.validateTitle($('docTitle').value); }
   catch (err) { notify(err.message, true); return false; }
   const pos = Tree.find(doc.roots, selected);
-  const label = $('nodeText').value.trim();
+  const label = (editingLabel?.textContent ?? selectedText).trim();
   if (view !== 'markdown' && pos) {
     try { Tree.normalize([{text: label, children: []}], false); }
     catch (err) {
       notify(err.message, true);
       if (editingNode) {
-        $('nodeText').focus({preventScroll:true});
+        editingLabel?.focus({preventScroll:true});
       }
       return false;
     }
@@ -183,12 +183,15 @@ function selectNode(id) {
   editingNode = false; selected = id; render(false); return true;
 }
 /** @brief 項目に選択・ダブルクリック・ダブルタップ・キー操作を設定する。
- * @param [in,out] element 操作対象のボタン
+ * @param [in,out] element 操作対象のノード
  * @param [in] id 項目ID */
 function bindNodeInteraction(element, id) {
+  element.tabIndex = 0;
+  element.setAttribute('role', 'button');
   let pointerType = '';
   element.addEventListener('pointerdown', event => { pointerType = event.pointerType; });
   element.onclick = event => {
+    if (editingLabel === element) return;
     const type = event.detail === 0 ? '' : pointerType || event.pointerType;
     pointerType = '';
     if (!selectNode(id)) return;
@@ -208,7 +211,45 @@ function bindNodeInteraction(element, id) {
     lastTap = null;
     if (selectNode(id) && !editingNode) { beginNodeEdit(); }
   };
+  element.addEventListener('input', () => {
+    if (editingLabel === element) {
+      refreshStatus();
+    }
+  });
+  element.addEventListener('compositionstart', () => {
+    if (editingLabel === element) {
+      composingNode = true;
+    }
+  });
+  element.addEventListener('compositionend', () => {
+    if (editingLabel === element) {
+      composingNode = false;
+      refreshStatus();
+    }
+  });
+  element.addEventListener('beforeinput', event => {
+    if (editingLabel === element && ['insertParagraph', 'insertLineBreak', 'insertFromDrop'].includes(event.inputType)) {
+      event.preventDefault();
+    }
+  });
+  element.addEventListener('paste', event => {
+    if (editingLabel !== element) return;
+    event.preventDefault();
+    const text = event.clipboardData?.getData('text/plain').replace(/[\r\n]+/g, ' ') ?? '';
+    if (text) {
+      document.execCommand('insertText', false, text);
+    }
+  });
+  element.addEventListener('drop', event => {
+    if (editingLabel === element) {
+      event.preventDefault();
+    }
+  });
   element.addEventListener('keydown', event => {
+    if (editingLabel === element) {
+      handleNodeKey(event);
+      return;
+    }
     if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
     if (event.key === 'F2') {
       event.preventDefault();
@@ -216,6 +257,8 @@ function bindNodeInteraction(element, id) {
     } else if (selected === id && (event.key === 'Tab' || event.key === 'Enter')) {
       event.preventDefault();
       add(event.key === 'Enter');
+    } else if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault(); selectNode(id);
     }
   });
 }
@@ -231,7 +274,7 @@ function renderOutline() {
       const fold = document.createElement('button'); fold.className = 'fold'; fold.textContent = item.children.length ? (folded.has(item.id) ? '▸' : '▾') : '·'; fold.disabled = !item.children.length; fold.setAttribute('aria-label', '子項目の表示切替');
       fold.onclick = () => { if (!flush()) return; if (folded.has(item.id)) { folded.delete(item.id); } else { folded.add(item.id); } renderOutline(); if (selected && !selectedElement) { selected = null; editingNode = false; } render(false); };
       row.onclick = event => { if (event.target === row) { selectNode(item.id); } };
-      const label = document.createElement('button'); label.className = 'node-label'; label.textContent = item.text; bindNodeInteraction(label, item.id);
+      const label = document.createElement('div'); label.className = 'node-label'; label.textContent = item.text; bindNodeInteraction(label, item.id);
       row.append(fold, label); fragment.append(row);
       if (!folded.has(item.id)) visit(item.children, depth + 1);
     }
@@ -254,7 +297,7 @@ function renderMap() {
   for (const edge of layout.edges) { const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', Tree.edgePath(edge)); path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#A49B8B'); path.setAttribute('stroke-width', '2'); svg.append(path); }
   fragment.append(svg);
   for (const n of layout.nodes) {
-    const el = document.createElement(n.id ? 'button' : 'div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
+    const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
     Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.textContent = n.lines.join('\n'); el.title = n.text;
     if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } bindNodeInteraction(el, n.id); }
     fragment.append(el);
@@ -314,10 +357,6 @@ async function copy(content) {
 }
 for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => switchView(tab.dataset.view);
 $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
-$('nodeText').oninput = refreshStatus;
-$('nodeText').addEventListener('compositionstart', () => { composingNode = true; });
-$('nodeText').addEventListener('compositionend', () => { composingNode = false; });
-$('nodeText').addEventListener('keydown', handleNodeKey);
 $('applyNode').onclick = finishNodeEdit;
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
@@ -426,30 +465,29 @@ function setMarkdownAutoHeight(enabled) {
   $('markdownText').style.height = '';
   scheduleMarkdownHeight();
 }
-/** @brief 編集欄を退避し、元のノード表示を復元する。 */
+/** @brief ノードの編集状態を解除し、通常表示に戻す。 */
 function detachNodeEditor() {
   if (!editingLabel) return;
-  const input = $('nodeText');
-  $('nodeEditorParking').append(input);
-  editingLabel.hidden = false;
+  editingLabel.removeAttribute('contenteditable');
+  editingLabel.removeAttribute('aria-multiline');
+  editingLabel.setAttribute('role', 'button');
+  editingLabel.classList.remove('inline-node-editor');
+  editingLabel.textContent = originalDisplayText;
   editingLabel = null;
-  input.className = '';
-  input.style.cssText = '';
-  delete input.dataset.nodeId;
   composingNode = false;
 }
-/** @brief 選択項目と同じ位置・大きさに入力欄を置く。 */
+/** @brief 選択ノードそのものをプレーンテキスト編集可能にする。 */
 function attachNodeEditor() {
   const label = view === 'outline' ? selectedElement?.querySelector('.node-label') : selectedElement;
   if (!label || editingLabel === label) return;
   detachNodeEditor();
-  const input = $('nodeText');
-  input.className = label.className + ' inline-node-editor';
-  input.style.cssText = view === 'map' ? label.style.cssText : '';
-  input.dataset.nodeId = selected;
-  label.after(input);
-  label.hidden = true;
   editingLabel = label;
+  originalDisplayText = label.textContent;
+  label.textContent = selectedText;
+  label.setAttribute('contenteditable', 'plaintext-only');
+  label.setAttribute('role', 'textbox');
+  label.setAttribute('aria-multiline', 'false');
+  label.classList.add('inline-node-editor');
 }
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
@@ -478,7 +516,7 @@ function positionContext() {
     panel.style.visibility = '';
     return;
   }
-  const rect = (editingNode && view === 'map' ? $('nodeText') : selectedElement).getBoundingClientRect();
+  const rect = selectedElement.getBoundingClientRect();
   const bounds = $(view === 'map' ? 'viewport' : 'outlinePanel').getBoundingClientRect();
   const visibleTop = Math.max(0, bounds.top);
   const visibleBottom = Math.min(innerHeight, bounds.bottom);
@@ -494,7 +532,18 @@ function positionContext() {
 /** @brief 選択項目を編集状態に切り替える。 */
 function beginNodeEdit() {
   if (!selectedElement || view === 'markdown') return;
-  editingNode = true; syncContext(); $('nodeText').focus({preventScroll:true}); $('nodeText').select();
+  editingNode = true;
+  syncContext();
+  if (!editingLabel) {
+    editingNode = false;
+    return;
+  }
+  editingLabel.focus({preventScroll:true});
+  const range = document.createRange();
+  range.selectNodeContents(editingLabel);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 /** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
  * @param [in] event キーボードイベント */
@@ -531,7 +580,7 @@ for (const id of ['viewport', 'outlinePanel']) {
 }
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd')) return;
   flush();
 });
 window.addEventListener('scroll', positionContext, true);
@@ -542,7 +591,7 @@ for (const id of ['zoomIn', 'zoomOut', 'fit']) { $(id).addEventListener('click',
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || composingNode || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')) return;
   const target = event.target;
-  const textInput = target?.matches?.('input, textarea, select, [contenteditable="true"]');
+  const textInput = target?.isContentEditable || target?.matches?.('input, textarea, select');
   if (!textInput && (event.ctrlKey || event.metaKey) && !event.altKey) {
     const key = event.key.toLowerCase();
     if (key === 'z' || key === 'y') {
@@ -559,7 +608,7 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();
   if (editingNode) {
-    $('nodeText').value = selectedText; editingNode = false; syncContext(); refreshStatus(); focusSelectedNode();
+    editingNode = false; syncContext(); refreshStatus(); focusSelectedNode();
   } else {
     clearSelection();
   }
