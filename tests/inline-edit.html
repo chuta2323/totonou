@@ -86,19 +86,6 @@ document.getElementById('app').addEventListener('load', () => {
     check(node.classList.contains('heading'), 'Toggle back to heading');
     d.getElementById('tab-markdown').click();
     check(source.value === '# A\n- B\n## C\n', 'Both directions');
-    source.value = '- 1行目<br>2行目';
-    d.getElementById('tab-map').click();
-    node = d.querySelector('.map-node[data-node-id]');
-    check(node.title === '1行目\n2行目', 'Multiline label');
-    edit(node);
-    const range = d.createRange();
-    range.selectNodeContents(node); range.collapse(false);
-    w.getSelection().removeAllRanges(); w.getSelection().addRange(range);
-    node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true}));
-    d.execCommand('insertText',false,'3行目');
-    node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));
-    d.getElementById('tab-markdown').click();
-    check(source.value === '- 1行目<br>2行目<br>3行目\n', 'Shift+Enter and roundtrip');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

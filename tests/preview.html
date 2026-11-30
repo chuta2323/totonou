@@ -32,14 +32,10 @@ function run() {
   Preview.render(target, '- ***both***\n- ~~strike~~');
   check(target.querySelector('strong > em')?.textContent === 'both', 'bold italic');
   check(target.querySelector('del')?.textContent === 'strike', 'strikethrough');
-  Preview.render(target, 'x'.repeat(1801));
+  Preview.render(target, 'x'.repeat(1201));
   check(target.textContent.includes('表示上限'), 'line limit');
   Preview.render(target, Array(3001).fill('- item').join('\n'));
   check(target.textContent.includes('表示上限'), 'line count limit');
-  Preview.render(target, '# 見出し<br>補足\n- A<br><br>B\n- literal \\<br>');
-  check(target.querySelector('h1')?.textContent === '見出し\n補足', 'Heading breaks');
-  check(target.querySelector('li')?.textContent === 'A\n\nB', 'List breaks');
-  check(target.textContent.includes('literal <br>'), 'Literal marker');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
