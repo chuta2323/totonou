@@ -501,6 +501,13 @@ document.addEventListener('keydown', event => {
       event.preventDefault(); history(key === 'z' && !event.shiftKey); return;
     }
   }
+  if (event.key === 'Delete' && view !== 'markdown' && selected && !editingNode && !textInput && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) {
+      $('remove').click();
+    }
+    return;
+  }
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();
   if (editingNode) {
