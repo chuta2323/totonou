@@ -6,6 +6,7 @@ const HISTORY_WEIGHT_LIMIT = 4_000_000;
 let doc = {title: '無題', roots: [Tree.node('テーマ')]};
 let selected = null;
 let editingNode = false;
+let editingLabel = null;
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
 const DOUBLE_TAP_DISTANCE = 24;
@@ -64,6 +65,7 @@ function notify(message, error = false) {
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
+  detachNodeEditor();
   if (selected && !Tree.find(doc.roots, selected)) { selected = null; editingNode = false; }
   $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
@@ -130,7 +132,13 @@ function flush() {
   const label = $('nodeText').value.trim();
   if (view !== 'markdown' && pos) {
     try { Tree.normalize([{text: label, children: []}], false); }
-    catch (err) { notify(err.message, true); return false; }
+    catch (err) {
+      notify(err.message, true);
+      if (editingNode) {
+        $('nodeText').focus({preventScroll:true});
+      }
+      return false;
+    }
   }
   let roots = null;
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
@@ -140,8 +148,12 @@ function flush() {
   if (title !== doc.title || roots || (view !== 'markdown' && pos && label !== pos.item.text)) {
     remember(); doc.title = title;
     if (roots) { doc.roots = roots; selected = null; editingNode = false; }
-    if (view !== 'markdown' && pos) pos.item.text = label;
+    if (view !== 'markdown' && pos) { pos.item.text = label; }
+    editingNode = false;
     render();
+  } else if (editingNode) {
+    editingNode = false;
+    syncContext();
   }
   return true;
 }
@@ -414,12 +426,43 @@ function setMarkdownAutoHeight(enabled) {
   $('markdownText').style.height = '';
   scheduleMarkdownHeight();
 }
+/** @brief 編集欄を退避し、元のノード表示を復元する。 */
+function detachNodeEditor() {
+  if (!editingLabel) return;
+  const input = $('nodeText');
+  $('nodeEditorParking').append(input);
+  editingLabel.hidden = false;
+  editingLabel = null;
+  input.className = '';
+  input.style.cssText = '';
+  delete input.dataset.nodeId;
+  composingNode = false;
+}
+/** @brief 選択項目と同じ位置・大きさに入力欄を置く。 */
+function attachNodeEditor() {
+  const label = view === 'outline' ? selectedElement?.querySelector('.node-label') : selectedElement;
+  if (!label || editingLabel === label) return;
+  detachNodeEditor();
+  const input = $('nodeText');
+  input.className = label.className + ' inline-node-editor';
+  input.style.cssText = view === 'map' ? label.style.cssText : '';
+  input.dataset.nodeId = selected;
+  label.after(input);
+  label.hidden = true;
+  editingLabel = label;
+}
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
-  const visible = view !== 'markdown' && Boolean(selectedElement);
+  if (editingNode) {
+    attachNodeEditor();
+  } else {
+    detachNodeEditor();
+  }
+  const touch = !matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const visible = view !== 'markdown' && Boolean(selectedElement) && (!editingNode || touch);
   $('contextPanel').hidden = !visible;
-  $('contextActions').hidden = editingNode && !matchMedia('(hover: hover) and (pointer: fine)').matches;
-  $('nodeEditor').hidden = !editingNode;
+  $('contextActions').hidden = editingNode;
+  $('applyNode').hidden = !editingNode || !touch;
   document.body.classList.toggle('context-open', visible);
   if (visible) { positionContext(); }
 }
@@ -435,7 +478,7 @@ function positionContext() {
     panel.style.visibility = '';
     return;
   }
-  const rect = selectedElement.getBoundingClientRect();
+  const rect = (editingNode && view === 'map' ? $('nodeText') : selectedElement).getBoundingClientRect();
   const bounds = $(view === 'map' ? 'viewport' : 'outlinePanel').getBoundingClientRect();
   const visibleTop = Math.max(0, bounds.top);
   const visibleBottom = Math.min(innerHeight, bounds.bottom);
@@ -486,6 +529,11 @@ function clearSelection() {
 for (const id of ['viewport', 'outlinePanel']) {
   $(id).addEventListener('click', event => { if (!event.target.closest('[data-node-id]')) { clearSelection(); } });
 }
+// Clicks inside the editor or its controls must not finish the edit.
+document.addEventListener('click', event => {
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel')) return;
+  flush();
+});
 window.addEventListener('scroll', positionContext, true);
 window.addEventListener('resize', positionContext);
 window.visualViewport?.addEventListener('resize', positionContext);
