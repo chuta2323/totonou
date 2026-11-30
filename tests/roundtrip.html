@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>totonou. regression tests</title></head>
+<body><h1>totonou. regression tests</h1><pre id="result">Running…</pre>
+<script src="../tree.js"></script>
+<script>
+/** @file @brief 共通データの往復変換とエラー処理を検証する。 */
+'use strict';
+/** @brief 形式間の可逆性と非対応入力を検証する。
+ * @return 実行したチェック数 */
+function run() {
+    const labels=['日本語😀','x\ty','C:\\temp\\a','**strong**','_em_','[text](url)','<tag>&amp;','`code`','---','+ item','1. list','12) next','# Heading','> quote','| table','a  b','[ ] task','![](image)','~~~','\\*','A & B','\\','*','-','1.','a.b','\"\'','a\u00a0b'];
+    const roots=labels.map(t=>Tree.node(t,[Tree.node('child '+t)]));
+    const cases=[{title:'文書\t名 & < >',roots}, {title:'empty',roots:[]}, {title:'single',roots:[Tree.node('parent',roots)]}];
+    let chain=Tree.node('深度80');for(let i=1;i<80;i++)chain=Tree.node('level '+i,[chain]);cases.push({title:'depth',roots:[chain]});
+    const many=Array.from({length:3000},(_,i)=>Tree.node('item '+i));cases.push({title:'many',roots:many});
+    let tests=0;
+    for(const doc of cases) {
+      for(const [format,output] of [['markdown',Tree.toText(doc.roots,true)],['outline',Tree.toText(doc.roots,false)],['opml',Tree.toOpml(doc)],['mindmap',Tree.toMindmap(doc)],['json',Tree.toJson(doc)]]) {
+        const restored=Tree.parse(output,format,doc.title+'.txt');
+        if(Tree.toJson(restored)!==Tree.toJson(doc))throw Error('Roundtrip '+format+' '+doc.title+'\n'+JSON.stringify(restored.roots.slice(0,2)));
+        if(restored.warning) throw Error('Unexpected warning '+format+' '+restored.warning);
+        tests++;
+      }
+    }
+    // All pairwise conversions (through the model).
+    const encode={markdown:d=>Tree.toText(d.roots,true),outline:d=>Tree.toText(d.roots,false),opml:Tree.toOpml,mindmap:Tree.toMindmap,json:Tree.toJson};
+    for(const [a,exportA] of Object.entries(encode))for(const [b,exportB] of Object.entries(encode)){
+      const d=cases[0], middle=Tree.parse(exportA(d),a,d.title+'.txt'), result=Tree.parse(exportB(middle),b,d.title+'.txt');
+      if(Tree.toJson(d)!==Tree.toJson(result))throw Error('Pair '+a+' '+b);tests++;
+    }
+    for(const raw of ['```js\nx\n```','> quote','| a | b |','a | b\n---|---','<div>foo</div>','---','- ```','- > quote','    indented code']) {
+      let rejected=false;try{Tree.parse(raw,'markdown')}catch{rejected=true}if(!rejected)throw Error('Accepted unsupported '+raw);tests++;
+    }
+    for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\nline']) {
+      let rejected=false;try{Tree.normalize([{text:raw,children:[]}])}catch{rejected=true}if(!rejected)throw Error('Accepted invalid label');tests++;
+    }
+    if(!Tree.parse('<opml><body><outline text="abc" _note="loss"/></body></opml>','opml').warning)throw Error('No OPML warning');
+    if(!Tree.parse('<map><node TEXT="abc" COLOR="#fff"/></map>','mindmap').warning)throw Error('No MM warning');
+    if(!Tree.parse('# Heading\n- child','markdown').warning)throw Error('No MD warning');
+    if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'lost'}]}),'json').warning)throw Error('No JSON warning');
+    const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
+    return {modelChecks:tests+5};
+  
+}
+try {
+  const result = run();
+  document.getElementById('result').textContent = 'PASS — ' + result.modelChecks + ' checks';
+} catch (err) {
+  document.getElementById('result').textContent = 'FAIL — ' + err.message;
+  throw err;
+}
+</script></body></html>

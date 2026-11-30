@@ -12,8 +12,9 @@ const Tree = (() => {
   function node(text, children = []) { return {id: `n${++nextId}`, text, children}; }
   /** @brief 外部データを検証し新しいIDで正規化する。
    * @param [in] roots 外部の項目配列
+   * @param [in] copy 新しいIDのコピーを作成するか
    * @return 正規化済み配列 */
-  function normalize(roots) {
+  function normalize(roots, copy = true) {
     let count = 0;
     /** @brief 項目と子孫を検証する。
      * @param [in] item 項目
@@ -22,11 +23,17 @@ const Tree = (() => {
     function visit(item, depth) {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
-      if (!item.text.trim() || item.text.length > MAX_LABEL || /[\r\n]/.test(item.text)) throw Error('項目は1行・1〜300文字で入力してください。');
-      return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)));
+      if (!item.text.trim() || item.text.length > MAX_LABEL || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字で入力してください。');
+      if (copy) {
+        return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)));
+      }
+      for (const child of item.children) visit(child, depth + 1);
+      return item;
     }
     if (!Array.isArray(roots)) throw Error('項目配列がありません。');
-    return roots.map(item => visit(item, 1));
+    if (copy) return roots.map(item => visit(item, 1));
+    for (const item of roots) visit(item, 1);
+    return roots;
   }
   /** @brief 階層を検索し操作に必要な位置情報を返す。
    * @param [in] roots 項目配列
@@ -42,6 +49,16 @@ const Tree = (() => {
     }
     return null;
   }
+  /** @brief Markdownの特殊文字をテキストとして保持する。
+   * @param [in] text 項目名
+   * @return エスケープ済み文字列 */
+  function escapeMarkdown(text) {
+    return text.replace(/[\\\x60*_[\]<>~&|]/g, '\\$&').replace(/^[-+#]|^\d{1,9}[.)](?=\s|$)/g, marker => marker.replace(/[^\d]/g, '\\$&'));
+  }
+  /** @brief Markdownのバックスラッシュエスケープを復元する。
+   * @param [in] text 項目名
+   * @return 復元した文字列 */
+  function unescapeMarkdown(text) { return text.replace(/\\([!-/:-@\[-\x60{-~])/g, '$1'); }
   /** @brief テキストの階層を解釈する。
    * @param [in] source テキスト
    * @param [in] markdown Markdownとして解釈するか
@@ -52,28 +69,31 @@ const Tree = (() => {
     let list = [];
     for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
       if (!raw.trim()) continue;
-      const line = raw.replace(/\t/g, '  ');
+      const line = raw.replace(/^[ \t]+/, prefix => prefix.replace(/\t/g, '  '));
       const heading = markdown && line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*$/);
       if (heading) {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
-        const item = node(heading[2]);
+        const item = node(unescapeMarkdown(heading[2]));
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
         continue;
       }
-      if (markdown && /^\s*(```|~~~)/.test(line)) throw Error('コードブロックは階層に変換できません。');
+      if (markdown && /^\s*(?:(?:[-+*]|\d+[.)])\s+)?(?:```|~~~|>|\||<(?:[a-zA-Z!/])|(?:[-*_]\s*){3,}$|:?-{3,}:?\s*\|)/.test(line)) {
+        throw Error('コード・引用・表・HTML・区切り線は変換対象外です。箇条書きに直してください。');
+      }
       const indent = line.match(/^ */)[0].length;
       const body = line.trim();
       const marker = markdown && body.match(/^(?:[-+*]|\d+[.)])\s+(.+)$/);
+      if (markdown && !marker && indent >= 4) throw Error('インデント付きコード・複数行項目は変換対象外です。');
       if (markdown && !marker) {
         list = [];
-        (headings.at(-1)?.item.children ?? roots).push(node(body));
+        (headings.at(-1)?.item.children ?? roots).push(node(unescapeMarkdown(body)));
         continue;
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
-      const item = node(marker ? marker[1] : body);
+      const item = node(markdown ? unescapeMarkdown(marker ? marker[1] : body) : body);
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
     }
@@ -90,7 +110,7 @@ const Tree = (() => {
      * @param [in] depth 深さ */
     function visit(items, depth) {
       for (const item of items) {
-        lines.push(`${'  '.repeat(depth)}${markdown ? '- ' : ''}${item.text}`);
+        lines.push(`${'  '.repeat(depth)}${markdown ? '- ' + escapeMarkdown(item.text) : item.text}`);
         visit(item.children, depth + 1);
       }
     }
@@ -100,7 +120,7 @@ const Tree = (() => {
   /** @brief XML内の特殊文字をエスケープする。
    * @param [in] value 文字列
    * @return XML用文字列 */
-  function xml(value) { return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;'}[char])); }
+  function xml(value) { return String(value).replace(/[&<>"'\t]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;', '\t':'&#9;'}[char])); }
   /** @brief OPMLを読み込む。
    * @param [in] source XML文字列
    * @return ドキュメント */
@@ -118,7 +138,17 @@ const Tree = (() => {
       if (depth > MAX_DEPTH + 1) throw Error('階層が深すぎます。');
       return Array.from(parent.children).filter(el => el.localName === 'outline').map(el => ({text: el.getAttribute('text') ?? el.getAttribute('title') ?? '', children: visit(el, depth + 1)}));
     }
-    return {title: (doc.querySelector('head > title')?.textContent || '無題').trim().slice(0, 120) || '無題', roots: normalize(visit(body, 1))};
+    const ignored = Array.from(doc.querySelectorAll('outline')).some(el =>
+      Array.from(el.attributes).some(attr => !['text', 'title'].includes(attr.name)) ||
+      (el.hasAttribute('text') && el.hasAttribute('title') && el.getAttribute('text') !== el.getAttribute('title')) ||
+      Array.from(el.children).some(child => child.localName !== 'outline')) ||
+      Array.from(body.children).some(child => child.localName !== 'outline') ||
+      Array.from(doc.querySelector('head')?.children ?? []).some(el => el.localName !== 'title');
+    const result = {title: validateTitle(doc.querySelector('head > title')?.textContent || '無題'), roots: normalize(visit(body, 1))};
+    if (ignored) {
+      result.warning = 'OPMLの補助情報・注釈・属性は保持しません。';
+    }
+    return result;
   }
   /** @brief OPMLを出力する。
    * @param [in] doc ドキュメント
@@ -146,11 +176,23 @@ const Tree = (() => {
      * @return 項目 */
     function visit(el, depth) {
       if (depth > MAX_DEPTH + 1) throw Error('階層が深すぎます。');
+      if (!el.hasAttribute('TEXT') && Array.from(el.children).some(child => child.localName === 'richcontent')) {
+        throw Error('リッチテキストのみのノードは変換できません。通常のテキストへ変換してください。');
+      }
       return {text: el.getAttribute('TEXT') ?? '', children: Array.from(el.children).filter(child => child.localName === 'node').map(child => visit(child, depth + 1))};
     }
     const item = visit(root, 0);
     const virtual = (root.getAttribute('TOTONOU_FOREST') ?? root.getAttribute('TREEFORM_FOREST')) === 'true';
-    return {title: (xmlDoc.documentElement.getAttribute('TOTONOU_TITLE') || xmlDoc.documentElement.getAttribute('TREEFORM_TITLE') || title).trim().slice(0, 120) || '無題', roots: normalize(virtual ? item.children : [item])};
+    const ignored = Array.from(xmlDoc.querySelectorAll('node')).some(el =>
+      Array.from(el.attributes).some(attr => !['TEXT', 'TOTONOU_FOREST', 'TREEFORM_FOREST'].includes(attr.name)) ||
+      Array.from(el.children).some(child => child.localName !== 'node')) ||
+      Array.from(xmlDoc.documentElement.children).some(el => el !== root) ||
+      Array.from(xmlDoc.documentElement.attributes).some(attr => !['version', 'TOTONOU_TITLE', 'TREEFORM_TITLE'].includes(attr.name));
+    const result = {title: validateTitle(xmlDoc.documentElement.getAttribute('TOTONOU_TITLE') || xmlDoc.documentElement.getAttribute('TREEFORM_TITLE') || title), roots: normalize(virtual ? item.children : [item])};
+    if (ignored) {
+      result.warning = 'FreeMindの装飾・注釈・任意配置などの補助情報は保持しません。';
+    }
+    return result;
   }
   /** @brief FreeMind XMLを生成する。
    * @param [in] doc ドキュメント
@@ -170,7 +212,7 @@ const Tree = (() => {
    * @param [in] filename ファイル名
    * @return ドキュメント */
   function parse(source, format, filename = '') {
-    if (source.length > 2_000_000) throw Error('ファイルが大きすぎます（最大200万文字）。');
+    if (source.length > 8_000_000) throw Error('ファイルが大きすぎます（最大800万文字）。');
     source = source.replace(/^\uFEFF/, '');
     const title = filename.replace(/\.[^.]+$/, '') || '無題';
     if (format === 'auto') {
@@ -187,7 +229,18 @@ const Tree = (() => {
     if (format === 'json') {
       const data = JSON.parse(source);
       if (data?.schemaVersion !== 1 || typeof data.title !== 'string') throw Error('totonou JSON v1ではありません。');
-      return {title: data.title.slice(0, 120) || '無題', roots: normalize(data.roots)};
+      const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
+      const stack = [...data.roots];
+      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots'].includes(key));
+      while (stack.length && !ignored) {
+        const item = stack.pop();
+        ignored = Object.keys(item).some(key => !['id', 'text', 'children'].includes(key));
+        stack.push(...item.children);
+      }
+      if (ignored) {
+        result.warning = 'JSONの補助情報は保持しません。';
+      }
+      return result;
     }
     if (format === 'opml') {
       return parseOpml(source);
@@ -195,7 +248,13 @@ const Tree = (() => {
     if (format === 'mindmap') {
       return parseMindmap(source, title);
     }
-    return {title: title.slice(0, 120), roots: parseText(source, format === 'markdown')};
+    if (format !== 'markdown' && format !== 'outline') throw Error('未対応の形式です。');
+    const roots = parseText(source, format === 'markdown');
+    const result = {title: validateTitle(title), roots};
+    if (format === 'markdown' && source.replace(/\r\n/g, '\n').trimEnd() !== toText(roots, true).trimEnd()) {
+      result.warning = 'Markdownを階層付き箇条書きに正規化します。書式は保持しません。';
+    }
+    return result;
   }
   /** @brief 保存用JSONを生成する。
    * @param [in] doc ドキュメント
@@ -290,6 +349,13 @@ const Tree = (() => {
     const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="sans-serif" font-size="14" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.lines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${xml(line)}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
-  return {node, normalize, find, parse, toText, toOpml, toMindmap, toJson, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  /** @brief 文書名の共通形式を検証する。
+   * @param [in] title 文書名
+   * @return 正規化された文書名 */
+  function validateTitle(title) {
+    if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
+    return title.trim() || '無題';
+  }
+  return {node, normalize, find, parse, validateTitle, toText, toOpml, toMindmap, toJson, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
