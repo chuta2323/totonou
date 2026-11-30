@@ -66,6 +66,12 @@ function run() {
     const svg = Tree.toSvg(styledDoc);
     if (!svg.includes('font-weight="bold"') || !svg.includes('font-style="italic"') || !svg.includes('text-decoration="line-through"')) throw Error('SVG formatting');
     tests += 2;
+    for (const raw of [Array(3001).fill('- x').join('\n'), Array.from({length:81},(_,i)=>'  '.repeat(i)+'- x').join('\n')]) {
+      let rejected = false;
+      try { Tree.parse(raw,'markdown'); } catch { rejected = true; }
+      if (!rejected) throw Error('Input limit');
+      tests++;
+    }
     // Layout uses the same rightward, ordered geometry for the map and SVG.
     for (const doc of cases) {
       const before = Tree.toJson(doc);

@@ -83,5 +83,28 @@ const MarkdownEdit = (() => {
     const newEnd=end===start ? newStart : newPrefix+block.join('\n').length;
     return {source:lines.join('\n'),start:newStart,end:newEnd};
   }
-  return {apply};
+  /** @brief 文字列の差分を最小の連続範囲として返す。
+   * @param [in] before 編集前の文字列
+   * @param [in] after 編集後の文字列
+   * @return 編集前の範囲と置換文字列 */
+  function changedRange(before, after) {
+    let start = 0;
+    const limit = Math.min(before.length, after.length);
+    while (start < limit && before[start] === after[start]) {
+      start++;
+    }
+    let end = before.length, tail = after.length;
+    while (end > start && tail > start && before[end - 1] === after[tail - 1]) {
+      end--; tail--;
+    }
+    // サロゲートペアの途中で切り離さない。
+    if (start > 0 && /[\uD800-\uDBFF]/.test(before[start - 1])) {
+      start--;
+    }
+    if (end < before.length && /[\uDC00-\uDFFF]/.test(before[end])) {
+      end++; tail++;
+    }
+    return {start, end, text:after.slice(start, tail)};
+  }
+  return {apply, changedRange};
 })();

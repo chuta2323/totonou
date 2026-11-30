@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>Markdown edit regression</title><pre id="result">Running…</pre>
+<script src="../markdown-edit.js"></script><script>
+'use strict';
+/** @brief 箇条書き操作と差分置換を検証する。 */
+function run() {
+  let checks=0;
+  for (const [before, after] of [['abc','abXc'],['a😀b','a😁b'],['- A\n- B','- A\n  - B'],['abc',''],['','abc'],['same','same']]) {
+    const r=MarkdownEdit.changedRange(before,after);
+    if (before.slice(0,r.start)+r.text+before.slice(r.end)!==after) throw Error('Diff');
+    checks++;
+  }
+  const s='- A\n- B\n  - child\n- C', p=s.indexOf('B')+1;
+  for (const [command,expected] of [['indent','- A\n  - B\n    - child\n- C'],['up','- B\n  - child\n- A\n- C'],['down','- A\n- C\n- B\n  - child']]) {
+    if (MarkdownEdit.apply(s,p,p,command).source!==expected) throw Error(command);
+    checks++;
+  }
+  document.getElementById('result').textContent='PASS — '+checks+' checks';
+}
+try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }
+</script></html>

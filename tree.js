@@ -77,14 +77,16 @@ const Tree = (() => {
     const roots = [];
     const headings = [];
     let list = [];
+    let count = 0;
     for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
       if (!raw.trim()) continue;
+      if (++count > MAX_NODES) throw Error('項目数の上限を超えています。');
       const line = raw.replace(/^[ \t]+/, prefix => prefix.replace(/\t/g, '  '));
       const heading = markdown && line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*$/);
       if (heading) {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
-        const item = node(heading[2]);
+        const item = node(heading[2].trim());
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
@@ -103,11 +105,12 @@ const Tree = (() => {
         continue;
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
-      const item = node(markdown ? unescapeMarkdown(marker ? marker[1] : body) : body);
+      if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
+      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim());
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
     }
-    return normalize(roots);
+    return normalize(roots, false);
   }
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
@@ -420,7 +423,7 @@ const Tree = (() => {
    * @return SVG文字列 */
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
-    const paths = edges.map(edge => `<path d="${edgePath(edge)}" fill="none" stroke="#A49B8B" stroke-width="2"/>`).join('');
+    const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
     const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }

@@ -26,6 +26,7 @@ let markdownHeightFrame = null;
 let previewTimer = null;
 let previewSource = null;
 let importName = '';
+let importRequest = 0;
 let layout = null;
 /** @brief 現在のドキュメントを複製する。
  * @return 履歴用データ */
@@ -173,9 +174,7 @@ function edit(action) {
   try {
     if (action(Tree.find(doc.roots, selected)) === false) return false;
     Tree.normalize(doc.roots, false);
-    if (Tree.rootsKey(previous.doc.roots) !== Tree.rootsKey(doc.roots)) {
-      delete doc.markdownSource;
-    }
+    delete doc.markdownSource;
   } catch (err) {
     doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return false;
   }
@@ -283,7 +282,12 @@ function renderMap() {
   layout = Tree.layout(doc); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
   world.style.width = `${layout.width}px`; world.style.height = `${layout.height}px`;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
-  for (const edge of layout.edges) { const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', Tree.edgePath(edge)); path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#A49B8B'); path.setAttribute('stroke-width', '2'); svg.append(path); }
+  if (layout.edges.length) {
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', layout.edges.map(Tree.edgePath).join(' '));
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#A49B8B'); path.setAttribute('stroke-width', '2');
+    svg.append(path);
+  }
   fragment.append(svg);
   for (const n of layout.nodes) {
     const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
@@ -355,7 +359,7 @@ $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
 $('applyNode').onclick = finishNodeEdit;
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
-$('remove').onclick = () => edit(pos => { if (!pos) return; if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false; pos.siblings.splice(pos.index, 1); selected = null; editingNode = false; });
+$('remove').onclick = () => edit(pos => { if (!pos) return false; if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false; pos.siblings.splice(pos.index, 1); selected = null; editingNode = false; });
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
 $('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); scheduleMarkdownHeight(); };
@@ -368,8 +372,30 @@ window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
 $('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[Tree.node('テーマ')]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
-$('importBtn').onclick = () => { if (!flush()) return; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; importName = ''; $('importDialog').showModal(); };
-$('fileInput').onchange = async () => { const file = $('fileInput').files[0]; if (!file) return; $('importError').textContent = ''; $('importText').value = ''; importName = ''; try { if (file.size > 24_000_000) throw Error('ファイルが大きすぎます。'); const value = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer()); $('importText').value = value; importName = file.name; } catch (err) { $('importError').textContent = err.message; } };
+$('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
+$('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
+$('fileInput').onchange = async () => {
+  const request = ++importRequest;
+  const file = $('fileInput').files[0];
+  if (!file) { $('doImport').disabled = false; return; }
+  $('importError').textContent = ''; $('importText').value = ''; importName = '';
+  $('doImport').disabled = true;
+  try {
+    if (file.size > 24_000_000) throw Error('ファイルが大きすぎます。');
+    const value = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+    if (request !== importRequest) return;
+    $('importText').value = value; importName = file.name;
+  } catch (err) {
+    if (request === importRequest) {
+      $('importError').textContent = err.message;
+    }
+  } finally {
+    if (request === importRequest) {
+      $('doImport').disabled = false;
+    }
+  }
+};
+$('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
 $('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => { if (!flush()) return; $('exportFormat').dispatchEvent(new Event('change')); $('exportDialog').showModal(); };
 $('exportFormat').onchange = () => { const format = $('exportFormat').value; $('exportNote').textContent = {markdown:'見出し（最大3階層）と箇条書き。文書名はファイル名として保存します。', outline:'インデント付きテキスト。文書名はファイル名として保存します。', opml:'対応するアウトライナーで再利用できます。', mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。', json:'タイトルと階層を保持するtotonouの編集用形式です。', svg:'画像として保存します。再編集用にはJSONを保存してください。'}[format]; };
@@ -377,19 +403,21 @@ $('copyExport').onclick = () => copy(exportData($('exportFormat').value)[0]);
 $('downloadExport').onclick = () => { const format = $('exportFormat').value; const [content, extension, mime] = exportData(format); const url = URL.createObjectURL(new Blob([content], {type:`${mime};charset=utf-8`})); const link = document.createElement('a'); link.href = url; link.download = `${doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'untitled'}.${extension}`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); if (format !== 'svg') saved = contentKey; $('exportDialog').close(); refreshStatus(); notify('エクスポートを開始しました。'); };
 window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
 /** @brief Markdownソースに箇条書き操作を適用する。
- * @param [in] command 編集コマンド */
-function applyMarkdownCommand(command) {
+ * @param [in] command 編集コマンド
+ * @param [in] result 計算済みの編集結果（省略時は計算する） */
+function applyMarkdownCommand(command, result = null) {
   const editor = $('markdownText');
-  if (editor.hidden) return;
-  const result = MarkdownEdit.apply(editor.value, editor.selectionStart, editor.selectionEnd, command);
-  if (!result) return;
+  if (view !== 'markdown') return;
+  result ??= MarkdownEdit.apply(editor.value, editor.selectionStart, editor.selectionEnd, command);
+  if (!result || result.source === editor.value) return;
+  const change = MarkdownEdit.changedRange(editor.value, result.source);
   editor.focus({preventScroll:true});
-  editor.setSelectionRange(0, editor.value.length);
-  if (!document.execCommand('insertText', false, result.source)) {
-    editor.value = result.source;
+  editor.setSelectionRange(change.start, change.end);
+  if (!document.execCommand(change.text ? 'insertText' : 'delete', false, change.text)) {
+    editor.setRangeText(change.text, change.start, change.end, 'end');
+    editor.oninput();
   }
   editor.setSelectionRange(result.start, result.end);
-  editor.oninput();
 }
 /** @brief Markdown編集中の階層・行操作。
  * @param [in] event キーボードイベント */
@@ -405,9 +433,10 @@ function handleMarkdownKey(event) {
   }
   if (!command) return;
   const editor = $('markdownText');
-  if (!MarkdownEdit.apply(editor.value, editor.selectionStart, editor.selectionEnd, command)) return;
+  const result = MarkdownEdit.apply(editor.value, editor.selectionStart, editor.selectionEnd, command);
+  if (!result) return;
   event.preventDefault();
-  applyMarkdownCommand(command);
+  applyMarkdownCommand(command, result);
 }
 /** @brief 非表示時に未実行のプレビューをキャンセルする。 */
 function cancelPreview() {
