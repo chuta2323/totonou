@@ -38,6 +38,13 @@ document.getElementById('app').addEventListener('load', () => {
     check(!node.isContentEditable && node.textContent === 'edited', 'cancel');
     d.getElementById('tab-markdown').click();
     const source = d.getElementById('markdownText');
+    const preview = d.getElementById('markdownPreview');
+    const toggle = d.getElementById('mdTogglePreview');
+    check(preview.hidden && !source.hidden, 'Preview initially off');
+    toggle.click();
+    check(!preview.hidden && !source.hidden && toggle.getAttribute('aria-pressed') === 'true', 'Preview ON keeps editor');
+    toggle.click();
+    check(preview.hidden && !source.hidden && toggle.getAttribute('aria-pressed') === 'false', 'Preview OFF keeps editor');
     source.value = '**ちゃっぴー**';
     d.getElementById('tab-map').click();
     node = d.querySelector('.map-node[data-node-id]');

@@ -22,8 +22,7 @@ let selectedElement = null;
 let selectedText = '';
 let mdBase = '';
 const PREVIEW_DELAY_MS = 180;
-const COMPACT_PREVIEW_QUERY = '(max-width: 680px)';
-let previewMode = 'source';
+let previewEnabled = false;
 let markdownAutoHeight = false;
 let markdownHeightFrame = null;
 let previewTimer = null;
@@ -361,12 +360,9 @@ $('mdIndent').onclick = () => applyMarkdownCommand('indent');
 $('mdOutdent').onclick = () => applyMarkdownCommand('outdent');
 $('mdUp').onclick = () => applyMarkdownCommand('up');
 $('mdDown').onclick = () => applyMarkdownCommand('down');
-$('mdSource').onclick = () => setPreviewMode('source');
-$('mdSplit').onclick = () => setPreviewMode('split');
-$('mdPreviewOnly').onclick = () => setPreviewMode('preview');
+$('mdTogglePreview').onclick = () => setPreviewEnabled(!previewEnabled);
 $('mdAutoHeight').onclick = () => setMarkdownAutoHeight(!markdownAutoHeight);
 window.addEventListener('resize', scheduleMarkdownHeight);
-matchMedia(COMPACT_PREVIEW_QUERY).addEventListener('change', syncMarkdownPreview);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
 $('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[Tree.node('テーマ')]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
@@ -421,7 +417,7 @@ function cancelPreview() {
 /** @brief 現在のソースを描画する。モード外・同じソースでは処理しない。 */
 function updatePreview() {
   cancelPreview();
-  if (view !== 'markdown' || previewMode === 'source') return;
+  if (view !== 'markdown' || !previewEnabled) return;
   const source = $('markdownText').value;
   if (source === previewSource) return;
   Preview.render($('markdownPreview'), source);
@@ -430,35 +426,27 @@ function updatePreview() {
 /** @brief 入力停止後のみプレビューを更新する。 */
 function schedulePreview() {
   cancelPreview();
-  if (view !== 'markdown' || previewMode === 'source') return;
+  if (view !== 'markdown' || !previewEnabled) return;
   previewTimer = setTimeout(updatePreview, PREVIEW_DELAY_MS);
 }
-/** @brief 端末幅と表示モードをプレビュー領域に反映する。 */
+/** @brief プレビューの表示状態を反映する。ソースは常時表示する。 */
 function syncMarkdownPreview() {
   cancelPreview();
   if (view !== 'markdown') {
     cancelMarkdownHeight();
     return;
   }
-  const compact = matchMedia(COMPACT_PREVIEW_QUERY).matches;
-  if (compact && previewMode === 'split') {
-    previewMode = 'preview';
-  }
-  $('mdSplit').hidden = compact;
-  $('markdownWorkspace').dataset.layout = previewMode;
-  $('markdownText').hidden = previewMode === 'preview';
-  $('mdEditActions').hidden = previewMode === 'preview';
-  $('markdownPreview').hidden = previewMode === 'source';
-  for (const [id, mode] of [['mdSource', 'source'], ['mdSplit', 'split'], ['mdPreviewOnly', 'preview']]) {
-    $(id).setAttribute('aria-pressed', String(mode === previewMode));
-  }
+  $('markdownWorkspace').dataset.layout = previewEnabled ? 'split' : 'source';
+  $('markdownPreview').hidden = !previewEnabled;
+  $('mdTogglePreview').setAttribute('aria-pressed', String(previewEnabled));
+  $('mdTogglePreview').title = previewEnabled ? 'プレビューを非表示' : 'プレビューを表示';
   updatePreview();
   scheduleMarkdownHeight();
 }
-/** @brief ソース・分割・プレビューを切り替える。
- * @param [in] mode 表示方法 */
-function setPreviewMode(mode) {
-  previewMode = mode;
+/** @brief プレビューのON/OFFを切り替える。
+ * @param [in] enabled プレビューを表示するか */
+function setPreviewEnabled(enabled) {
+  previewEnabled = enabled;
   syncMarkdownPreview();
 }
 /** @brief 予約済みの高さ計算をキャンセルする。 */
