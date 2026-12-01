@@ -447,7 +447,12 @@ function renderMap() {
   fragment.append(svg);
   for (const n of layout.nodes) {
     const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
-    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.text;
+    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.image ? (n.image.alt || '画像') : n.text;
+    if (n.image) {
+      const image = document.createElement('img');
+      image.src = n.image.src; image.alt = n.image.alt; image.draggable = false;
+      el.classList.add('image-node'); el.append(image);
+    }
     for (const [i, line] of n.styledLines.entries()) {
       if (i) {
         el.append(document.createTextNode('\n'));
@@ -524,6 +529,68 @@ async function copy(content) {
 for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => switchView(tab.dataset.view);
 $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
 $('applyNode').onclick = finishNodeEdit;
+/** @brief 画像ファイルを端末内で縮小し、保存可能なデータURLを作る。
+ * @param [in] file ローカル画像
+ * @return 埋め込み用Markdown記法のPromise */
+async function prepareImage(file) {
+  const MAX_FILE_BYTES = 20_000_000;
+  const MAX_SIDE = 1024;
+  if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > MAX_FILE_BYTES) throw Error('PNG・JPEG・WebP（20MB以内）を選択してください。');
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (!image.naturalWidth || !image.naturalHeight) throw Error('画像を読み込めません。');
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw Error('画像の変換に対応していません。');
+    let scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]\\\x00-\x1f]/g, ' ').trim().slice(0, 80) || '画像';
+    for (let attempt = 0; attempt < 10; attempt++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const src = canvas.toDataURL('image/webp', .82);
+      const label = '![' + alt + '](' + src + ')';
+      if (Tree.imageInfo(label)) return label;
+      scale *= .75;
+    }
+    throw Error('画像を埋め込み可能な容量まで縮小できません。');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+$('addImage').onclick = () => {
+  if (view !== 'map' || !flush()) return;
+  $('imageInput').value = '';
+  $('imageInput').click();
+};
+$('imageInput').onchange = async () => {
+  const input = $('imageInput'), file = input.files[0];
+  if (!file || view !== 'map') return;
+  const original = doc, parentId = selected;
+  const button = $('addImage');
+  button.disabled = true;
+  try {
+    const label = await prepareImage(file);
+    if (doc !== original || view !== 'map' || (parentId && !Tree.find(doc.roots,parentId))) throw Error('挿入先が変更されました。画像を選び直してください。');
+    if (edit(() => {
+      const parent = parentId ? Tree.find(doc.roots,parentId)?.item : null;
+      if (parentId && !parent) return false;
+      const item = Tree.node(label, [], 'list');
+      (parent?.children ?? doc.roots).push(item);
+      selected = item.id;
+    })) {
+      revealSelectedNode();
+    }
+  } catch (error) {
+    notify(error.message || '画像を読み込めません。', true);
+  } finally {
+    button.disabled = false;
+    input.value = '';
+  }
+};
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
@@ -543,7 +610,21 @@ $('toggleHeading').onclick = () => {
     focusSelectedNode();
   }
 };
-$('remove').onclick = () => edit(pos => { if (!pos) return false; if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false; pos.siblings.splice(pos.index, 1); selected = null; editingNode = false; });
+$('remove').onclick = () => {
+  if (edit(pos => {
+    if (!pos) return false;
+    if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false;
+    selected = (pos.siblings[pos.index + 1] ?? pos.siblings[pos.index - 1] ?? pos.parent)?.id ?? null;
+    pos.siblings.splice(pos.index, 1);
+    editingNode = false;
+  })) {
+    if (selectedElement) {
+      revealSelectedNode();
+    } else {
+      $('emptyAdd').focus({preventScroll:true});
+    }
+  }
+};
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
 $('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); scheduleMarkdownHeight(); };
@@ -666,6 +747,7 @@ function resizeMarkdownSource() {
   markdownHeightFrame = null;
   const source = $('markdownText');
   if (view !== 'markdown') return;
+  source.classList.toggle('has-long-line', /^.{1201}/m.test(source.value));
   source.style.minHeight = '0px';
   source.style.height = '0px';
   const border = source.offsetHeight - source.clientHeight;
@@ -753,6 +835,10 @@ function positionContext() {
  * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
 function beginNodeEdit(selectAll = true) {
   if (!selectedElement || view === 'markdown') return;
+  if (Tree.imageInfo(selectedText)) {
+    notify('画像は削除・移動できます。文字ノードとしては編集できません。');
+    return;
+  }
   editingNode = true;
   syncContext();
   if (!editingLabel) {

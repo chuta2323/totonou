@@ -4,6 +4,9 @@ const Tree = (() => {
   const MAX_NODES = 3000;
   const MAX_DEPTH = 80;
   const MAX_LABEL = 300;
+  const MAX_IMAGE_LENGTH = 240_000;
+  const MAX_IMAGE_TOTAL = 1_500_000;
+  const MAX_IMAGES = 20;
   const MAX_HEADING_DEPTH = 3;
   let nextId = 0;
   /** @brief 新しい項目を生成する。
@@ -18,12 +21,24 @@ const Tree = (() => {
     }
     return item;
   }
+  /** @brief 安全なラスタ画像だけを独立した画像ノードとして解釈する。
+   * @param [in] text 項目の文字列
+   * @return 画像の情報、またはnull */
+  function imageInfo(text) {
+    if (typeof text !== 'string' || !text.startsWith('![') || text.length > MAX_IMAGE_LENGTH + 160) return null;
+    const match = text.match(/^!\[([^\]\r\n]{0,100})\]\((data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2}))\)$/);
+    if (!match) return null;
+    const [, alt, src, mime, data] = match;
+    const signatures = {png:'iVBORw0KGgo', jpeg:'/9j/', webp:'UklGR'};
+    if (data.length > MAX_IMAGE_LENGTH || data.length % 4 || !data.startsWith(signatures[mime])) return null;
+    return {alt, src};
+  }
   /** @brief 外部データを検証し新しいIDで正規化する。
    * @param [in] roots 外部の項目配列
    * @param [in] copy 新しいIDのコピーを作成するか
    * @return 正規化済み配列 */
   function normalize(roots, copy = true) {
-    let count = 0;
+    let count = 0, imageTotal = 0, images = 0;
     /** @brief 項目と子孫を検証する。
      * @param [in] item 項目
      * @param [in] depth 深さ
@@ -31,7 +46,12 @@ const Tree = (() => {
     function visit(item, depth) {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
-      if (!item.text.trim() || item.text.length > MAX_LABEL || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字で入力してください。');
+      const image = imageInfo(item.text);
+      if (image) {
+        imageTotal += image.src.length;
+        if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
+      }
+      if (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
       if (item.format !== undefined && !['heading', 'list'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (copy) {
         return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)), item.format);
@@ -478,12 +498,13 @@ const Tree = (() => {
      * @param [in] item 項目
      * @return 配置用部分木 */
     function measure(item) {
-      const styledLines = linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
+      const image = item.id ? imageInfo(item.text) : null;
+      const styledLines = image ? [[]] : linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
-      const h = Math.max(48, 24 + lines.length * 20);
+      const h = image ? 144 : Math.max(48, 24 + lines.length * 20);
       const kids = item.children.map(measure);
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, lines, styledLines, h, kids, childrenH, span: Math.max(h, childrenH)};
+      return {item, image, lines, styledLines, h, kids, childrenH, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -493,7 +514,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
+      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -530,7 +551,12 @@ const Tree = (() => {
   function toSvg(doc) {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
-    const boxes = nodes.map(n => `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/><text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text></g>`).join('');
+    const boxes = nodes.map(n => {
+      const content = n.image
+        ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
+        : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
+      return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}</g>`;
+    }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
@@ -540,6 +566,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, imageInfo, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

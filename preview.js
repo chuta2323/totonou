@@ -40,7 +40,16 @@ const Preview = (() => {
    * @param [in,out] parent 出力先
    * @param [in] source Markdown文字列 */
   function appendInline(parent, source) {
-    appendRuns(parent, Tree.inlineRuns(source));
+    const info = Tree.imageInfo(source);
+    if (info) {
+      const image = document.createElement('img');
+      image.alt = info.alt;
+      image.src = info.src;
+      image.draggable = false;
+      parent.append(image);
+    } else {
+      appendRuns(parent, Tree.inlineRuns(source));
+    }
   }
 
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
@@ -53,10 +62,16 @@ const Preview = (() => {
       return;
     }
     const stack = [];
-    let count = 0;
+    let count = 0, images = 0, imageTotal = 0;
     for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
       if (!raw.trim()) continue;
-      if (++count > MAX_LINES || raw.length > MAX_LINE_LENGTH) {
+      const label = raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
+      const image = Tree.imageInfo(label);
+      if (image) {
+        images++;
+        imageTotal += image.src.length;
+      }
+      if (++count > MAX_LINES || (raw.length > MAX_LINE_LENGTH && !image) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
         target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
         return;
       }

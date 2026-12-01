@@ -80,6 +80,14 @@ function run() {
     if (Tree.move(movable,moveB.id,moveA.id,'child') || Tree.move(movable,moveB.id,moveB.id,'after')) throw Error('Cycle');
     if (Tree.move(movable,moveB.id,moveC.id,'before')) throw Error('No-op');
     tests += 5;
+    const imageLabel = "![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)";
+    const imageDoc = {title:'image',roots:[n('parent',[n(imageLabel,[],'list')])]};
+    for (const [format,fn] of Object.entries(encode)) {
+      if (Tree.rootsKey(Tree.parse(fn(imageDoc),format,'image.txt').roots) !== Tree.rootsKey(imageDoc.roots)) throw Error('Image roundtrip '+format);
+      tests++;
+    }
+    if (!Tree.layout(imageDoc).nodes[1].image || !Tree.toSvg(imageDoc).includes('<image ')) throw Error('Image rendering');
+    tests++;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

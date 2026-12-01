@@ -107,6 +107,18 @@ document.getElementById('app').addEventListener('load', () => {
     key(added,'Enter',{ctrlKey:true});
     d.getElementById('tab-markdown').click();
     check(source.value === '- A\n  - A1\n- Above\n- C\n- B\n', 'Order and subtree preserved');
+    source.value = '- A\n  - X\n  - Y\n- B\n';
+    d.getElementById('tab-map').click();
+    findNode('X').click();
+    key(findNode('X'),'Delete');
+    check(findNode('Y').classList.contains('selected'), 'Delete selects next sibling');
+    key(findNode('Y'),'Delete');
+    check(findNode('A').classList.contains('selected'), 'Delete selects parent');
+    source.value = '';
+    d.getElementById('tab-markdown').click();
+    source.value = '- '+"![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)";
+    d.getElementById('tab-map').click();
+    check(d.querySelector('.image-node img')?.alt === 'sample', 'Embedded image displayed');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

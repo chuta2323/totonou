@@ -36,6 +36,9 @@ function run() {
   check(target.textContent.includes('表示上限'), 'line limit');
   Preview.render(target, Array(3001).fill('- item').join('\n'));
   check(target.textContent.includes('表示上限'), 'line count limit');
+  Preview.render(target, '- '+"![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)"+'\n- ![remote](https://example.com/a.png)');
+  check(target.querySelectorAll('img').length === 1, 'Only embedded raster image');
+  check(target.querySelector('img').alt === 'sample', 'Image alt');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
