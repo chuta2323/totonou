@@ -3,8 +3,8 @@
 const $ = id => document.getElementById(id);
 const HISTORY_LIMIT = 60;
 const HISTORY_WEIGHT_LIMIT = 4_000_000;
-// 文書名は表示用の親であり、Markdown本文の項目には含めない。
-const DOCUMENT_ROOT_ID = 'document-title';
+// 文書名は固定H1であり、本文の項目配列とは分離して保持する。
+const DOCUMENT_ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 let doc = {title: '無題', roots: []};
 let selected = null;
 let editingNode = false;
@@ -176,9 +176,8 @@ function flush() {
     if (pendingAddition) {
       discardAddition();
       if (title !== doc.title) {
-        remember();
-        doc.title = title;
-        render();
+        $('docTitle').value = title;
+        return flush();
       }
       return true;
     }
@@ -203,9 +202,29 @@ function flush() {
   let markdownSource;
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
     try {
-      const parsed = Tree.parse(MarkdownEdit.expandImages($('markdownText').value, imageRefs), 'markdown');
-      roots = parsed.roots;
-      markdownSource = parsed.markdownSource;
+      const source = MarkdownEdit.expandImages($('markdownText').value, imageRefs);
+      const oldBody = Tree.toMarkdown(doc).split('\n').slice(1).join('\n');
+      const parsed = Tree.parse(source, 'markdown', doc.title+'.md');
+      if (parsed.title !== doc.title) {
+        title = parsed.title;
+      }
+      if (source.split('\n').slice(1).join('\n') === oldBody && source.startsWith('# ')) {
+        roots = structuredClone(doc.roots);
+        Tree.reconcileLinks(doc.roots, roots, doc.title, title);
+        markdownSource = Tree.rootsKey(roots) === Tree.rootsKey(doc.roots) ? doc.markdownSource : undefined;
+      } else {
+        if (parsed.warning) throw Error(parsed.warning+' リンクを確認してください。');
+        roots = parsed.roots;
+        markdownSource = parsed.markdownSource;
+        if (title !== parsed.title) {
+          const previous = structuredClone(roots);
+          Tree.reconcileLinks(previous, roots, parsed.title, title);
+          if (Tree.rootsKey(previous) !== Tree.rootsKey(roots)) {
+            markdownSource = undefined;
+          }
+        }
+      }
+      Tree.normalize(roots,false);
     }
     catch (err) { notify(err.message, true); return false; }
   }
@@ -219,7 +238,7 @@ function flush() {
       } else {
         target.item.text = label;
       }
-      Tree.reconcileLinks(doc.roots,renamedRoots);
+      Tree.reconcileLinks(doc.roots, renamedRoots, doc.title, title);
       Tree.normalize(renamedRoots,false);
     } catch (error) {
       if (!removeEmpty) {
@@ -228,6 +247,19 @@ function flush() {
       // 削除すると既存のリンク・階層が不正になる場合は元のノードを保持する。
       renamedRoots = null;
       removeEmpty = false;
+    }
+  }
+  if (title !== doc.title && !roots && !renamedRoots) {
+    try {
+      const changed = structuredClone(doc.roots);
+      Tree.reconcileLinks(doc.roots, changed, doc.title, title);
+      Tree.normalize(changed, false);
+      if (Tree.rootsKey(changed) !== Tree.rootsKey(doc.roots)) {
+        renamedRoots = changed;
+      }
+    } catch (error) {
+      notify(error.message, true);
+      return false;
     }
   }
   if (title !== doc.title || roots || renamedRoots || pendingAddition) {
@@ -277,7 +309,7 @@ function edit(action, provisional = false, reconcile = true) {
     if (action(Tree.find(doc.roots, selected)) === false) return false;
     Tree.normalize(doc.roots, false);
     if (reconcile) {
-      Tree.reconcileLinks(previous.doc.roots,doc.roots);
+      Tree.reconcileLinks(previous.doc.roots, doc.roots, previous.doc.title, doc.title);
     }
     Tree.normalize(doc.roots,false);
     delete doc.markdownSource;
@@ -1237,11 +1269,11 @@ function cancelCrossLink() {
 function finishCrossLink(id) {
   const from = linkSource;
   if (!from) return;
-  if (id === from || !Tree.crossLinkAnchor(doc.roots, id)) {
+  if (id === from || !Tree.crossLinkAnchor(doc.roots, id, doc.title)) {
     notify('リンク先は見出し、または階層を維持して見出し化できる別のノードを選択してください。',true); return;
   }
   linkSource = null;
-  if (edit(()=>Tree.toggleCrossLink(doc.roots,from,id), false, false)) {
+  if (edit(()=>Tree.toggleCrossLink(doc.roots, from, id, doc.title), false, false)) {
     notify('クロスリンクを更新しました。'); revealSelectedNode();
   } else {
     syncContext();
@@ -1466,7 +1498,7 @@ function syncContext() {
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
-  const targets = item ? Tree.crossLinkTargets(doc.roots) : new Set();
+  const targets = item ? Tree.crossLinkTargets(doc.roots, doc.title) : new Set();
   link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text) || item.block) || !Array.from(targets).some(id=>id!==selected);
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
   const world = $('mapWorld');
@@ -1476,7 +1508,7 @@ function syncContext() {
       element.classList.toggle('link-target', element.dataset.nodeId !== linkSource && targets.has(element.dataset.nodeId));
     }
   }
-  const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
+  const heading = selected === DOCUMENT_ROOT_ID || Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
   const toggle = $('toggleHeading');
   toggle.disabled = !selected || selected === DOCUMENT_ROOT_ID || !Tree.toggleFormat(doc.roots, selected);
   toggle.setAttribute('aria-pressed', String(heading));

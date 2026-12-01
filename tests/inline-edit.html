@@ -41,7 +41,7 @@ document.getElementById('app').addEventListener('load', () => {
     center().click();
     check(d.getElementById('remove').disabled && d.getElementById('addSibling').disabled && !d.getElementById('moveHandle'), 'Center protected');
     d.getElementById('tab-markdown').click();
-    check(d.getElementById('markdownText').value === '', 'Title not duplicated into Markdown');
+    check(d.getElementById('markdownText').value === '# 計画\n', 'Title is H1');
     d.getElementById('tab-map').click();
     center().click();
     d.getElementById('addChild').click();
@@ -80,7 +80,7 @@ document.getElementById('app').addEventListener('load', () => {
     node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     check(node.querySelector('strong')?.textContent === 'ちゃっぴー', 'cancel restores styling');
     d.getElementById('tab-markdown').click();
-    check(source.value === '**ちゃっぴー**', 'exact source after cancel');
+    check(source.value === '# 計画\n**ちゃっぴー**', 'exact source after cancel');
     d.getElementById('tab-map').click();
     node = d.querySelector('.map-node[data-node-id]:not(.root)');
     edit(node);
@@ -92,14 +92,14 @@ document.getElementById('app').addEventListener('load', () => {
     node.textContent = '**ちゃっぴー**';
     node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));
     d.getElementById('tab-markdown').click();
-    check(source.value === '- **ちゃっぴー**\n', 'edited source roundtrip preserves style');
+    check(source.value === '# 計画\n- **ちゃっぴー**\n', 'edited source roundtrip preserves style');
     source.value = '- A\n- **ちゃっぴー**';
     source.focus(); source.setSelectionRange(source.value.length, source.value.length);
     source.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
     check(source.value === '- A\n  - **ちゃっぴー**', 'Markdown indent');
     source.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
     check(source.value === '- A\n- **ちゃっぴー**', 'Markdown outdent');
-    source.value = '# A\n- B\n## C\n';
+    source.value = '# 計画\n## A\n- B\n### C\n';
     d.getElementById('tab-map').click();
     node = Array.from(d.querySelectorAll('.map-node[data-node-id]:not(.root)')).find(n => n.title === 'C');
     check(node.classList.contains('heading'), 'Markdown heading thick border');
@@ -113,7 +113,7 @@ document.getElementById('app').addEventListener('load', () => {
     node = Array.from(d.querySelectorAll('.map-node[data-node-id]:not(.root)')).find(n => n.title === 'C');
     check(node.classList.contains('heading'), 'Toggle back to heading');
     d.getElementById('tab-markdown').click();
-    check(source.value === '# A\n- B\n## C\n', 'Both directions');
+    check(source.value === '# 計画\n## A\n- B\n### C\n', 'Both directions');
     source.value = '- A\n  - A1\n- B\n- C\n';
     d.getElementById('tab-map').click();
     const findNode = text => Array.from(d.querySelectorAll('.map-node[data-node-id]:not(.root)')).find(n => n.title === text);
@@ -134,7 +134,7 @@ document.getElementById('app').addEventListener('load', () => {
     added.textContent = 'Above';
     key(added,'Enter',{ctrlKey:true});
     d.getElementById('tab-markdown').click();
-    check(source.value === '- A\n  - A1\n- Above\n- C\n- B\n', 'Order and subtree preserved');
+    check(source.value === '# 計画\n- A\n  - A1\n- Above\n- C\n- B\n', 'Order and subtree preserved');
     source.value = '- A\n  - X\n  - Y\n- B\n';
     d.getElementById('tab-map').click();
     findNode('X').click();
@@ -248,7 +248,7 @@ document.getElementById('app').addEventListener('load', () => {
     check(countNodes() === initialCount && noError(), 'Empty task discarded');
     findNode('親').click(); addChild.click();
     d.getElementById('tab-markdown').click();
-    check(source.value === '- 親\n  - 子\n- [ ] 作業\n- 末尾\n', 'Draft not in Markdown');
+    check(source.value === '# 計画\n- 親\n  - 子\n- [ ] 作業\n- 末尾\n', 'Draft not in Markdown');
     d.getElementById('tab-map').click();
     findNode('親').click(); addChild.click();
     blankEditor().textContent = '追加';
@@ -310,7 +310,7 @@ document.getElementById('app').addEventListener('load', () => {
     // 余白のマウスドラッグは表示範囲だけを変更する。
     d.getElementById('tab-markdown').click();
     source.value = '- Pan A\n  - B\n    - C\n      - D\n        - E\n          - F\n' + Array.from({length:40},(_,i)=>'- Pan '+i).join('\n') + '\n';
-    const panSource = source.value;
+    const panSource = '# 無題\n'+source.value;
     d.getElementById('tab-map').click();
     const viewport = d.getElementById('viewport');
     const bounds = viewport.getBoundingClientRect();
@@ -372,7 +372,7 @@ document.getElementById('app').addEventListener('load', () => {
         // 実際のドラッグ直後にブラウザが生成し得るクリックを消費する。
         viewport.click();
         d.getElementById('tab-markdown').click();
-        check(source.value==='- 移動先\n  - 移動元\n    - 子孫\n','Subtree moved '+pointerType);
+        check(source.value==='# 無題\n- 移動先\n  - 移動元\n    - 子孫\n','Subtree moved '+pointerType);
         d.getElementById('undo').click();
         d.getElementById('tab-map').click();
         findNode('移動元').click();
@@ -396,7 +396,20 @@ document.getElementById('app').addEventListener('load', () => {
     d.getElementById('redo').click();
     check(findNode('接続先').classList.contains('heading') && d.querySelector('.cross-links'), 'Redo restores both');
     d.getElementById('tab-markdown').click();
-    check(source.value.includes('[参照](#接続先)') && source.value.includes('# 接続先'), 'Standard Markdown output');
+    check(source.value.includes('[参照](#接続先)') && source.value.includes('## 接続先'), 'Standard Markdown output');
+    source.value = '# 文書\n- 接続元\n## 文書\n';
+    d.getElementById('tab-map').click();
+    check(title.value==='文書' && center().title==='文書' && center().classList.contains('heading'),'H1 and title synchronized');
+    findNode('接続元').click(); d.getElementById('crossLink').click();
+    check(center().classList.contains('link-target'),'H1 link target');
+    center().click();
+    check(d.querySelector('.cross-links'),'H1 arrow');
+    title.value='変更'; title.dispatchEvent(new w.Event('change',{bubbles:true}));
+    d.getElementById('tab-markdown').click();
+    check(source.value.startsWith('# 変更\n') && source.value.includes('[参照](#変更)'),'Rename H1 updates link');
+    source.value=source.value.replace('# 変更\n','# 再変更\n');
+    d.getElementById('tab-map').click();
+    check(title.value==='再変更' && center().title==='再変更' && d.querySelector('.cross-links'),'Markdown H1 rename follows link');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

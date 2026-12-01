@@ -2,7 +2,7 @@
 'use strict';
 const Preview = (() => {
   const MAX_SOURCE_LENGTH = 3_000_000;
-  const MAX_LINES = 3000;
+  const MAX_LINES = 3001;
   const MAX_LINE_LENGTH = 1200;
 
   /** @brief 装飾付き文字列を安全なDOMへ追加する。

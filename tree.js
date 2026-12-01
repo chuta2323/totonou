@@ -2,6 +2,7 @@
 'use strict';
 const Tree = (() => {
   const MAX_NODES = 3000;
+  const DOCUMENT_ROOT_ID = 'document-title';
   const MAX_DEPTH = 80;
   const MAX_LABEL = 300;
   const MAX_IMAGE_LENGTH = 240_000;
@@ -331,8 +332,9 @@ const Tree = (() => {
   /** @brief テキストの階層を解釈する。
    * @param [in] source テキスト
    * @param [in] markdown Markdownとして解釈するか
+   * @param [out] sourceLevels 原文の見出しレベル（任意）
    * @return 項目配列 */
-  function parseText(source, markdown) {
+  function parseText(source, markdown, sourceLevels = null) {
     const roots = [];
     const headings = [];
     let list = [];
@@ -367,6 +369,9 @@ const Tree = (() => {
         const level = heading[1].length;
         while (headings.length && headings.at(-1).level >= level) headings.pop();
         const item = node(heading[2].trim(), [], 'heading');
+        if (sourceLevels) {
+          sourceLevels.set(item.id, level);
+        }
         (headings.at(-1)?.item.children ?? roots).push(item);
         headings.push({level, item});
         list = [];
@@ -400,8 +405,9 @@ const Tree = (() => {
    * @param [in] roots 項目配列
    * @param [in] override 切替の試算用のIDと書式
    * @param [out] candidates 見出し化可能な項目ID（任意）
+   * @param [in] startLevel 本文の開始レベル（旧形式の移行時のみ1）
    * @return IDごとの見出しレベル（0は箇条書き） */
-  function headingPlan(roots, override = null, candidates = null) {
+  function headingPlan(roots, override = null, candidates = null, startLevel = 2) {
     const levels = new Map();
     const fixedList = item => tableInfo(item.text) || item.block;
     const formatOf = item => fixedList(item) || (override?.id === item.id ? override.format : item.format) === 'ordered' ? 'list' : (override?.id === item.id ? override.format : item.format);
@@ -425,7 +431,7 @@ const Tree = (() => {
             }
           }
         }
-        const automatic = depth <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
+        const automatic = depth - startLevel + 1 <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
         for (let i = lastList + 1; i < items.length; i++) {
           const format = formatOf(items[i]);
           if (format === 'heading' || (format === undefined && automatic)) {
@@ -440,7 +446,7 @@ const Tree = (() => {
         visit(item.children, depth + 1, heading);
       }
     }
-    visit(roots, 1, true);
+    visit(roots, startLevel, true);
     return levels;
   }
   /** @brief 選択項目の実際の書式を反転できるか試算する。
@@ -584,6 +590,51 @@ const Tree = (() => {
     const content = visit({text: doc.title, children: doc.roots}, ' TOTONOU_FOREST="true"');
     return `<?xml version="1.0" encoding="UTF-8"?>\n<map version="1.0.1" TOTONOU_TITLE="${xml(doc.title)}">${content}</map>\n`;
   }
+  /** @brief 見出しの階層を正規化し、既存アンカーの接続先を保持する。
+   * @param [in,out] doc ドキュメント
+   * @param [in] body Markdown本文
+   * @param [in] sourceLevels 原文の見出しレベル
+   * @param [in] sourceTitle 原文のH1タイトル（存在する場合） */
+  function normalizeMarkdownBody(doc, body, sourceLevels, sourceTitle) {
+    const old = anchors(doc.roots, null, sourceTitle, sourceLevels);
+    const before = rootsKey(doc.roots);
+    if (reconcileAnchors(old, doc.roots, doc.title, true)) {
+      doc.warning = '見出し上限により維持できないリンク先があります。該当するリンクは文字だけ保持します。';
+    }
+    const planned = headingPlan(doc.roots);
+    if (before === rootsKey(doc.roots) && itemsInOrder(doc.roots).every(item => (sourceLevels.get(item.id) || 0) === planned.get(item.id))) {
+      if (body !== toText(doc.roots, true)) {
+        doc.markdownSource = body;
+      }
+    }
+  }
+  /** @brief 先頭の単独H1を文書名とし、複数H1の場合は全項目を本文に保持する。
+   * @param [in] source Markdown原文
+   * @param [in] fallbackTitle H1がない場合の文書名
+   * @return ドキュメント */
+  function parseMarkdown(source, fallbackTitle) {
+    const first = source.match(/^(?:[ \t]*\r?\n)* {0,3}#(?:[ \t]+([^\r\n]*))?(?:\r?\n|$)/);
+    let title = fallbackTitle, body = source, sourceTitle, roots;
+    let levels = new Map();
+    if (first && (first[1]?.trim().length ?? 0) <= 120) {
+      const rest = source.slice(first[0].length);
+      roots = parseText(rest, true, levels);
+      if (![...levels.values()].includes(1)) {
+        title = validateTitle(first[1] || '');
+        sourceTitle = title;
+        body = rest;
+      } else {
+        roots = undefined;
+      }
+    }
+    if (!roots) {
+      levels = new Map();
+      roots = parseText(source, true, levels);
+    }
+    const doc = {title: validateTitle(title), roots};
+    normalizeMarkdownBody(doc, body, levels, sourceTitle);
+    return doc;
+  }
   /** @brief 入力形式を判定し階層へ変換する。
    * @param [in] source ファイル内容
    * @param [in] format 形式
@@ -610,7 +661,8 @@ const Tree = (() => {
       const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
       if (data.markdownSource !== undefined) {
         if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000) throw Error('Markdown原文が正しくありません。');
-        const parsed = parseText(data.markdownSource, true);
+        const rawLevels = new Map();
+        const parsed = parseText(data.markdownSource, true, rawLevels);
         if (rootsKey(parsed) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
         // 旧JSONには書式がないため、保持された原文から補う。
         const pairs = result.roots.map((item, i) => [item, parsed[i]]);
@@ -624,25 +676,34 @@ const Tree = (() => {
           }
           item.children.forEach((child, i) => pairs.push([child, sourceItem.children[i]]));
         }
-        const levels = headingPlan(result.roots);
-        const sourceLevels = headingPlan(parsed);
+        const startLevel = data.titleHeading === true ? 2 : 1;
+        const levels = headingPlan(result.roots, null, null, startLevel);
+        const sourceLevels = headingPlan(parsed, null, null, startLevel);
         const actual = [...levels.values()].map(Boolean);
         const expected = [...sourceLevels.values()].map(Boolean);
         const actualNumbers = [...orderedNumbers(result.roots).values()];
         const expectedNumbers = [...orderedNumbers(parsed).values()];
         if (JSON.stringify(actualNumbers) !== JSON.stringify(expectedNumbers)) throw Error('Markdown原文と番号付きリストが一致しません。');
         if (actual.some((value, i) => value !== expected[i])) throw Error('Markdown原文と書式が一致しません。');
-        result.markdownSource = data.markdownSource;
+        const parsedItems = itemsInOrder(parsed), resultItems = itemsInOrder(result.roots);
+        const originalLevels = new Map(resultItems.map((item,i)=>[item.id,rawLevels.get(parsedItems[i].id)||0]));
+        normalizeMarkdownBody(result, data.markdownSource, originalLevels, data.titleHeading === true ? result.title : undefined);
+      }
+      if (data.markdownSource === undefined && data.titleHeading !== true) {
+        const old = anchors(result.roots, null, undefined, headingPlan(result.roots, null, null, 1));
+        if (reconcileAnchors(old, result.roots, result.title, true)) {
+          result.warning = '見出し上限により維持できないリンク先があります。該当するリンクは文字だけ保持します。';
+        }
       }
       const stack = [...data.roots];
-      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource'].includes(key));
+      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource', 'titleHeading'].includes(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
         ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format','block','number'].includes(key));
         stack.push(...item.children);
       }
       if (ignored) {
-        result.warning = 'JSONの補助情報は保持しません。';
+        result.warning = [result.warning, 'JSONの補助情報は保持しません。'].filter(Boolean).join('\n');
       }
       return result;
     }
@@ -653,12 +714,8 @@ const Tree = (() => {
       return parseMindmap(source, title);
     }
     if (format !== 'markdown' && format !== 'outline') throw Error('未対応の形式です。');
-    const roots = parseText(source, format === 'markdown');
-    const result = {title: validateTitle(title), roots};
-    if (format === 'markdown' && source !== toText(roots, true)) {
-      result.markdownSource = source;
-    }
-    return result;
+    if (format === 'markdown') return parseMarkdown(source, title);
+    return {title: validateTitle(title), roots: parseText(source, false)};
   }
   /** @brief IDと書式を除いた階層の同一性を判定するキーを生成する。
    * @param [in] roots 項目配列
@@ -670,13 +727,13 @@ const Tree = (() => {
    * @param [in] doc ドキュメント
    * @return Markdownソース */
   function toMarkdown(doc) {
-    return doc.markdownSource ?? toText(doc.roots, true);
+    return '# '+doc.title+'\n'+(doc.markdownSource ?? toText(doc.roots, true));
   }
   /** @brief 保存用JSONを生成する。
    * @param [in] doc ドキュメント
    * @return JSON文字列 */
   function toJson(doc) {
-    return JSON.stringify({schemaVersion: 1, title: doc.title, roots: doc.roots, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
+    return JSON.stringify({schemaVersion: 1, titleHeading: true, title: doc.title, roots: doc.roots, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
   /** @brief 両モード共通のインラインMarkdownを装飾付き文字列へ分解する。
    * @param [in] source Markdown文字列
@@ -732,9 +789,14 @@ const Tree = (() => {
   /** @brief 実際に見出しとして出力される項目のアンカーを求める。
    * @param [in] roots 項目配列
    * @param [in] override 見出し化の試算用書式
+   * @param [in] title H1の文書名（省略時は本文のみ）
+   * @param [in] sourceLevels 原文の見出しレベル（任意）
    * @return IDとアンカーの対応 */
-  function anchors(roots, override = null) {
-    const levels = headingPlan(roots, override), used = new Set(), result = new Map();
+  function anchors(roots, override = null, title, sourceLevels = null) {
+    const levels = sourceLevels ?? headingPlan(roots, override), used = new Set(), result = new Map();
+    if (title !== undefined) {
+      result.set(DOCUMENT_ROOT_ID, headingAnchor(title, used));
+    }
     for (const item of itemsInOrder(roots)) {
       if (levels.get(item.id)) {
         result.set(item.id,headingAnchor(item.text,used));
@@ -770,59 +832,86 @@ const Tree = (() => {
   }
   /** @brief 元の接続先IDを維持しながら、変更後の見出しアンカーにリンクを追従させる。
    * @param [in] before 変更前の項目配列
-   * @param [in,out] after 変更後の項目配列 */
-  function reconcileLinks(before, after) {
-    const old = new Map(Array.from(anchors(before),([id,anchor])=>[anchor,id]));
-    const current = anchors(after), remaining = new Set(itemsInOrder(after).map(item=>item.id));
+   * @param [in,out] after 変更後の項目配列
+   * @param [in] beforeTitle 変更前のH1タイトル（任意）
+   * @param [in] afterTitle 変更後のH1タイトル（任意） */
+  function reconcileLinks(before, after, beforeTitle, afterTitle = beforeTitle) {
+    reconcileAnchors(anchors(before, null, beforeTitle), after, afterTitle);
+  }
+  /** @brief 元のアンカーが指す項目IDを維持する。
+   * @param [in] previous 元のID・アンカー対応
+   * @param [in,out] after 変更後の項目配列
+   * @param [in] title H1タイトル（任意）
+   * @param [in] importing 読込時は維持不能なリンクを文字として保持するか
+   * @retval true 維持できないリンクがあった
+   * @retval false 全リンクを維持 */
+  function reconcileAnchors(previous, after, title, importing = false) {
+    const old = new Map(Array.from(previous,([id,anchor])=>[anchor,id]));
+    const current = anchors(after, null, title), remaining = new Set(itemsInOrder(after).map(item=>item.id));
+    if (title !== undefined) {
+      remaining.add(DOCUMENT_ROOT_ID);
+    }
+    let lost = false;
     for (const item of itemsInOrder(after)) {
       const text = rewriteLinks(item.text,localLinks(item),(run,raw)=>{
         const id = old.get(fragmentId(run.url));
         if (!id) return raw;
         if (!remaining.has(id)) return run.text;
         const anchor = current.get(id);
-        if (!anchor) throw Error('リンク先の見出しを維持してください。先にクロスリンクを解除してください。');
+        if (!anchor) {
+          if (!importing) throw Error('リンク先の見出しを維持してください。先にクロスリンクを解除してください。');
+          lost = true;
+          return run.text;
+        }
         return anchor === fragmentId(run.url) ? raw : '['+run.text+'](#'+anchor+')';
       });
       item.text = text;
     }
+    return lost;
   }
   /** @brief 現行の見出し化ルールで接続可能な候補を一括取得する。
    * @param [in] roots 項目配列
+   * @param [in] title H1の文書名（任意）
    * @return 接続先候補IDの集合 */
-  function crossLinkTargets(roots) {
+  function crossLinkTargets(roots, title) {
     const candidates = new Set();
     headingPlan(roots, null, candidates);
+    if (title !== undefined && headingAnchor(title, new Set())) {
+      candidates.add(DOCUMENT_ROOT_ID);
+    }
     return candidates;
   }
   /** @brief 接続先の現在または見出し化後のアンカーを求める。
    * @param [in] roots 項目配列
    * @param [in] id 接続先ID
+   * @param [in] title H1の文書名（任意）
    * @return アンカー、または空文字列 */
-  function crossLinkAnchor(roots, id) {
-    const current = anchors(roots);
+  function crossLinkAnchor(roots, id, title) {
+    const current = anchors(roots, null, title);
     if (current.has(id)) return current.get(id);
     if (toggleFormat(roots, id) !== 'heading') return '';
-    return anchors(roots, {id, format:'heading'}).get(id) || '';
+    return anchors(roots, {id, format:'heading'}, title).get(id) || '';
   }
   /** @brief 必要なら既存ルールで見出し化し、リンクを追加または解除する。
    * @note 書式変更とリンク変更を個別に照合し、同名見出しへの既存リンクを保持する。
    * @param [in,out] roots 項目配列
    * @param [in] from 接続元ID
    * @param [in] to 接続先ID
+   * @param [in] title H1の文書名（任意）
    * @retval true 変更した
    * @retval false 不正な接続先 */
-  function toggleCrossLink(roots, from, to) {
+  function toggleCrossLink(roots, from, to, title) {
     const item = find(roots, from)?.item;
-    if (!item || from === to || imageInfo(item.text) || tableInfo(item.text) || item.block || !crossLinkAnchor(roots, to)) return false;
-    const target = find(roots, to).item;
-    if (!anchors(roots).has(to)) {
+    if (!item || from === to || imageInfo(item.text) || tableInfo(item.text) || item.block || !crossLinkAnchor(roots, to, title)) return false;
+    if (!anchors(roots, null, title).has(to)) {
+      const target = find(roots, to).item;
       const beforeHeading = structuredClone(roots);
       target.format = toggleFormat(roots, to);
       delete target.number;
-      reconcileLinks(beforeHeading, roots);
+      reconcileLinks(beforeHeading, roots, title);
     }
     const beforeLink = structuredClone(roots);
-    const anchor = anchors(roots).get(to);
+    const anchor = anchors(roots, null, title).get(to);
     const links = localLinks(item).filter(run=>fragmentId(run.url)===anchor);
     if (links.length) {
       const text = rewriteLinks(item.text,links,run=>run.text === '参照' ? '' : run.text).trim();
@@ -830,7 +919,7 @@ const Tree = (() => {
     } else {
       item.text += ' [参照](#'+anchor+')';
     }
-    reconcileLinks(beforeLink, roots);
+    reconcileLinks(beforeLink, roots, title);
     return true;
   }
   /** @brief 表示位置の間を結ぶクロスリンクのパスと矢じり。
@@ -931,7 +1020,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
+      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -945,7 +1034,8 @@ const Tree = (() => {
     place(center, PAD, PAD + totalH / 2, null);
     const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w), 0) + PAD;
     const byId = new Map(nodes.map(node=>[node.id,node]));
-    const byAnchor = new Map(Array.from(anchors(doc.roots),([id,anchor])=>[anchor,id]));
+    byId.set(DOCUMENT_ROOT_ID, nodes[0]);
+    const byAnchor = new Map(Array.from(anchors(doc.roots, null, doc.title),([id,anchor])=>[anchor,id]));
     const crossLinks = [];
     for (const item of itemsInOrder(doc.roots)) {
       const targets = new Set(localLinks(item).map(run=>byAnchor.get(fragmentId(run.url))));
@@ -999,6 +1089,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

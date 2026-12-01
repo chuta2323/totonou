@@ -16,7 +16,7 @@ function run() {
     const many=Array.from({length:3000},(_,i)=>Tree.node('item '+i));cases.push({title:'many',roots:many});
     let tests=0;
     for(const doc of cases) {
-      for(const [format,output] of [['markdown',Tree.toText(doc.roots,true)],['outline',Tree.toText(doc.roots,false)],['opml',Tree.toOpml(doc)],['mindmap',Tree.toMindmap(doc)],['json',Tree.toJson(doc)]]) {
+      for(const [format,output] of [['markdown',Tree.toMarkdown(doc)],['outline',Tree.toText(doc.roots,false)],['opml',Tree.toOpml(doc)],['mindmap',Tree.toMindmap(doc)],['json',Tree.toJson(doc)]]) {
         const restored=Tree.parse(output,format,doc.title+'.txt');
         if(restored.title!==doc.title || Tree.rootsKey(restored.roots)!==Tree.rootsKey(doc.roots))throw Error('Roundtrip '+format+' '+doc.title+'\n'+JSON.stringify(restored.roots.slice(0,2)));
         if(restored.warning) throw Error('Unexpected warning '+format+' '+restored.warning);
@@ -24,7 +24,7 @@ function run() {
       }
     }
     // All pairwise conversions (through the model).
-    const encode={markdown:d=>Tree.toText(d.roots,true),outline:d=>Tree.toText(d.roots,false),opml:Tree.toOpml,mindmap:Tree.toMindmap,json:Tree.toJson};
+    const encode={markdown:Tree.toMarkdown,outline:d=>Tree.toText(d.roots,false),opml:Tree.toOpml,mindmap:Tree.toMindmap,json:Tree.toJson};
     for(const [a,exportA] of Object.entries(encode))for(const [b,exportB] of Object.entries(encode)){
       const d=cases[0], middle=Tree.parse(exportA(d),a,d.title+'.txt'), result=Tree.parse(exportB(middle),b,d.title+'.txt');
       if(d.title!==result.title || Tree.rootsKey(d.roots)!==Tree.rootsKey(result.roots))throw Error('Pair '+a+' '+b);tests++;
@@ -37,7 +37,7 @@ function run() {
     }
     if(!Tree.parse('<opml><body><outline text="abc" _note="loss"/></body></opml>','opml').warning)throw Error('No OPML warning');
     if(!Tree.parse('<map><node TEXT="abc" COLOR="#fff"/></map>','mindmap').warning)throw Error('No MM warning');
-    const md = '# Heading\n- **ちゃっぴー**\n\n- _em_\n'; const rich = Tree.parse(md,'markdown'); if (Tree.toMarkdown(rich)!==md || rich.roots[0].children[0].text!=='**ちゃっぴー**' || Tree.toMarkdown(Tree.parse(Tree.toJson(rich),'json'))!==md) throw Error('Markdown source retention');
+    const md = '# Heading\n- **ちゃっぴー**\n\n- _em_\n'; const rich = Tree.parse(md,'markdown'); if (Tree.toMarkdown(rich)!==md || rich.title!=='Heading' || rich.roots[0].text!=='**ちゃっぴー**' || Tree.toMarkdown(Tree.parse(Tree.toJson(rich),'json'))!==md) throw Error('Markdown source retention');
     if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'lost'}]}),'json').warning)throw Error('No JSON warning');
     const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
     const n = Tree.node;
@@ -55,23 +55,24 @@ function run() {
     for (const {roots, expected} of headingCases) {
       const doc = {title:'test',roots};
       const output = Tree.toMarkdown(doc);
-      if (output !== expected) throw Error('Heading output: '+output);
+      const canonical = '# test\n'+expected.replace(/^#{1,5} /gm, match=>'#'+match);
+      if (output !== canonical) throw Error('Heading output: '+output);
       const restored = Tree.parse(output,'markdown','test.md');
       if (Tree.rootsKey(restored.roots) !== Tree.rootsKey(doc.roots)) throw Error('Heading roundtrip: '+output);
       tests += 2;
     }
-    const formatted = Tree.parse('# A\n- B\n## C\n- D\n','markdown');
-    if (Tree.headingPlan(formatted.roots).get(formatted.roots[0].children[1].id) !== 2) throw Error('Explicit heading');
+    const formatted = Tree.parse('# test\n## A\n- B\n### C\n- D\n','markdown');
+    if (Tree.headingPlan(formatted.roots).get(formatted.roots[0].children[1].id) !== 3) throw Error('Explicit heading');
     delete formatted.markdownSource;
     formatted.roots[0].children[1].text = 'C2';
-    if (Tree.toMarkdown(formatted) !== '# A\n- B\n## C2\n- D\n') throw Error('Heading retained');
+    if (Tree.toMarkdown(formatted) !== '# test\n## A\n- B\n### C2\n- D\n') throw Error('Heading retained');
     if (Tree.toJson(Tree.parse(Tree.toJson(formatted),'json')) !== Tree.toJson(formatted)) throw Error('Format JSON');
     const leaf = Tree.node('leaf');
     const root = Tree.node('root',[leaf]);
     leaf.format = Tree.toggleFormat([root],leaf.id);
-    if (leaf.format !== 'heading' || Tree.toText([root],true) !== '# root\n## leaf\n') throw Error('Toggle leaf heading');
+    if (leaf.format !== 'heading' || Tree.toText([root],true) !== '## root\n### leaf\n') throw Error('Toggle leaf heading');
     leaf.format = Tree.toggleFormat([root],leaf.id);
-    if (leaf.format !== 'list' || Tree.toText([root],true) !== '# root\n- leaf\n') throw Error('Toggle list');
+    if (leaf.format !== 'list' || Tree.toText([root],true) !== '## root\n- leaf\n') throw Error('Toggle list');
     tests += 5;
     const moveA = n('A',[n('child')]), moveB = n('B'), moveC = n('C'), movable = [moveA,moveB,moveC];
     if (!Tree.move(movable,moveC.id,moveA.id,'before') || movable[0] !== moveC) throw Error('Move before');
@@ -148,7 +149,7 @@ function run() {
     for (const doc of cases) {
       const before = Tree.toJson(doc);
       const layout = Tree.layout(doc);
-      if (!layout.nodes[0].root || layout.nodes[0].text !== doc.title || layout.nodes[0].id !== null || layout.nodes.filter(node=>node.root).length !== 1) throw Error('Unified title root');
+      if (!layout.nodes[0].root || layout.nodes[0].text !== doc.title || layout.nodes[0].id !== null || layout.nodes[0].heading !== 1 || layout.nodes.filter(node=>node.root).length !== 1) throw Error('Unified title root');
       if (layout.nodes[0].x !== 40 || layout.edges.some(edge => edge.to.x <= edge.from.x || edge.side !== 1)) throw Error('Rightward layout');
       if (layout.nodes.some(n => n.x < 0 || n.y < 0 || n.x + n.w > layout.width || n.y + n.h > layout.height)) throw Error('Layout bounds');
       const levels = new Map();
@@ -159,11 +160,27 @@ function run() {
       }
       if (Tree.toJson(doc) !== before) throw Error('Layout modified tree');
       const renamed = {...doc,title:'Renamed title'};
-      if (Tree.toMarkdown(renamed) !== Tree.toMarkdown(doc) || Tree.layout(renamed).nodes[0].text !== renamed.title) throw Error('Title changes body');
+      if (Tree.toMarkdown(renamed).split('\n').slice(1).join('\n') !== Tree.toMarkdown(doc).split('\n').slice(1).join('\n') || Tree.layout(renamed).nodes[0].text !== renamed.title) throw Error('Title changes body');
       const mm = Tree.parse(Tree.toMindmap(renamed),'mindmap');
       if (mm.title !== renamed.title || Tree.rootsKey(mm.roots) !== Tree.rootsKey(doc.roots)) throw Error('Unified FreeMind roundtrip');
       tests++;
     }
+    const h1 = Tree.parse('# 文書\n## 章\n- 本文\n','markdown','other.md');
+    if (h1.title!=='文書' || h1.roots[0].text!=='章' || Tree.toMarkdown(h1)!=='# 文書\n## 章\n- 本文\n') throw Error('H1 model');
+    const multi = Tree.parse('# A\n- x\n# B\n- y\n','markdown','file.md');
+    if (multi.title!=='file' || multi.roots.length!==2 || Tree.toMarkdown(multi)!=='# file\n## A\n- x\n## B\n- y\n') throw Error('Multiple H1');
+    const rootLink = Tree.parse('# Title\n- source\n## Title\n','markdown');
+    const sourceNode = rootLink.roots[0], duplicate = rootLink.roots[1];
+    if (!Tree.toggleCrossLink(rootLink.roots,sourceNode.id,Tree.DOCUMENT_ROOT_ID,rootLink.title) || !Tree.toggleCrossLink(rootLink.roots,sourceNode.id,duplicate.id,rootLink.title)) throw Error('H1 links');
+    if (!Tree.layout(rootLink).crossLinks.some(edge=>edge.to.root) || !sourceNode.text.includes('#title-1')) throw Error('H1 anchor collision');
+    const oldRoots = structuredClone(rootLink.roots);
+    Tree.reconcileLinks(oldRoots,rootLink.roots,'Title','Renamed');
+    rootLink.title='Renamed';
+    if (!sourceNode.text.includes('#renamed') || !sourceNode.text.includes('#title)') || Tree.layout(rootLink).crossLinks.length!==2) throw Error('Title rename anchors');
+    const legacyJson = JSON.stringify({schemaVersion:1,title:'Title',roots:[{text:'source [link](#title)',children:[],format:'list'},{text:'Title',children:[],format:'heading'}],markdownSource:'- source [link](#title)\n# Title\n'});
+    const migrated = Tree.parse(legacyJson,'json');
+    if (!migrated.roots[0].text.includes('#title-1') || Tree.layout(migrated).crossLinks[0]?.to.root) throw Error('Legacy title collision');
+    tests += 6;
     return {modelChecks:tests+5};
   
 }
