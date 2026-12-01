@@ -2,7 +2,7 @@
 'use strict';
 const Preview = (() => {
   const MAX_SOURCE_LENGTH = 3_000_000;
-  const MAX_LINES = 3001;
+  const MAX_LINES = 3000;
   const MAX_LINE_LENGTH = 1200;
 
   /** @brief 装飾付き文字列を安全なDOMへ追加する。
@@ -140,6 +140,8 @@ const Preview = (() => {
     const stack = [], headingIds = new Set();
     let count = 0, images = 0, imageTotal = 0;
     const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
+    const hasTitle = /^ {0,3}#[ \t]+\S/.test(lines.find(line => line.trim()) || '');
+    const maxLines = MAX_LINES + (hasTitle ? 1 : 0);
     for (let index = 0; index < lines.length; index++) {
       const raw = lines[index];
       if (!raw.trim()) continue;
@@ -158,7 +160,7 @@ const Preview = (() => {
         images++;
         imageTotal += image.src.length;
       }
-      if (++count > MAX_LINES || (raw.length > MAX_LINE_LENGTH && !image && !table) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
+      if (++count > maxLines || (raw.length > MAX_LINE_LENGTH && !image && !table) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
         target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
         return;
       }

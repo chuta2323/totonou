@@ -77,4 +77,4 @@ PCではUndo・Redoの右隣にあるキーボードアイコンから、現在�
 
 [MIT License](LICENSE) — Copyright (c) 2026 chuta2323
 
-Ver.1.16.0
+Ver.1.16.1

@@ -36,6 +36,10 @@ function run() {
   check(target.textContent.includes('表示上限'), 'line limit');
   Preview.render(target, Array(3001).fill('- item').join('\n'));
   check(target.textContent.includes('表示上限'), 'line count limit');
+  Preview.render(target, '# Title\n'+Array(3000).fill('- item').join('\n'));
+  check(target.querySelectorAll('li').length === 3000 && target.querySelector('h1')?.textContent === 'Title', 'Title does not consume body quota');
+  Preview.render(target, '# Title\n'+Array(3001).fill('- item').join('\n'));
+  check(target.textContent.includes('表示上限'), 'Body count limit with title');
   Preview.render(target, '- '+"![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)"+'\n- ![remote](https://example.com/a.png)');
   check(target.querySelectorAll('img').length === 1, 'Only embedded raster image');
   check(target.querySelector('img').alt === 'sample', 'Image alt');
