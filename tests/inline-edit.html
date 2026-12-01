@@ -343,6 +343,22 @@ document.getElementById('app').addEventListener('load', () => {
     check(!d.querySelector('.map-node.selected'), 'Ordinary click clears selection');
     d.getElementById('tab-markdown').click();
     check(source.value===panSource, 'Pan preserves Markdown source');
+    source.value = '- 接続元\n- 不可\n- 接続先\n';
+    d.getElementById('tab-map').click();
+    findNode('接続元').click();
+    check(!d.getElementById('crossLink').disabled, 'Link enabled without existing headings');
+    d.getElementById('crossLink').click();
+    check(findNode('接続先').classList.contains('link-target') && !findNode('不可').classList.contains('link-target'), 'Convertible target highlighted');
+    findNode('不可').click();
+    check(!d.querySelector('.cross-links') && !findNode('不可').classList.contains('heading'), 'Ineligible target unchanged');
+    findNode('接続先').click();
+    check(findNode('接続先').classList.contains('heading') && d.querySelector('.cross-links'), 'Automatic heading and arrow');
+    d.getElementById('undo').click();
+    check(!findNode('接続先').classList.contains('heading') && !d.querySelector('.cross-links'), 'Undo restores heading and link together');
+    d.getElementById('redo').click();
+    check(findNode('接続先').classList.contains('heading') && d.querySelector('.cross-links'), 'Redo restores both');
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('[参照](#接続先)') && source.value.includes('# 接続先'), 'Standard Markdown output');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

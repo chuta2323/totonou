@@ -399,10 +399,12 @@ const Tree = (() => {
   /** @brief 階層を維持できる実際の見出しレベルを決定する。
    * @param [in] roots 項目配列
    * @param [in] override 切替の試算用のIDと書式
+   * @param [out] candidates 見出し化可能な項目ID（任意）
    * @return IDごとの見出しレベル（0は箇条書き） */
-  function headingPlan(roots, override = null) {
+  function headingPlan(roots, override = null, candidates = null) {
     const levels = new Map();
-    const formatOf = item => tableInfo(item.text) || item.block || (override?.id === item.id ? override.format : item.format) === 'ordered' ? 'list' : (override?.id === item.id ? override.format : item.format);
+    const fixedList = item => tableInfo(item.text) || item.block;
+    const formatOf = item => fixedList(item) || (override?.id === item.id ? override.format : item.format) === 'ordered' ? 'list' : (override?.id === item.id ? override.format : item.format);
     /** @brief 兄弟の箇条書き接頭部と見出し接尾部を決める。
      * @param [in] items 兄弟項目
      * @param [in] depth 階層
@@ -414,6 +416,13 @@ const Tree = (() => {
         for (let i = 0; i < items.length; i++) {
           if (formatOf(items[i]) === 'list') {
             lastList = i;
+          }
+        }
+        if (candidates) {
+          for (let i = Math.max(0, lastList); i < items.length; i++) {
+            if (!fixedList(items[i])) {
+              candidates.add(items[i].id);
+            }
           }
         }
         const automatic = depth <= MAX_HEADING_DEPTH && items.every(item => item.children.length > 0);
@@ -439,12 +448,11 @@ const Tree = (() => {
    * @param [in] id 選択ID
    * @return 切替先の書式、またはnull */
   function toggleFormat(roots, id) {
-    const current = headingPlan(roots);
+    const candidates = new Set();
+    const current = headingPlan(roots, null, candidates);
     if (!current.has(id)) return null;
-    const format = current.get(id) ? 'list' : 'heading';
-    const next = headingPlan(roots, {id, format});
-    if (format === 'heading' && !next.get(id)) return null;
-    return format;
+    if (current.get(id)) return 'list';
+    return candidates.has(id) ? 'heading' : null;
   }
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
@@ -723,9 +731,10 @@ const Tree = (() => {
   }
   /** @brief 実際に見出しとして出力される項目のアンカーを求める。
    * @param [in] roots 項目配列
+   * @param [in] override 見出し化の試算用書式
    * @return IDとアンカーの対応 */
-  function anchors(roots) {
-    const levels = headingPlan(roots), used = new Set(), result = new Map();
+  function anchors(roots, override = null) {
+    const levels = headingPlan(roots, override), used = new Set(), result = new Map();
     for (const item of itemsInOrder(roots)) {
       if (levels.get(item.id)) {
         result.set(item.id,headingAnchor(item.text,used));
@@ -777,15 +786,43 @@ const Tree = (() => {
       item.text = text;
     }
   }
-  /** @brief 指定した見出しへのリンクを追加または解除する。
+  /** @brief 現行の見出し化ルールで接続可能な候補を一括取得する。
+   * @param [in] roots 項目配列
+   * @return 接続先候補IDの集合 */
+  function crossLinkTargets(roots) {
+    const candidates = new Set();
+    headingPlan(roots, null, candidates);
+    return candidates;
+  }
+  /** @brief 接続先の現在または見出し化後のアンカーを求める。
+   * @param [in] roots 項目配列
+   * @param [in] id 接続先ID
+   * @return アンカー、または空文字列 */
+  function crossLinkAnchor(roots, id) {
+    const current = anchors(roots);
+    if (current.has(id)) return current.get(id);
+    if (toggleFormat(roots, id) !== 'heading') return '';
+    return anchors(roots, {id, format:'heading'}).get(id) || '';
+  }
+  /** @brief 必要なら既存ルールで見出し化し、リンクを追加または解除する。
+   * @note 書式変更とリンク変更を個別に照合し、同名見出しへの既存リンクを保持する。
    * @param [in,out] roots 項目配列
    * @param [in] from 接続元ID
    * @param [in] to 接続先ID
    * @retval true 変更した
    * @retval false 不正な接続先 */
   function toggleCrossLink(roots, from, to) {
-    const item = find(roots,from)?.item, anchor = anchors(roots).get(to);
-    if (!item || from === to || !anchor || imageInfo(item.text) || tableInfo(item.text) || item.block) return false;
+    const item = find(roots, from)?.item;
+    if (!item || from === to || imageInfo(item.text) || tableInfo(item.text) || item.block || !crossLinkAnchor(roots, to)) return false;
+    const target = find(roots, to).item;
+    if (!anchors(roots).has(to)) {
+      const beforeHeading = structuredClone(roots);
+      target.format = toggleFormat(roots, to);
+      delete target.number;
+      reconcileLinks(beforeHeading, roots);
+    }
+    const beforeLink = structuredClone(roots);
+    const anchor = anchors(roots).get(to);
     const links = localLinks(item).filter(run=>fragmentId(run.url)===anchor);
     if (links.length) {
       const text = rewriteLinks(item.text,links,run=>run.text === '参照' ? '' : run.text).trim();
@@ -793,6 +830,7 @@ const Tree = (() => {
     } else {
       item.text += ' [参照](#'+anchor+')';
     }
+    reconcileLinks(beforeLink, roots);
     return true;
   }
   /** @brief 表示位置の間を結ぶクロスリンクのパスと矢じり。
@@ -961,6 +999,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

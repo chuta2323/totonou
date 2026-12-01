@@ -268,15 +268,18 @@ function flush() {
 /** @brief 編集後の階層を検証する。
  * @param [in] action 変更操作
  * @param [in] provisional 新規ノードの入力確定まで履歴を保留するか
+ * @param [in] reconcile 操作後にリンクを照合するか（操作自体で照合済みならfalse）
  * @retval true 変更成功
  * @retval false 変更なし、または失敗 */
-function edit(action, provisional = false) {
+function edit(action, provisional = false, reconcile = true) {
   if (!flush()) return false;
   const previous = snapshot();
   try {
     if (action(Tree.find(doc.roots, selected)) === false) return false;
     Tree.normalize(doc.roots, false);
-    Tree.reconcileLinks(previous.doc.roots,doc.roots);
+    if (reconcile) {
+      Tree.reconcileLinks(previous.doc.roots,doc.roots);
+    }
     Tree.normalize(doc.roots,false);
     delete doc.markdownSource;
   } catch (err) {
@@ -1236,16 +1239,16 @@ function cancelCrossLink() {
   if (!linkSource) return;
   linkSource = null; syncContext(); notify('');
 }
-/** @brief 接続先の見出しを選び、同じ接続の再選択で解除する。
+/** @brief 見出し化可能な接続先を選び、同じ接続の再選択で解除する。
  * @param [in] id 接続先ID */
 function finishCrossLink(id) {
   const from = linkSource;
   if (!from) return;
-  if (id === from || !Tree.anchors(doc.roots).get(id)) {
-    notify('リンク先は別の見出しノードを選択してください。',true); return;
+  if (id === from || !Tree.crossLinkAnchor(doc.roots, id)) {
+    notify('リンク先は見出し、または階層を維持して見出し化できる別のノードを選択してください。',true); return;
   }
   linkSource = null;
-  if (edit(()=>Tree.toggleCrossLink(doc.roots,from,id))) {
+  if (edit(()=>Tree.toggleCrossLink(doc.roots,from,id), false, false)) {
     notify('クロスリンクを更新しました。'); revealSelectedNode();
   } else {
     syncContext();
@@ -1257,7 +1260,7 @@ $('crossLink').onclick = () => {
   }
   if (!selected || !flush()) return;
   linkSource = selected; syncContext();
-  notify('接続先の見出しを選択（同じ接続を再選択すると解除、Escで取消）');
+  notify('接続先を選択（必要なら見出し化、再選択で解除、Escで取消）');
 };
 $('toggleHeading').onclick = () => {
   if (edit(pos => {
@@ -1470,9 +1473,16 @@ function syncContext() {
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
-  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text) || item.block) || !Array.from(Tree.anchors(doc.roots)).some(([id,anchor])=>id!==selected && anchor);
+  const targets = item ? Tree.crossLinkTargets(doc.roots) : new Set();
+  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text) || item.block) || !Array.from(targets).some(id=>id!==selected);
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
-  $('mapWorld').classList.toggle('link-selecting',Boolean(linkSource));
+  const world = $('mapWorld');
+  world.classList.toggle('link-selecting',Boolean(linkSource));
+  if (linkSource) {
+    for (const element of world.querySelectorAll('[data-node-id]')) {
+      element.classList.toggle('link-target', element.dataset.nodeId !== linkSource && targets.has(element.dataset.nodeId));
+    }
+  }
   const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
   const toggle = $('toggleHeading');
   toggle.disabled = !selected || selected === DOCUMENT_ROOT_ID || !Tree.toggleFormat(doc.roots, selected);
