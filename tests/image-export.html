@@ -1,0 +1,40 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>Image export regression</title></head><body><pre id="result">Running…</pre>
+<script src="../tree.js"></script><script src="../image-export.js"></script>
+<script>
+/** @file @brief 実ブラウザのPNG・PDF生成検証。 */
+'use strict';
+(async () => {
+  let checks=0;
+  function check(value,message) {
+    if (!value) throw Error(message);
+    checks++;
+  }
+  try {
+    const doc=Tree.parse('# 予定\n- [x] **完了**\n- [ ] 未完了\n- 次の予定\n','markdown');
+    const svg=Tree.toSvg(doc);
+    const png=await ImageExport.create(svg,'png');
+    const bytes=new Uint8Array(await png.arrayBuffer());
+    check(png.type==='image/png' && bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10','PNG signature');
+    const pngView=new DataView(bytes.buffer);
+    const size=ImageExport.rasterSize(Tree.layout(doc).width,Tree.layout(doc).height);
+    check(pngView.getUint32(16)===size.width && pngView.getUint32(20)===size.height,'PNG dimensions');
+    const pdf=await ImageExport.create(svg,'pdf');
+    const pdfBytes=new Uint8Array(await pdf.arrayBuffer());
+    const text=Array.from(pdfBytes,value=>String.fromCharCode(value)).join('');
+    check(pdf.type==='application/pdf' && text.startsWith('%PDF-1.4'),'PDF signature');
+    check(text.includes('/Count 1') && text.includes('/DCTDecode'),'One page JPEG PDF');
+    const xref=Number(text.match(/startxref\n(\d+)/)[1]);
+    check(text.slice(xref,xref+4)==='xref','PDF xref byte offset');
+    const entries=text.slice(xref).split('\n').slice(3,8);
+    entries.forEach((entry,i)=>check(text.startsWith((i+1)+' 0 obj',Number(entry.slice(0,10))),'PDF object '+(i+1)));
+    for (const [width,height] of [[100,100],[20000,20000],[100,80000]]) {
+      const size=ImageExport.rasterSize(width,height);
+      check(size.width>=1 && size.height>=1 && Math.max(size.width,size.height)<=4096 && size.width*size.height<=12000000,'Safe dimensions');
+    }
+    document.getElementById('result').textContent='PASS — '+checks+' checks';
+  } catch (error) {
+    document.getElementById('result').textContent='FAIL — '+error.message;
+    throw error;
+  }
+})();
+</script></body></html>

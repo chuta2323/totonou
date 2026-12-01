@@ -68,8 +68,10 @@ PCではUndo・Redoの右隣にあるキーボードアイコンから、現在�
 | FreeMind (.mm) | ○ | ○ |
 | totonou JSON (.json) | ○ | ○ |
 | SVG (.svg) | — | ○ |
+| PNG (.png) | — | ○ |
+| PDF (.pdf) | — | ○ |
 
-再編集用にはJSON、文章として利用する場合はMarkdown、画像として利用する場合はSVGがおすすめです。
+再編集用にはJSON、文章として利用する場合はMarkdown、拡大可能な画像にはSVG、一般的な画像共有にはPNG、文書共有にはPDFがおすすめです。PNG・PDFはMindmap全体を出力し、PDFは1ページの画像PDF（文字検索・選択不可）です。画像は最大4096ピクセル辺・1200万画素に制限し、大きなマップは自動縮小します。画像形式（SVG・PNG・PDF）の出力は再編集用の保存とは区別します。
 
 ## 注意事項
 
@@ -81,4 +83,4 @@ PCではUndo・Redoの右隣にあるキーボードアイコンから、現在�
 
 [MIT License](LICENSE) — Copyright (c) 2026 chuta2323
 
-Ver.1.19.2
+Ver.1.20.0

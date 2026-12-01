@@ -560,6 +560,15 @@ document.getElementById('app').addEventListener('load', () => {
     d.getElementById('tab-map').click();
     check(formatPanel.hidden,'Panel hides on view switch');
     check(w.eval('inlineTouchEditor===null && inlineRetry===null'),'View switch releases touch selection state');
+    d.getElementById('exportBtn').click();
+    const exportSelect=d.getElementById('exportFormat');
+    for (const format of ['png','pdf']) {
+      exportSelect.value=format; exportSelect.dispatchEvent(new w.Event('change'));
+      check(d.getElementById('copyExport').hidden && !d.getElementById('downloadExport').disabled,'Binary export '+format);
+    }
+    exportSelect.value='svg'; exportSelect.dispatchEvent(new w.Event('change'));
+    check(!d.getElementById('copyExport').hidden,'SVG copy remains');
+    d.getElementById('exportDialog').close();
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

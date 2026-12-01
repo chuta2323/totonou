@@ -35,6 +35,9 @@ let selectedText = '';
 let mdBase = '';
 let imageRefs = new Map();
 let imageBusy = false;
+let exportBusy = false;
+let exportRequest = 0;
+const VISUAL_EXPORTS = new Set(['svg','png','pdf']);
 let imagePickerTarget = null;
 let tableDraft = null;
 let blockDraft = null;
@@ -1340,13 +1343,89 @@ $('fileInput').onchange = async () => {
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
 $('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
-$('exportBtn').onclick = () => { if (!flush()) return; $('exportFormat').dispatchEvent(new Event('change')); $('exportDialog').showModal(); };
-$('exportFormat').onchange = () => { const format = $('exportFormat').value;
+$('exportBtn').onclick = () => {
+  if (exportBusy || !flush()) return;
+  $('exportFormat').dispatchEvent(new Event('change'));
+  $('exportDialog').showModal();
+};
+/** @brief 出力形式に応じて利用できる操作を設定する。 */
+function syncExportFormat() {
+  const format = $('exportFormat').value;
   const restricted = ['outline','opml','mindmap'].includes(format) && doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); });
-  $('copyExport').disabled=restricted; $('downloadExport').disabled=restricted;
-  if (restricted) { $('exportNote').textContent='新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。'; return; } $('exportNote').textContent = {markdown:'見出し（最大3階層）と箇条書き。文書名はファイル名として保存します。', outline:'インデント付きテキスト。文書名はファイル名として保存します。', opml:'対応するアウトライナーで再利用できます。', mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。', json:'タイトルと階層を保持するtotonouの編集用形式です。', svg:'画像として保存します。再編集用にはJSONを保存してください。'}[format]; };
-$('copyExport').onclick = () => copy(exportData($('exportFormat').value)[0]);
-$('downloadExport').onclick = () => { const format = $('exportFormat').value; const [content, extension, mime] = exportData(format); const url = URL.createObjectURL(new Blob([content], {type:`${mime};charset=utf-8`})); const link = document.createElement('a'); link.href = url; link.download = `${doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'untitled'}.${extension}`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); if (format !== 'svg') saved = contentKey; $('exportDialog').close(); refreshStatus(); notify('エクスポートを開始しました。'); };
+  $('exportFormat').disabled = exportBusy;
+  $('copyExport').hidden = ['png','pdf'].includes(format);
+  $('copyExport').disabled = restricted || exportBusy;
+  $('downloadExport').disabled = restricted || exportBusy;
+  $('downloadExport').textContent = exportBusy ? '生成中…' : '保存';
+  $('exportNote').textContent = restricted ? '新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。' : {
+    markdown:'見出しと箇条書き。文書名はファイル名として保存します。',
+    outline:'インデント付きテキスト。文書名はファイル名として保存します。',
+    opml:'対応するアウトライナーで再利用できます。',
+    mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。',
+    json:'タイトルと階層を保持するtotonouの編集用形式です。',
+    svg:'マインドマップ全体をベクター画像で保存します。',
+    png:'マインドマップ全体をPNG画像で保存します。大きなマップは自動縮小します。',
+    pdf:'マインドマップ全体を1ページの画像PDFで保存します。大きなマップは自動縮小します。'
+  }[format] + (VISUAL_EXPORTS.has(format) ? ' 再編集用にはMarkdownまたはJSONを保存してください。' : '');
+}
+$('exportFormat').onchange = syncExportFormat;
+$('copyExport').onclick = () => {
+  const format = $('exportFormat').value;
+  if (!exportBusy && !['png','pdf'].includes(format)) {
+    copy(exportData(format)[0]);
+  }
+};
+/** @brief 現在の文書を選択形式のファイルとして保存する。 */
+async function downloadDocument() {
+  if (exportBusy || $('downloadExport').disabled) return;
+  const format = $('exportFormat').value;
+  const request = ++exportRequest;
+  const filename = doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'untitled';
+  let exportError = '';
+  try {
+    let blob, extension;
+    if (['png','pdf'].includes(format)) {
+      exportBusy = true;
+      syncExportFormat();
+      const svg = Tree.toSvg(doc);
+      blob = await ImageExport.create(svg,format);
+      extension = format;
+    } else {
+      const [content,ext,mime] = exportData(format);
+      blob = new Blob([content],{type:mime+';charset=utf-8'});
+      extension = ext;
+    }
+    if (request !== exportRequest || !$('exportDialog').open) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename+'.'+extension;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // モバイルブラウザがダウンロードを開始する余裕を確保する。
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+    if (!VISUAL_EXPORTS.has(format)) {
+      saved = contentKey;
+    }
+    $('exportDialog').close();
+    refreshStatus();
+    notify('エクスポートを開始しました。');
+  } catch (error) {
+    if (request === exportRequest && $('exportDialog').open) {
+      exportError = error.message + ' SVGでの保存もお試しください。';
+      notify(error.message,true);
+    }
+  } finally {
+    exportBusy = false;
+    syncExportFormat();
+    if (exportError && $('exportDialog').open) {
+      $('exportNote').textContent = exportError;
+    }
+  }
+}
+$('downloadExport').onclick = downloadDocument;
+$('exportDialog').addEventListener('close', () => { exportRequest++; });
 window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
 /** @brief Markdownソースに箇条書き操作を適用する。
  * @param [in] command 編集コマンド
