@@ -410,6 +410,11 @@ document.getElementById('app').addEventListener('load', () => {
     source.value=source.value.replace('# 変更\n','# 再変更\n');
     d.getElementById('tab-map').click();
     check(title.value==='再変更' && center().title==='再変更' && d.querySelector('.cross-links'),'Markdown H1 rename follows link');
+    d.getElementById('tab-markdown').click();
+    const longHeading = '長'.repeat(121);
+    source.value = '# ' + longHeading + '\n' + source.value.split('\n').slice(1).join('\n');
+    d.getElementById('tab-map').click();
+    check(center().title === '再変更' && findNode(longHeading), 'Oversized H1 survives as a body heading');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
