@@ -898,11 +898,11 @@ function syncImageAction() {
     parent.insertBefore(table,before);
   }
   table.hidden = button.hidden;
-  const block = $('blockAction');
-  if (block.parentElement !== parent) {
-    parent.insertBefore(block,before);
+  const code = $('addCode');
+  if (code.parentElement !== parent) {
+    parent.insertBefore(code,before);
   }
-  block.hidden = button.hidden;
+  code.hidden = button.hidden;
 }
 /** @brief 画像メニューをトリガーの近くかつ表示領域内に配置する。 */
 function positionImageMenu() {
@@ -1161,7 +1161,7 @@ $('tableDialog').addEventListener('submit', event => {
   if (event.submitter?.value === 'cancel') return;
   event.preventDefault(); saveTableEditor();
 });
-/** @brief 特殊項目の編集画面を開く。
+/** @brief コードブロックの追加、または既存ブロックの編集画面を開く。
  * @param [in] existing 既存ブロックの再編集か */
 function openBlockEditor(existing = false) {
   if (view === 'map' && !flush()) return;
@@ -1169,52 +1169,40 @@ function openBlockEditor(existing = false) {
   const item = Tree.find(doc.roots,selected)?.item;
   const block = existing && item ? Tree.nodeBlock(item) : null;
   if (existing && !block) return;
-  blockDraft = {target:imageTarget(), editId:existing ? selected : null};
-  const kind = $('blockKind');
-  kind.replaceChildren();
-  const options = existing ? [[block.kind,'現在の書式']] : [
-    ['codeBlock','コードブロックを追加'],['quote','引用を追加'],['rule','水平線を追加']
-  ];
-  if (!existing && view === 'markdown') {
-    options.unshift(['task','チェック項目を追加'],['ordered','番号付き項目を追加']);
-  }
-  for (const [value,label] of options) {
-    const opt=document.createElement('option'); opt.value=value; opt.textContent=label; kind.append(opt);
-  }
-  kind.value=options[0][0]; $('blockLanguage').value=block?.language??'';
-  $('blockBody').value=block?.body??''; $('blockError').textContent='';
-  syncBlockEditor(); $('blockDialog').showModal();
+  const kind = block?.kind ?? 'codeBlock';
+  blockDraft = {target:imageTarget(), editId:existing ? selected : null, kind};
+  const name = {codeBlock:'コードブロック',quote:'引用',rule:'水平線'}[kind];
+  $('blockTitle').textContent = name + (existing ? 'を編集' : 'を追加');
+  $('blockLanguageLabel').hidden = kind !== 'codeBlock';
+  $('blockBodyLabel').hidden = kind === 'rule';
+  $('blockLanguage').value = block?.language ?? '';
+  $('blockBody').value = block?.body ?? '';
+  $('blockError').textContent = '';
+  $('blockDialog').showModal();
 }
-/** @brief 項目種別に必要な入力だけ表示する。 */
-function syncBlockEditor() {
-  const kind=$('blockKind').value;
-  $('blockLanguageLabel').hidden=kind!=='codeBlock';
-  $('blockBodyLabel').hidden=kind==='rule';
-}
-/** @brief 特殊項目を検証して反映する。 */
+/** @brief コードまたは既存ブロックを検証して反映する。 */
 function saveBlockEditor() {
   if (!blockDraft || !sameImageTarget(blockDraft.target)) {
     $('blockError').textContent='挿入先が変わりました。開き直してください。'; return;
   }
-  const kind=$('blockKind').value, body=$('blockBody').value.replace(/\r\n?/g,'\n'), language=$('blockLanguage').value.trim();
+  const kind=blockDraft.kind, body=$('blockBody').value.replace(/\r\n?/g,'\n'), language=$('blockLanguage').value.trim();
   try {
-    let label, special=false;
+    let label;
     if (kind==='codeBlock') {
       if (!/^[A-Za-z0-9_+#.-]*$/.test(language)) throw Error('言語名の記号を確認してください。');
       const fence='\x60'.repeat(Math.max(3,...Array.from(body.matchAll(/\x60+/g),match=>match[0].length+1)));
-      label=fence+language+'\n'+body+'\n'+fence; special=true;
+      label=fence+language+'\n'+body+'\n'+fence;
     } else if (kind==='quote') {
-      label=body.split('\n').map(line=>'> '+line).join('\n'); special=true;
+      label=body.split('\n').map(line=>'> '+line).join('\n');
     } else if (kind==='rule') {
-      label='***'; special=true;
+      label='***';
     } else {
-      if (!body.trim() || body.includes('\n')) throw Error('項目は1行で入力してください。');
-      label=(kind==='task'?'[ ] ':'')+body.trim();
+      throw Error('ブロックの書式が正しくありません。');
     }
-    if (special && !Tree.blockInfo(label)) throw Error('ブロックの内容・サイズを確認してください。');
+    if (!Tree.blockInfo(label)) throw Error('ブロックの内容・サイズを確認してください。');
     if (view==='markdown') {
       const editor=$('markdownText');
-      const result=MarkdownEdit.insertImage(editor.value,editor.selectionStart,label,kind==='ordered'?'1.':null);
+      const result=MarkdownEdit.insertImage(editor.value,editor.selectionStart,label);
       Tree.parse(MarkdownEdit.expandImages(result.source,imageRefs),'markdown');
       $('blockDialog').close(); applyMarkdownCommand('block',result);
     } else {
@@ -1223,7 +1211,7 @@ function saveBlockEditor() {
           if (!pos || pos.item.id!==blockDraft.editId) return false;
           pos.item.text=label; pos.item.block=true;
         } else {
-          const item=special?Tree.blockNode(label):Tree.node(label,[],kind==='ordered'?'ordered':'list');
+          const item=Tree.blockNode(label);
           (pos?.item.children??doc.roots).push(item); selected=item.id;
         }
       });
@@ -1234,8 +1222,7 @@ function saveBlockEditor() {
     $('blockError').textContent=error.message;
   }
 }
-$('blockAction').onclick=()=>openBlockEditor();
-$('blockKind').onchange=syncBlockEditor;
+$('addCode').onclick=()=>openBlockEditor();
 $('saveBlock').onclick=saveBlockEditor;
 $('blockDialog').addEventListener('submit',event=>{
   if (event.submitter?.value==='cancel') return;
