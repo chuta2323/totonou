@@ -388,7 +388,13 @@ function bindNodeInteraction(element, id) {
     }
   });
   element.addEventListener('beforeinput', event => {
-    if (editingLabel === element && ['insertParagraph', 'insertLineBreak', 'insertFromDrop'].includes(event.inputType)) {
+    if (editingLabel !== element || event.defaultPrevented) return;
+    if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+      event.preventDefault();
+      if (!composingNode && !event.isComposing) {
+        advanceNodeEdit();
+      }
+    } else if (event.inputType === 'insertFromDrop') {
       event.preventDefault();
     }
   });
@@ -1431,6 +1437,7 @@ function detachNodeEditor() {
   if (!editingLabel) return;
   editingLabel.removeAttribute('contenteditable');
   editingLabel.removeAttribute('aria-multiline');
+  editingLabel.removeAttribute('enterkeyhint');
   editingLabel.setAttribute('role', 'button');
   editingLabel.classList.remove('inline-node-editor');
   editingLabel.replaceChildren(...originalDisplayNodes);
@@ -1449,6 +1456,7 @@ function attachNodeEditor() {
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
   label.setAttribute('aria-multiline', 'false');
+  label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
 }
 /** @brief 選択項目に応じて操作パネルを表示する。 */
@@ -1544,26 +1552,32 @@ function beginNodeEdit(selectAll = true) {
   selection.removeAllRanges();
   selection.addRange(range);
 }
+/** @brief Enterで入力を確定し、本文ノードなら兄弟ノードへ進む。
+ * @param [in] above 選択項目の上へ追加するか */
+function advanceNodeEdit(above = false) {
+  if (!editingLabel || composingNode) return;
+  if (selected === DOCUMENT_ROOT_ID || emptyNodeInput(editingLabel.textContent, selectedText)) {
+    finishNodeEdit();
+  } else {
+    add(true, above);
+  }
+}
 /** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
   if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     event.preventDefault(); finishNodeEdit();
-  } else if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && (event.key === 'Enter' || event.key === 'Tab')) {
-    event.preventDefault(); finishNodeEdit();
-  } else if (selected === DOCUMENT_ROOT_ID && event.key === 'Enter') {
+  } else if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && event.key === 'Tab') {
     event.preventDefault(); finishNodeEdit();
   } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
-  } else if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey) {
-    event.preventDefault(); add(true, true);
-  } else if (event.key === 'Enter' && !event.shiftKey) {
+  } else if (event.key === 'Enter' && (selected === DOCUMENT_ROOT_ID || !event.shiftKey || (!event.ctrlKey && !event.metaKey))) {
     event.preventDefault();
-    if (event.ctrlKey || event.metaKey || !matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    if (event.ctrlKey || event.metaKey) {
       finishNodeEdit();
     } else {
-      add(true);
+      advanceNodeEdit(event.shiftKey);
     }
   }
 }
