@@ -119,6 +119,14 @@ document.getElementById('app').addEventListener('load', () => {
     source.value = '- '+"![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)";
     d.getElementById('tab-map').click();
     check(d.querySelector('.image-node img')?.alt === 'sample', 'Embedded image displayed');
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('![sample](totonou-image:1)') && !source.value.includes('base64'), 'Compact image source');
+    check(preview.querySelector('img')?.src.startsWith('data:image/png;base64,'), 'Expanded image preview');
+    source.value = source.value.replace('sample','renamed');
+    d.getElementById('tab-map').click();
+    check(d.querySelector('.image-node img')?.alt === 'renamed', 'Image reference preserved across mode switch');
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('![renamed](totonou-image:1)'), 'Compact after roundtrip');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

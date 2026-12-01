@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><title>Markdown edit regression</title><pre id="result">Running…</pre>
-<script src="../markdown-edit.js"></script><script>
+<script src="../tree.js"></script><script src="../markdown-edit.js"></script><script>
 'use strict';
 /** @brief 箇条書き操作と差分置換を検証する。 */
 function run() {
@@ -15,6 +15,22 @@ function run() {
     if (MarkdownEdit.apply(s,p,p,command).source!==expected) throw Error(command);
     checks++;
   }
+  const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==';
+  const label = '![写真]('+data+')';
+  const full = '# 見出し\n- '+label+'\n  - '+label+'\n';
+  const compact = MarkdownEdit.compactImages(full,new Map(),Tree.imageInfo);
+  if (compact.refs.size !== 1 || compact.source.includes('base64') || MarkdownEdit.expandImages(compact.source,compact.refs) !== full) throw Error('Image roundtrip');
+  checks++;
+  const ref = '![写真](totonou-image:1)';
+  if (MarkdownEdit.expandImages(ref,compact.refs,true) !== label) throw Error('Image copy');
+  checks++;
+  const inserted = MarkdownEdit.insertImage('- A\n  - child\n- B',2,ref);
+  if (inserted.source !== '- A\n  - child\n- '+ref+'\n- B') throw Error('Image insertion');
+  checks++;
+  let invalid = false;
+  try { MarkdownEdit.expandImages('![写真](totonou-image:999)',compact.refs); } catch { invalid = true; }
+  if (!invalid) throw Error('Missing reference accepted');
+  checks++;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }

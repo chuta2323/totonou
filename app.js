@@ -21,6 +21,8 @@ let nodeCount = 1;
 let selectedElement = null;
 let selectedText = '';
 let mdBase = '';
+let imageRefs = new Map();
+let imageBusy = false;
 const PREVIEW_DELAY_MS = 180;
 let markdownHeightFrame = null;
 let previewTimer = null;
@@ -93,7 +95,10 @@ function render(redraw = true) {
     selectedElement = null;
     if (view === 'map') renderMap();
     if (view === 'markdown') {
-      mdBase = Tree.toMarkdown(doc); $('markdownText').value = mdBase; $('mdStatus').textContent = '';
+      const compact = MarkdownEdit.compactImages(Tree.toMarkdown(doc), new Map(), Tree.imageInfo);
+      imageRefs = compact.refs;
+      mdBase = compact.source; $('markdownText').value = mdBase; $('mdStatus').textContent = '';
+      previewSource = null;
     }
     nodeCount = 0;
     const stack = [...doc.roots];
@@ -140,7 +145,7 @@ function flush() {
   let markdownSource;
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
     try {
-      const parsed = Tree.parse($('markdownText').value, 'markdown');
+      const parsed = Tree.parse(MarkdownEdit.expandImages($('markdownText').value, imageRefs), 'markdown');
       roots = parsed.roots;
       markdownSource = parsed.markdownSource;
     }
@@ -546,7 +551,7 @@ async function prepareImage(file) {
     const context = canvas.getContext('2d');
     if (!context) throw Error('画像の変換に対応していません。');
     let scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
-    const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]\\\x00-\x1f]/g, ' ').trim().slice(0, 80) || '画像';
+    const alt = (file.name || '画像').replace(/\.[^.]+$/, '').replace(/[\[\]\\\x00-\x1f]/g, ' ').trim().slice(0, 80) || '画像';
     for (let attempt = 0; attempt < 10; attempt++) {
       canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -561,21 +566,32 @@ async function prepareImage(file) {
     URL.revokeObjectURL(url);
   }
 }
-$('addImage').onclick = () => {
-  if (view !== 'map' || !flush()) return;
-  $('imageInput').value = '';
-  $('imageInput').click();
-};
-$('imageInput').onchange = async () => {
-  const input = $('imageInput'), file = input.files[0];
-  if (!file || view !== 'map') return;
-  const original = doc, parentId = selected;
-  const button = $('addImage');
-  button.disabled = true;
+/** @brief ファイル選択・クリップボード取得の画像を現在のモードへ挿入する。
+ * @param [in] getFile 画像取得の非同期関数 */
+async function insertLocalImage(getFile) {
+  if (imageBusy || composingNode) return;
+  if (view === 'map' && !flush()) return;
+  const original = doc, originalView = view, parentId = selected;
+  const editor = $('markdownText'), source = editor.value;
+  const start = editor.selectionStart, end = editor.selectionEnd;
+  imageBusy = true;
+  $('addImage').disabled = true; $('pasteImage').disabled = true;
   try {
+    const file = await getFile();
+    if (!file) throw Error('クリップボードに対応する画像がありません。');
     const label = await prepareImage(file);
-    if (doc !== original || view !== 'map' || (parentId && !Tree.find(doc.roots,parentId))) throw Error('挿入先が変更されました。画像を選び直してください。');
-    if (edit(() => {
+    if (doc !== original || view !== originalView || (view === 'map' && (selected !== parentId || editingNode)) ||
+        (view === 'markdown' && (editor.value !== source || editor.selectionStart !== start || editor.selectionEnd !== end))) {
+      throw Error('挿入先が変更されました。画像を貼り付け直してください。');
+    }
+    if (view === 'markdown') {
+      const compact = MarkdownEdit.compactImages(label, imageRefs, Tree.imageInfo);
+      const result = MarkdownEdit.insertImage(source, start, compact.source);
+      Tree.parse(MarkdownEdit.expandImages(result.source, compact.refs), 'markdown');
+      imageRefs = compact.refs;
+      applyMarkdownCommand('image', result);
+      notify('');
+    } else if (edit(() => {
       const parent = parentId ? Tree.find(doc.roots,parentId)?.item : null;
       if (parentId && !parent) return false;
       const item = Tree.node(label, [], 'list');
@@ -587,10 +603,88 @@ $('imageInput').onchange = async () => {
   } catch (error) {
     notify(error.message || '画像を読み込めません。', true);
   } finally {
-    button.disabled = false;
-    input.value = '';
+    imageBusy = false;
+    $('addImage').disabled = false; $('pasteImage').disabled = false;
+    $('imageInput').value = '';
+  }
+}
+$('addImage').onclick = () => {
+  if (imageBusy || (view === 'map' && !flush())) return;
+  $('imageInput').value = '';
+  $('imageInput').click();
+};
+$('imageInput').onchange = () => {
+  const file = $('imageInput').files[0];
+  if (file) {
+    insertLocalImage(() => file);
   }
 };
+$('pasteImage').onclick = () => insertLocalImage(async () => {
+  if (!navigator.clipboard?.read) throw Error('このブラウザでは画像の直接読取に対応していません。Ctrl / Cmd + V またはファイル選択を使用してください。');
+  const items = await navigator.clipboard.read();
+  for (const item of items) {
+    const type = ['image/png','image/jpeg','image/webp'].find(value => item.types.includes(value));
+    if (type) return item.getType(type);
+  }
+  return null;
+});
+/** @brief 編集欄またはマップに実画像を貼り付ける。通常の文字貼り付けは維持する。
+ * @param [in] event クリップボードイベント */
+function handleImagePaste(event) {
+  if (document.querySelector('dialog[open]') || composingNode) return;
+  const target = event.target, editor = $('markdownText');
+  if (view === 'markdown' ? target !== editor : target?.matches?.('input, textarea, select')) return;
+  if (view === 'map' && target?.isContentEditable && target !== editingLabel) return;
+  const files = Array.from(event.clipboardData?.files ?? []);
+  for (const item of Array.from(event.clipboardData?.items ?? [])) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile();
+      if (file) {
+        files.push(file);
+      }
+    }
+  }
+  const file = files.find(value => ['image/png','image/jpeg','image/webp'].includes(value.type));
+  if (file) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    insertLocalImage(() => file);
+    return;
+  }
+  if (view !== 'markdown' || target !== editor) return;
+  const text = event.clipboardData?.getData('text/plain') ?? '';
+  if (!text.includes('data:image/')) return;
+  try {
+    const compact = MarkdownEdit.compactImages(text, imageRefs, Tree.imageInfo);
+    if (compact.source === text) return;
+    event.preventDefault();
+    imageRefs = compact.refs;
+    const start = editor.selectionStart, end = editor.selectionEnd;
+    const result = {source:editor.value.slice(0,start)+compact.source+editor.value.slice(end),start:start+compact.source.length,end:start+compact.source.length};
+    applyMarkdownCommand('paste', result);
+  } catch (error) {
+    event.preventDefault(); notify(error.message, true);
+  }
+}
+document.addEventListener('paste', handleImagePaste, true);
+/** @brief 選択範囲の画像参照を完全なデータに戻してコピー・切り取りする。
+ * @param [in] event クリップボードイベント
+ * @param [in] cut 切り取りか */
+function copyMarkdownSelection(event, cut = false) {
+  const editor = $('markdownText');
+  const start = editor.selectionStart, end = editor.selectionEnd;
+  const text = editor.value.slice(start,end);
+  try {
+    const expanded = MarkdownEdit.expandImages(text, imageRefs, true);
+    if (text === expanded || !event.clipboardData) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', expanded);
+    if (cut) {
+      applyMarkdownCommand('cut', {source:editor.value.slice(0,start)+editor.value.slice(end),start,end:start});
+    }
+  } catch (error) {
+    event.preventDefault(); notify(error.message, true);
+  }
+}
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
@@ -629,6 +723,8 @@ $('undo').onclick = () => history(true); $('redo').onclick = () => history(false
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
 $('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); scheduleMarkdownHeight(); };
 $('markdownText').addEventListener('keydown', handleMarkdownKey);
+$('markdownText').addEventListener('copy', event => copyMarkdownSelection(event));
+$('markdownText').addEventListener('cut', event => copyMarkdownSelection(event, true));
 $('mdIndent').onclick = () => applyMarkdownCommand('indent');
 $('mdOutdent').onclick = () => applyMarkdownCommand('outdent');
 $('mdUp').onclick = () => applyMarkdownCommand('up');
@@ -716,7 +812,11 @@ function updatePreview() {
   if (view !== 'markdown') return;
   const source = $('markdownText').value;
   if (source === previewSource) return;
-  Preview.render($('markdownPreview'), source);
+  try {
+    Preview.render($('markdownPreview'), MarkdownEdit.expandImages(source, imageRefs));
+  } catch (error) {
+    $('markdownPreview').textContent = error.message;
+  }
   previewSource = source;
 }
 /** @brief 入力停止後のみプレビューを更新する。 */

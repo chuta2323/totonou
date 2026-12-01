@@ -106,5 +106,89 @@ const MarkdownEdit = (() => {
     }
     return {start, end, text:after.slice(start, tail)};
   }
-  return {apply, changedRange};
+  const MAX_REFS = 60;
+  const MAX_REF_BYTES = 4_500_000;
+  const MAX_EXPANDED_LENGTH = 8_000_000;
+  const IMAGE_LINE = /^([ \t]*(?:(?:#{1,6}|[-+*]|\d+[.)])[ \t]+)?)(!\[[^\]\r\n]{0,100}\]\(data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}\))([ \t]*\r?)$/;
+  const REF_LINE = /^([ \t]*(?:(?:#{1,6}|[-+*]|\d+[.)])[ \t]+)?)(!\[([^\]\r\n]{0,100})\]\(totonou-image:([1-9]\d*)\))([ \t]*\r?)$/;
+  /** @brief 編集欄用に画像データを短い参照へ変換する。元の参照はUndoのため保持する。
+   * @param [in] source 完全なMarkdown
+   * @param [in] refs 既存の画像参照
+   * @param [in] imageInfo 画像の検証関数
+   * @return 短縮ソースと更新した参照 */
+  function compactImages(source, refs, imageInfo) {
+    const next = new Map(refs);
+    const known = new Map(Array.from(next, ([id, src]) => [src, id]));
+    let total = Array.from(next.values()).reduce((sum, src) => sum + src.length, 0);
+    const compact = source.split('\n').map(line => {
+      const match = line.match(IMAGE_LINE);
+      if (!match) return line;
+      const info = imageInfo(match[2]);
+      if (!info) return line;
+      let id = known.get(info.src);
+      if (!id) {
+        total += info.src.length;
+        if (next.size >= MAX_REFS || total > MAX_REF_BYTES) throw Error('編集中の画像参照が上限に達しました。変更を反映してから再試行してください。');
+        id = String(next.size + 1);
+        next.set(id, info.src); known.set(info.src, id);
+      }
+      return match[1] + '![' + info.alt + '](totonou-image:' + id + ')' + match[3];
+    }).join('\n');
+    return {source:compact, refs:next};
+  }
+  /** @brief 画像参照を復元する。欠落・不正な参照は保存前に検出する。
+   * @param [in] source 編集欄のソース
+   * @param [in] refs 画像参照
+   * @param [in] partial 選択範囲のコピー用の復元か
+   * @return 画像データを含むMarkdown */
+  function expandImages(source, refs, partial = false) {
+    let length = source.length;
+    const expand = (match, prefix, id, suffix) => {
+      const value = refs.get(id);
+      if (value === undefined) return match;
+      const replacement = prefix + value + suffix;
+      length += replacement.length - match.length;
+      if (length > MAX_EXPANDED_LENGTH) throw Error('画像展開後のサイズが上限を超えています。');
+      return replacement;
+    };
+    if (partial) {
+      return source.replace(/(!\[[^\]\r\n]{0,100}\]\()totonou-image:([1-9]\d*)\)/g, (match, prefix, id) => expand(match,prefix,id,')'));
+    }
+    return source.split('\n').map(line => {
+      const match = line.match(REF_LINE);
+      if (match && refs.has(match[4])) {
+        return expand(line, match[1] + '![' + match[3] + '](', match[4], ')' + match[5]);
+      }
+      if (line.includes('](totonou-image:')) throw Error('画像参照が不正です。画像行を修正するか削除してください。');
+      return line;
+    }).join('\n');
+  }
+  /** @brief 現在行に対応する階層を維持して独立した画像行を挿入する。
+   * @param [in] source 編集中のソース
+   * @param [in] cursor カーソル位置
+   * @param [in] label 画像参照
+   * @return 編集結果 */
+  function insertImage(source, cursor, label) {
+    const lines = source.split('\n');
+    const first = source.slice(0, cursor).split('\n').length - 1;
+    const line = lines[first], current = item(line);
+    let destination = first + 1;
+    if (current && current.body.trim()) {
+      while (destination < lines.length && item(lines[destination])?.depth > current.depth) {
+        destination++;
+      }
+    }
+    const marker = current?.marker ?? '-';
+    const nextMarker = current?.body.trim() && /^\d/.test(marker) ? String(Number.parseInt(marker,10)+1)+marker.at(-1) : marker;
+    const inserted = ' '.repeat(current?.depth ?? 0) + nextMarker + ' ' + label;
+    if (!line.trim() || (current && !current.body.trim())) {
+      destination = first;
+      lines.splice(destination, 1, inserted);
+    } else {
+      lines.splice(destination, 0, inserted);
+    }
+    const end = lines.slice(0, destination).reduce((sum, value) => sum + value.length + 1, 0) + inserted.length;
+    return {source:lines.join('\n'), start:end, end};
+  }
+  return {apply, changedRange, compactImages, expandImages, insertImage};
 })();
