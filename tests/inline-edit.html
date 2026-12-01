@@ -541,6 +541,7 @@ document.getElementById('app').addEventListener('load', () => {
     const boldButton=formatPanel.querySelector('[data-inline-format=bold]');
     w.eval('syncInlinePanel()');
     check(!formatPanel.hidden,'Selection shows inline panel');
+    check(w.getComputedStyle(blankEditor()).userSelect==='text','Editable node permits native text selection');
     boldButton.click();
     check(blankEditor().textContent==='**文字列**' && boldButton.getAttribute('aria-pressed')==='true','Mindmap bold');
     boldButton.click();
@@ -552,10 +553,13 @@ document.getElementById('app').addEventListener('load', () => {
     source.setSelectionRange(formatStart,formatStart+3);
     w.eval('syncInlinePanel()');
     check(!formatPanel.hidden,'Markdown selection shows panel');
+    source.dispatchEvent(new w.Event('selectionchange'));
+    check(!formatPanel.hidden,'Textarea selectionchange retains panel');
     formatPanel.querySelector('[data-inline-format=italic]').click();
     check(source.value.includes('*文字列*'),'Markdown italic');
     d.getElementById('tab-map').click();
     check(formatPanel.hidden,'Panel hides on view switch');
+    check(w.eval('inlineTouchEditor===null && inlineRetry===null'),'View switch releases touch selection state');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

@@ -16,6 +16,9 @@ let editingTask = null;
 let inlineTarget = null;
 let markdownComposing = false;
 let inlineFrame = null;
+let inlineRetry = null;
+let inlineTouchEditor = null;
+let inlineTouchButton = null;
 let originalDisplayNodes = [];
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
@@ -82,7 +85,7 @@ function notify(message, error = false) {
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
-  closeInlinePanel();
+  resetInlineTouch();
   detachNodeEditor();
   if (redraw) {
     linkSource = null;
@@ -1367,12 +1370,25 @@ function closeInlinePanel() {
   inlineTarget = null;
   $('inlinePanel').hidden = true;
 }
+/** @brief タッチ操作の選択確認を停止し、対象の編集欄を解除する。 */
+function resetInlineTouch() {
+  if (inlineRetry !== null) {
+    clearTimeout(inlineRetry);
+    inlineRetry = null;
+  }
+  inlineTouchEditor = null;
+  inlineTouchButton = null;
+  closeInlinePanel();
+}
 /** @brief 編集欄から本文の選択位置を取得する。
  * @return 編集欄、原文、選択位置、またはnull */
 function inlineEditSelection() {
   if (composingNode || markdownComposing || document.querySelector('dialog[open]')) return null;
   const editor = view === 'markdown' ? $('markdownText') : editingLabel;
-  if (!editor || document.activeElement !== editor) return null;
+  if (!editor || !editor.isConnected) return null;
+  // iOSの文字選択メニュー表示中は一時的にフォーカスが外れる場合がある。
+  const ownsFocus = document.activeElement === editor;
+  if (!ownsFocus && (KEYBOARD_POINTER.matches || inlineTouchEditor !== editor || (document.activeElement && document.activeElement !== document.body && document.activeElement !== document.documentElement))) return null;
   if (view === 'markdown') {
     if (editor.selectionStart === editor.selectionEnd) return null;
     return {editor,source:editor.value,start:editor.selectionStart,end:editor.selectionEnd};
@@ -1405,7 +1421,12 @@ function positionInlinePanel() {
 }
 /** @brief 選択時のみ利用可能な装飾を表示する。 */
 function syncInlinePanel() {
+  if (inlineTouchButton) return;
   const target = inlineEditSelection();
+  if (target && inlineTarget && target.editor === inlineTarget.editor && target.source === inlineTarget.source && target.start === inlineTarget.start && target.end === inlineTarget.end && !$('inlinePanel').hidden) {
+    positionInlinePanel();
+    return;
+  }
   const range = target && MarkdownEdit.inlineSelection(target.source,target.start,target.end,view==='markdown');
   if (!range) {
     closeInlinePanel();
@@ -1435,6 +1456,31 @@ function scheduleInlinePanel() {
     inlineFrame = null;
     syncInlinePanel();
   });
+}
+/** @brief タッチ端末で遅れて通知される文字選択を短時間だけ再確認する。
+ * @param [in] event タッチまたは選択イベント */
+function retryInlineSelection(event) {
+  if (KEYBOARD_POINTER.matches) return;
+  const editor = view === 'markdown' ? $('markdownText') : editingLabel;
+  if (!editor) return;
+  if (event.target === editor || editor.contains(event.target)) {
+    inlineTouchEditor = editor;
+  }
+  if (inlineTouchEditor !== editor) return;
+  if (inlineRetry !== null) {
+    clearTimeout(inlineRetry);
+  }
+  let remaining = 5;
+  const retry = () => {
+    inlineRetry = null;
+    if (inlineTouchEditor !== editor || !editor.isConnected || (view === 'markdown' ? $('markdownText') : editingLabel) !== editor || document.hidden) return;
+    syncInlinePanel();
+    if (--remaining > 0) {
+      inlineRetry = setTimeout(retry,150);
+    }
+  };
+  scheduleInlinePanel();
+  inlineRetry = setTimeout(retry,100);
 }
 /** @brief ノードのプレーンテキスト内の選択範囲を設定する。
  * @param [in] editor 編集要素
@@ -1492,14 +1538,61 @@ function applyInlineFormat(command) {
 const inlinePanel = $('inlinePanel');
 inlinePanel.addEventListener('pointerdown',event=>event.preventDefault());
 inlinePanel.addEventListener('mousedown',event=>event.preventDefault());
+// タッチの開始時に選択範囲を維持し、ネイティブメニューによるフォーカス移動を防ぐ。
+inlinePanel.addEventListener('touchstart',event=>{
+  const button = event.target.closest('[data-inline-format]');
+  if (!button || button.disabled || !inlineTarget || event.touches.length !== 1) return;
+  event.preventDefault();
+  inlineTouchButton = button;
+},{passive:false});
+inlinePanel.addEventListener('touchend',event=>{
+  const button = inlineTouchButton;
+  if (!button) return;
+  event.preventDefault();
+  inlineTouchButton = null;
+  const touch = event.changedTouches[0];
+  if (touch && button.contains(document.elementFromPoint(touch.clientX,touch.clientY))) {
+    applyInlineFormat(button.dataset.inlineFormat);
+  } else {
+    syncInlinePanel();
+  }
+},{passive:false});
+inlinePanel.addEventListener('touchcancel',()=>{
+  inlineTouchButton = null;
+  syncInlinePanel();
+});
 for (const button of inlinePanel.querySelectorAll('[data-inline-format]')) {
   button.onclick = () => applyInlineFormat(button.dataset.inlineFormat);
 }
 document.addEventListener('selectionchange',scheduleInlinePanel);
 document.addEventListener('pointerup',scheduleInlinePanel);
 document.addEventListener('keyup',scheduleInlinePanel);
-document.addEventListener('focusin',scheduleInlinePanel);
+document.addEventListener('focusin',event=>{
+  const editor = view === 'markdown' ? $('markdownText') : editingLabel;
+  if (!KEYBOARD_POINTER.matches && editor && event.target === editor) {
+    inlineTouchEditor = editor;
+    retryInlineSelection(event);
+  } else if (event.target !== editor && !inlinePanel.contains(event.target)) {
+    resetInlineTouch();
+  }
+  scheduleInlinePanel();
+});
+document.addEventListener('touchstart',event=>{
+  if (inlinePanel.contains(event.target)) return;
+  const editor = view === 'markdown' ? $('markdownText') : editingLabel;
+  if (!editor || !editor.contains(event.target)) {
+    resetInlineTouch();
+  } else {
+    inlineTouchEditor = editor;
+  }
+},{passive:true});
+document.addEventListener('touchend',retryInlineSelection,{passive:true});
+document.addEventListener('touchcancel',retryInlineSelection,{passive:true});
+document.addEventListener('selectionchange',retryInlineSelection);
 $('markdownText').addEventListener('select',scheduleInlinePanel);
+$('markdownText').addEventListener('selectionchange',scheduleInlinePanel);
+$('markdownText').addEventListener('select',retryInlineSelection);
+$('markdownText').addEventListener('selectionchange',retryInlineSelection);
 $('markdownText').addEventListener('compositionstart',()=>{ markdownComposing=true; closeInlinePanel(); });
 $('markdownText').addEventListener('compositionend',()=>{ markdownComposing=false; scheduleInlinePanel(); });
 window.addEventListener('scroll',positionInlinePanel,true);
@@ -1590,7 +1683,9 @@ function scheduleMarkdownHeight() {
 /** @brief ノードの編集状態を解除し、通常表示に戻す。 */
 function detachNodeEditor() {
   if (!editingLabel) return;
-  closeInlinePanel();
+  resetInlineTouch();
+  editingLabel.removeEventListener('selectionchange',scheduleInlinePanel);
+  editingLabel.removeEventListener('selectionchange',retryInlineSelection);
   editingLabel.removeAttribute('contenteditable');
   editingLabel.removeAttribute('aria-multiline');
   editingLabel.removeAttribute('enterkeyhint');
@@ -1622,6 +1717,8 @@ function attachNodeEditor() {
   label.setAttribute('aria-multiline', 'false');
   label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
+  label.addEventListener('selectionchange',scheduleInlinePanel);
+  label.addEventListener('selectionchange',retryInlineSelection);
 }
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
@@ -1713,6 +1810,11 @@ function beginNodeEdit(selectAll = true) {
   const selection = window.getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
+  if (!KEYBOARD_POINTER.matches) {
+    inlineTouchEditor = editingLabel;
+    retryInlineSelection({target:editingLabel});
+  }
+  scheduleInlinePanel();
 }
 /** @brief Enterで入力を確定し、本文ノードなら兄弟ノードへ進む。
  * @param [in] above 選択項目の上へ追加するか */
