@@ -12,6 +12,7 @@ const KEYBOARD_POINTER = matchMedia('(hover: hover) and (pointer: fine)');
 let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
+let editingTask = null;
 let originalDisplayNodes = [];
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
@@ -67,7 +68,7 @@ function dirty() { return contentKey !== saved || pending(); }
 /** @brief 未確定の入力があるか判定する。
  * @return 未確定の入力の有無 */
 function pending() {
-  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : editingLabel !== null && editingLabel.textContent !== selectedText);
+  return $('docTitle').value !== doc.title || (view === 'markdown' ? $('markdownText').value !== mdBase : editingLabel !== null && editingLabel.textContent !== (editingTask?.body ?? selectedText));
 }
 /** @brief 操作結果を表示する。
  * @param [in] message メッセージ
@@ -134,14 +135,20 @@ function refreshStatus() {
   $('undo').disabled = !past.length && !pending();
   $('redo').disabled = !future.length;
 }
-/** @brief 本文ノードの入力が空欄か判定する。チェック項目の記号だけも空欄とする。
- * @param [in] label 編集中の文字列
- * @param [in] original 編集開始前の文字列
+/** @brief 編集中の本文が空欄か判定する。
+ * @param [in] label 編集中の本文
  * @retval true 未入力
  * @retval false 入力あり */
-function emptyNodeInput(label, original) {
-  const text = label.trim();
-  return !text || (Boolean(Tree.taskInfo(original)) && /^\[[ xX]\]$/.test(text));
+function emptyNodeInput(label) {
+  return !label.trim();
+}
+/** @brief 入力本文に元のチェック書式を復元する。
+ * @param [in] body 編集中の本文
+ * @param [in] task 編集開始時のチェック情報、またはnull
+ * @return 保存用のノード文字列 */
+function nodeEditText(body, task) {
+  const text = body.trim();
+  return task && text ? task.prefix + text : text;
 }
 /** @brief 未確定の新規ノードを取り消し、追加前の状態と履歴を維持する。 */
 function discardAddition() {
@@ -169,9 +176,9 @@ function flush() {
     return false;
   }
   const pos = Tree.find(doc.roots, selected);
-  let label = editingLabel ? editingLabel.textContent.trim() : selectedText;
+  let label = editingLabel ? nodeEditText(editingLabel.textContent, editingTask) : selectedText;
   let removeEmpty = false;
-  if (view !== 'markdown' && pos && editingLabel && emptyNodeInput(label, pos.item.text)) {
+  if (view !== 'markdown' && pos && editingLabel && emptyNodeInput(label)) {
     if (pendingAddition) {
       discardAddition();
       if (title !== doc.title) {
@@ -759,14 +766,14 @@ function add(sibling, above = false) {
   }, true);
   if (added && selectedElement) {
     selectedElement.scrollIntoView({block:'nearest', inline:'nearest'});
-    beginNodeEdit(!Tree.taskInfo(selectedText));
+    beginNodeEdit();
     refreshStatus();
   }
 }
 /** @brief 履歴からドキュメントを復元する。
  * @param [in] undo 元に戻す方向か */
 function history(undo) {
-  const cancellingAddition = undo && pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText);
+  const cancellingAddition = undo && pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent);
   if (!flush() || cancellingAddition) return;
   const from = undo ? past : future, to = undo ? future : past;
   if (!from.length) return;
@@ -1298,7 +1305,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1436,11 +1443,13 @@ function detachNodeEditor() {
   editingLabel.removeAttribute('contenteditable');
   editingLabel.removeAttribute('aria-multiline');
   editingLabel.removeAttribute('enterkeyhint');
+  delete editingLabel.dataset.editingTask;
   editingLabel.setAttribute('role', 'button');
   editingLabel.classList.remove('inline-node-editor');
   editingLabel.replaceChildren(...originalDisplayNodes);
   originalDisplayNodes = [];
   editingLabel = null;
+  editingTask = null;
   composingNode = false;
 }
 /** @brief 選択ノードそのものをプレーンテキスト編集可能にする。 */
@@ -1450,7 +1459,13 @@ function attachNodeEditor() {
   detachNodeEditor();
   editingLabel = label;
   originalDisplayNodes = Array.from(label.childNodes);
-  label.textContent = pendingAddition ? (Tree.taskInfo(selectedText) ? '[ ] ' : '') : selectedText;
+  // チェック記法は本文から分離し、編集開始時の状態と表記を保持する。
+  const task = label.querySelector('input[type="checkbox"]') ? Tree.taskInfo(selectedText) : null;
+  editingTask = task ? {...task, prefix:selectedText.slice(0, selectedText.length - task.body.length)} : null;
+  if (editingTask) {
+    label.dataset.editingTask = String(editingTask.checked);
+  }
+  label.textContent = pendingAddition ? '' : editingTask?.body ?? selectedText;
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
   label.setAttribute('aria-multiline', 'false');
@@ -1552,7 +1567,7 @@ function beginNodeEdit(selectAll = true) {
  * @param [in] above 選択項目の上へ追加するか */
 function advanceNodeEdit(above = false) {
   if (!editingLabel || composingNode) return;
-  if (selected === DOCUMENT_ROOT_ID || emptyNodeInput(editingLabel.textContent, selectedText)) {
+  if (selected === DOCUMENT_ROOT_ID || emptyNodeInput(editingLabel.textContent)) {
     finishNodeEdit();
   } else {
     add(true, above);
@@ -1564,7 +1579,7 @@ function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
   if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     event.preventDefault(); finishNodeEdit();
-  } else if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && event.key === 'Tab') {
+  } else if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent) && event.key === 'Tab') {
     event.preventDefault(); finishNodeEdit();
   } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
