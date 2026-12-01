@@ -86,7 +86,7 @@ function run() {
       if (Tree.rootsKey(Tree.parse(fn(imageDoc),format,'image.txt').roots) !== Tree.rootsKey(imageDoc.roots)) throw Error('Image roundtrip '+format);
       tests++;
     }
-    if (!Tree.layout(imageDoc).nodes[1].image || !Tree.toSvg(imageDoc).includes('<image ')) throw Error('Image rendering');
+    if (!Tree.layout(imageDoc).nodes.some(node => node.image) || !Tree.toSvg(imageDoc).includes('<image ')) throw Error('Image rendering');
     tests++;
     const table = Tree.tableText([['品名','価格'],['ペン','100円'],['A\\|B','']],['left','right']);
     const tableDoc = {title:'table',roots:[n('親',[n(table,[n('補足')],'list'),n('次')]),n('末尾')]};
@@ -122,7 +122,7 @@ function run() {
     }
     tests += 3;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
-    const styled = Tree.layout(styledDoc).nodes[0];
+    const styled = Tree.layout(styledDoc).nodes[1];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');
     const svg = Tree.toSvg(styledDoc);
     if (!svg.includes('font-weight="bold"') || !svg.includes('font-style="italic"') || !svg.includes('text-decoration="line-through"')) throw Error('SVG formatting');
@@ -137,6 +137,7 @@ function run() {
     for (const doc of cases) {
       const before = Tree.toJson(doc);
       const layout = Tree.layout(doc);
+      if (!layout.nodes[0].root || layout.nodes[0].text !== doc.title || layout.nodes[0].id !== null || layout.nodes.filter(node=>node.root).length !== 1) throw Error('Unified title root');
       if (layout.nodes[0].x !== 40 || layout.edges.some(edge => edge.to.x <= edge.from.x || edge.side !== 1)) throw Error('Rightward layout');
       if (layout.nodes.some(n => n.x < 0 || n.y < 0 || n.x + n.w > layout.width || n.y + n.h > layout.height)) throw Error('Layout bounds');
       const levels = new Map();
@@ -146,6 +147,10 @@ function run() {
         levels.set(item.x, item);
       }
       if (Tree.toJson(doc) !== before) throw Error('Layout modified tree');
+      const renamed = {...doc,title:'Renamed title'};
+      if (Tree.toMarkdown(renamed) !== Tree.toMarkdown(doc) || Tree.layout(renamed).nodes[0].text !== renamed.title) throw Error('Title changes body');
+      const mm = Tree.parse(Tree.toMindmap(renamed),'mindmap');
+      if (mm.title !== renamed.title || Tree.rootsKey(mm.roots) !== Tree.rootsKey(doc.roots)) throw Error('Unified FreeMind roundtrip');
       tests++;
     }
     return {modelChecks:tests+5};

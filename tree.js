@@ -573,7 +573,7 @@ const Tree = (() => {
      * @param [in] attributes 追加属性
      * @return XML文字列 */
     function visit(item, attributes = '') { return `<node TEXT="${xml(item.text)}"${attributes}>${item.children.map(child => visit(child)).join('')}</node>`; }
-    const content = doc.roots.length === 1 ? visit(doc.roots[0]) : visit({text: doc.title, children: doc.roots}, ' TOTONOU_FOREST="true"');
+    const content = visit({text: doc.title, children: doc.roots}, ' TOTONOU_FOREST="true"');
     return `<?xml version="1.0" encoding="UTF-8"?>\n<map version="1.0.1" TOTONOU_TITLE="${xml(doc.title)}">${content}</map>\n`;
   }
   /** @brief 入力形式を判定し階層へ変換する。
@@ -835,7 +835,7 @@ const Tree = (() => {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
-    const root = doc.roots.length === 1 ? doc.roots[0] : {id: null, text: doc.title, children: doc.roots};
+    const root = {id: null, text: doc.title, children: doc.roots};
     /** @brief 装飾を保持して表示文字列を折り返す。
      * @param [in] runs 装飾付き文字列
      * @return 装飾付き行配列 */

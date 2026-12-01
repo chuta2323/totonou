@@ -3,7 +3,9 @@
 const $ = id => document.getElementById(id);
 const HISTORY_LIMIT = 60;
 const HISTORY_WEIGHT_LIMIT = 4_000_000;
-let doc = {title: '無題', roots: [Tree.node('テーマ')]};
+// 文書名は表示用の親であり、Markdown本文の項目には含めない。
+const DOCUMENT_ROOT_ID = 'document-title';
+let doc = {title: '無題', roots: []};
 let selected = null;
 let editingNode = false;
 let editingLabel = null;
@@ -17,7 +19,7 @@ let zoom = 1;
 let past = [], future = [];
 let saved = Tree.toJson(doc);
 let contentKey = saved;
-let nodeCount = 1;
+let nodeCount = 0;
 let selectedElement = null;
 let selectedText = '';
 let mdBase = '';
@@ -76,11 +78,11 @@ function render(redraw = true) {
   if (redraw) {
     linkSource = null;
   }
-  if (selected && !Tree.find(doc.roots, selected)) { selected = null; editingNode = false; }
+  if (selected && selected !== DOCUMENT_ROOT_ID && !Tree.find(doc.roots, selected)) { selected = null; editingNode = false; }
   $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
-  selectedText = pos?.item.text ?? '';
-  $('applyNode').disabled = !pos;
+  selectedText = selected === DOCUMENT_ROOT_ID ? doc.title : pos?.item.text ?? '';
+  $('applyNode').disabled = !pos && selected !== DOCUMENT_ROOT_ID;
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
   $('addAbove').disabled = !pos;
@@ -91,7 +93,7 @@ function render(redraw = true) {
   for (const control of document.querySelectorAll('[data-node-action]')) {
     control.hidden = view === 'markdown';
   }
-  $('emptyAdd').hidden = view === 'markdown' || doc.roots.length !== 0;
+  $('emptyAdd').hidden = view === 'markdown' || doc.roots.length !== 0 || selected === DOCUMENT_ROOT_ID;
   for (const tab of document.querySelectorAll('[data-view]')) {
     tab.setAttribute('aria-selected', String(tab.dataset.view === view));
     $(`${tab.dataset.view}Panel`).hidden = tab.dataset.view !== view;
@@ -134,8 +136,16 @@ function refreshStatus() {
 function flush() {
   if (composingNode) return false;
   let title;
-  try { title = Tree.validateTitle($('docTitle').value); }
-  catch (err) { notify(err.message, true); return false; }
+  try {
+    const titleDraft = selected === DOCUMENT_ROOT_ID && editingLabel && editingLabel.textContent !== selectedText ? editingLabel.textContent : $('docTitle').value;
+    title = Tree.validateTitle(titleDraft);
+  } catch (err) {
+    notify(err.message, true);
+    if (selected === DOCUMENT_ROOT_ID && editingLabel) {
+      editingLabel.focus({preventScroll:true});
+    }
+    return false;
+  }
   const pos = Tree.find(doc.roots, selected);
   const label = editingLabel ? editingLabel.textContent.trim() : selectedText;
   if (view !== 'markdown' && pos) {
@@ -318,6 +328,7 @@ function bindNodeInteraction(element, id) {
     if (event.altKey || event.repeat) return;
     if (event.key === 'Enter' && event.shiftKey) {
       event.preventDefault();
+      if (id === DOCUMENT_ROOT_ID) return;
       if (selectNode(id)) {
         add(true, true);
       }
@@ -329,7 +340,11 @@ function bindNodeInteraction(element, id) {
       if (selectNode(id) && !editingNode) { beginNodeEdit(); }
     } else if (selected === id && (event.key === 'Tab' || event.key === 'Enter')) {
       event.preventDefault();
-      add(event.key === 'Enter');
+      if (id === DOCUMENT_ROOT_ID && event.key === 'Enter') {
+        beginNodeEdit();
+      } else {
+        add(event.key === 'Enter');
+      }
     } else if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault(); selectNode(id);
     }
@@ -339,10 +354,17 @@ function bindNodeInteraction(element, id) {
  * @param [in] key 矢印キー */
 function navigateNode(key) {
   const pos = Tree.find(doc.roots, selected);
-  if (!pos || !layout) return;
+  if (!layout) return;
+  if (selected === DOCUMENT_ROOT_ID) {
+    if (key === 'ArrowRight' && doc.roots.length && selectNode(doc.roots[0].id)) {
+      revealSelectedNode();
+    }
+    return;
+  }
+  if (!pos) return;
   let id = null;
   if (key === 'ArrowLeft') {
-    id = pos.parent?.id;
+    id = pos.parent?.id ?? DOCUMENT_ROOT_ID;
   } else if (key === 'ArrowRight') {
     id = pos.item.children[0]?.id;
   } else {
@@ -384,7 +406,7 @@ function revealSelectedNode() {
  * @param [in] event ポインターイベント
  * @param [in] id 移動する項目 */
 function startNodeDrag(event, id) {
-  if (view !== 'map' || editingNode || linkSource || !id || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
+  if (view !== 'map' || editingNode || linkSource || !id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
   nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
 }
 /** @brief ドラッグの移動先を表示する。
@@ -406,7 +428,9 @@ function updateNodeDrag(event) {
   const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-node-id]');
   const id = element?.dataset.nodeId;
   let position = null;
-  if (id) {
+  if (id === DOCUMENT_ROOT_ID) {
+    position = 'child';
+  } else if (id) {
     const rect = element.getBoundingClientRect();
     const fraction = (event.clientY - rect.top) / rect.height;
     position = fraction < .25 ? 'before' : fraction > .75 ? 'after' : 'child';
@@ -414,7 +438,9 @@ function updateNodeDrag(event) {
   if (drag.target === id && drag.position === position) return;
   drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
   drag.target = id; drag.position = position; drag.element = null;
-  if (id && Tree.movePlan(doc.roots, drag.id, id, position)) {
+  const targetId = id === DOCUMENT_ROOT_ID ? doc.roots.at(-1)?.id : id;
+  const targetPosition = id === DOCUMENT_ROOT_ID ? 'after' : position;
+  if (targetId && Tree.movePlan(doc.roots, drag.id, targetId, targetPosition)) {
     drag.element = element;
     element.classList.add('drop-' + position);
   }
@@ -432,7 +458,9 @@ function finishNodeDrag(event, cancelled = false) {
   $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.remove('drag-source');
   document.body.classList.remove('node-dragging');
   if (!cancelled && drag.element && edit(() => {
-    if (!Tree.move(doc.roots, drag.id, drag.target, drag.position)) return false;
+    const targetId = drag.target === DOCUMENT_ROOT_ID ? doc.roots.at(-1)?.id : drag.target;
+    const targetPosition = drag.target === DOCUMENT_ROOT_ID ? 'after' : drag.position;
+    if (!Tree.move(doc.roots, drag.id, targetId, targetPosition)) return false;
     selected = drag.id;
   })) {
     revealSelectedNode();
@@ -486,7 +514,8 @@ function renderMap() {
   }
   fragment.append(svg);
   for (const n of layout.nodes) {
-    const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
+    const id = n.id ?? DOCUMENT_ROOT_ID;
+    const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${id === selected ? ' selected' : ''}`;
     Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.table ? '表（ダブルクリックで編集）' : n.image ? (n.image.alt || '画像') : n.text;
     if (n.block) {
       el.classList.add('special-node',n.block.kind);
@@ -527,7 +556,11 @@ function renderMap() {
         }
       }
     }
-    if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } bindNodeInteraction(el, n.id); }
+    el.dataset.nodeId = id;
+    if (id === selected) {
+      selectedElement = el;
+    }
+    bindNodeInteraction(el, id);
     fragment.append(el);
   }
   world.replaceChildren(fragment);
@@ -597,6 +630,11 @@ async function copy(content) {
 }
 for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => switchView(tab.dataset.view);
 $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
+$('docTitle').onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault(); flush();
+  }
+};
 $('applyNode').onclick = finishNodeEdit;
 /** @brief 画像ファイルを端末内で縮小し、保存可能なデータURLを作る。
  * @param [in] file ローカル画像
@@ -1116,7 +1154,7 @@ $('remove').onclick = () => {
   if (edit(pos => {
     if (!pos) return false;
     if (pos.item.children.length && !confirm('子項目も含めて削除しますか？')) return false;
-    selected = (pos.siblings[pos.index + 1] ?? pos.siblings[pos.index - 1] ?? pos.parent)?.id ?? null;
+    selected = (pos.siblings[pos.index + 1] ?? pos.siblings[pos.index - 1] ?? pos.parent)?.id ?? DOCUMENT_ROOT_ID;
     pos.siblings.splice(pos.index, 1);
     editingNode = false;
   })) {
@@ -1140,7 +1178,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[Tree.node('テーマ')]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1315,7 +1353,7 @@ function syncContext() {
   $('mapWorld').classList.toggle('link-selecting',Boolean(linkSource));
   const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
   const toggle = $('toggleHeading');
-  toggle.disabled = !selected || !Tree.toggleFormat(doc.roots, selected);
+  toggle.disabled = !selected || selected === DOCUMENT_ROOT_ID || !Tree.toggleFormat(doc.roots, selected);
   toggle.setAttribute('aria-pressed', String(heading));
   toggle.title = toggle.disabled ? '親子関係を維持できないため見出しに変更できません' : heading ? '箇条書きに変更' : '見出しに変更';
   $('applyNode').hidden = !editingNode || !touch;
@@ -1355,10 +1393,10 @@ function beginNodeEdit(selectAll = true) {
   if (Tree.find(doc.roots,selected)?.item.block) {
     openBlockEditor(true); return;
   }
-  if (Tree.tableInfo(selectedText)) {
+  if (selected !== DOCUMENT_ROOT_ID && Tree.tableInfo(selectedText)) {
     openTableEditor(true); return;
   }
-  if (Tree.imageInfo(selectedText)) {
+  if (selected !== DOCUMENT_ROOT_ID && Tree.imageInfo(selectedText)) {
     notify('画像は削除・移動できます。文字ノードとしては編集できません。');
     return;
   }
@@ -1382,7 +1420,9 @@ function beginNodeEdit(selectAll = true) {
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
-  if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+  if (selected === DOCUMENT_ROOT_ID && event.key === 'Enter') {
+    event.preventDefault(); finishNodeEdit();
+  } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
   } else if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(true, true);
@@ -1448,7 +1488,7 @@ document.addEventListener('keydown', event => {
       event.preventDefault(); history(key === 'z' && !event.shiftKey); return;
     }
   }
-  if (event.key === 'Delete' && view !== 'markdown' && selected && !editingNode && !textInput && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  if (event.key === 'Delete' && view !== 'markdown' && selected && selected !== DOCUMENT_ROOT_ID && !editingNode && !textInput && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     event.preventDefault();
     if (!event.repeat) {
       $('remove').click();
