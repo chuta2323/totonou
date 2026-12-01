@@ -203,12 +203,14 @@ function flush() {
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
     try {
       const source = MarkdownEdit.expandImages($('markdownText').value, imageRefs);
-      const oldBody = Tree.toMarkdown(doc).split('\n').slice(1).join('\n');
+      const firstBreak = source.indexOf('\n');
+      const firstLine = firstBreak < 0 ? source : source.slice(0, firstBreak);
+      const body = firstBreak < 0 ? '' : source.slice(firstBreak + 1);
       const parsed = Tree.parse(source, 'markdown', doc.title+'.md');
       if (parsed.title !== doc.title) {
         title = parsed.title;
       }
-      if (source.split('\n').slice(1).join('\n') === oldBody && source.startsWith('# ')) {
+      if (firstLine.startsWith('# ') && (firstLine.slice(2).trim() || '無題') === parsed.title && body === (doc.markdownSource ?? Tree.toText(doc.roots, true))) {
         roots = structuredClone(doc.roots);
         Tree.reconcileLinks(doc.roots, roots, doc.title, title);
         markdownSource = Tree.rootsKey(roots) === Tree.rootsKey(doc.roots) ? doc.markdownSource : undefined;

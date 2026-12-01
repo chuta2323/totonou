@@ -596,13 +596,17 @@ const Tree = (() => {
    * @param [in] sourceLevels 原文の見出しレベル
    * @param [in] sourceTitle 原文のH1タイトル（存在する場合） */
   function normalizeMarkdownBody(doc, body, sourceLevels, sourceTitle) {
-    const old = anchors(doc.roots, null, sourceTitle, sourceLevels);
-    const before = rootsKey(doc.roots);
-    if (reconcileAnchors(old, doc.roots, doc.title, true)) {
-      doc.warning = '見出し上限により維持できないリンク先があります。該当するリンクは文字だけ保持します。';
+    const items = itemsInOrder(doc.roots);
+    if (items.some(item => item.text.includes('](#'))) {
+      const old = anchors(doc.roots, null, sourceTitle, sourceLevels);
+      const before = rootsKey(doc.roots);
+      if (reconcileAnchors(old, doc.roots, doc.title, true)) {
+        doc.warning = '見出し上限により維持できないリンク先があります。該当するリンクは文字だけ保持します。';
+      }
+      if (before !== rootsKey(doc.roots)) return;
     }
     const planned = headingPlan(doc.roots);
-    if (before === rootsKey(doc.roots) && itemsInOrder(doc.roots).every(item => (sourceLevels.get(item.id) || 0) === planned.get(item.id))) {
+    if (items.every(item => (sourceLevels.get(item.id) || 0) === planned.get(item.id))) {
       if (body !== toText(doc.roots, true)) {
         doc.markdownSource = body;
       }
@@ -1033,15 +1037,20 @@ const Tree = (() => {
     }
     place(center, PAD, PAD + totalH / 2, null);
     const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w), 0) + PAD;
-    const byId = new Map(nodes.map(node=>[node.id,node]));
-    byId.set(DOCUMENT_ROOT_ID, nodes[0]);
-    const byAnchor = new Map(Array.from(anchors(doc.roots, null, doc.title),([id,anchor])=>[anchor,id]));
     const crossLinks = [];
-    for (const item of itemsInOrder(doc.roots)) {
-      const targets = new Set(localLinks(item).map(run=>byAnchor.get(fragmentId(run.url))));
+    let byAnchor;
+    for (const item of nodes) {
+      if (item.root || !item.text.includes('](#')) continue;
+      const links = localLinks(item);
+      if (!links.length) continue;
+      if (!byAnchor) {
+        const used = new Set();
+        byAnchor = new Map(nodes.filter(node => node.heading).map(node => [headingAnchor(node.text, used), node]));
+      }
+      const targets = new Set(links.map(run => byAnchor.get(fragmentId(run.url))));
       for (const target of targets) {
-        if (target && target !== item.id) {
-          crossLinks.push({from:byId.get(item.id),to:byId.get(target)});
+        if (target && target !== item) {
+          crossLinks.push({from:item, to:target});
         }
       }
     }
