@@ -181,6 +181,15 @@ function run() {
     const migrated = Tree.parse(legacyJson,'json');
     if (!migrated.roots[0].text.includes('#title-1') || Tree.layout(migrated).crossLinks[0]?.to.root) throw Error('Legacy title collision');
     tests += 6;
+    const formatDoc=Tree.parse('# 書式\n- 項目\n','markdown'), formatNode=formatDoc.roots[0];
+    for (const [kind, expected] of [['ordered','1. 項目'],['task','- [ ] 項目'],['heading','## 項目'],['list','- 項目']]) {
+      if (!Tree.setNodeFormat(formatDoc.roots,formatNode.id,kind) || Tree.toText(formatDoc.roots,true)!==expected+'\n') throw Error('Format choice '+kind);
+      tests++;
+    }
+    const combined=Tree.parse('# 書式\n3. [x] 併用\n','markdown'), combinedNode=combined.roots[0];
+    if (Tree.nodeFormat(combinedNode,false)!=='task' || Tree.toMarkdown(combined)!=='# 書式\n3. [x] 併用\n') throw Error('Combination retained');
+    if (!Tree.setNodeFormat(combined.roots,combinedNode.id,'task') || combinedNode.text!=='[x] 併用' || combinedNode.format!=='list' || combinedNode.number!==undefined) throw Error('Combination choice');
+    tests+=2;
     return {modelChecks:tests+5};
   
 }

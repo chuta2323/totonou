@@ -460,6 +460,43 @@ const Tree = (() => {
     if (current.get(id)) return 'list';
     return candidates.has(id) ? 'heading' : null;
   }
+  /** @brief 通常の文字項目が書式選択に対応するか。
+   * @param [in] item 項目
+   * @retval true 書式変更可能
+   * @retval false 特殊項目または項目なし */
+  function isTextNode(item) {
+    return Boolean(item && !item.block && !imageInfo(item.text) && !tableInfo(item.text));
+  }
+  /** @brief 実際の表示書式を4種類の選択肢に対応させる。
+   * @param [in] item 項目
+   * @param [in] heading 実際に見出しとして表示されるか
+   * @return 表示書式 */
+  function nodeFormat(item, heading) {
+    return heading ? 'heading' : taskInfo(item.text) ? 'task' : item.format === 'ordered' ? 'ordered' : 'list';
+  }
+  /** @brief 通常の文字項目の書式を変更し、本文と階層を保持する。
+   * @param [in,out] roots 項目配列
+   * @param [in] id 選択項目ID
+   * @param [in] kind heading/list/ordered/task
+   * @retval true 変更した
+   * @retval false 変更不要または変更不可 */
+  function setNodeFormat(roots, id, kind) {
+    const item = find(roots, id)?.item;
+    if (!isTextNode(item) || !['heading','list','ordered','task'].includes(kind)) return false;
+    const heading = Boolean(headingPlan(roots).get(id));
+    if (kind === 'heading' && !heading && toggleFormat(roots, id) !== 'heading') return false;
+    const task = heading ? null : taskInfo(item.text);
+    const combined = Boolean(task && item.format === 'ordered');
+    if (nodeFormat(item, heading) === kind && !combined) return false;
+    const text = task ? task.body : item.text;
+    // 見出し中のタスクに似た文字列は本文として扱い、リスト化時は曖昧さを避ける。
+    item.text = kind === 'task' ? (task?.checked ? '[x] ' : '[ ] ') + text : kind !== 'heading' && heading && taskInfo(text) ? '\\'+text : text;
+    item.format = kind === 'task' ? 'list' : kind;
+    if (kind !== 'ordered') {
+      delete item.number;
+    }
+    return true;
+  }
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
    * @param [in] markdown Markdown見出しと箇条書きを使用するか
@@ -910,8 +947,12 @@ const Tree = (() => {
     if (!anchors(roots, null, title).has(to)) {
       const target = find(roots, to).item;
       const beforeHeading = structuredClone(roots);
-      target.format = toggleFormat(roots, to);
-      delete target.number;
+      if (isTextNode(target)) {
+        if (!setNodeFormat(roots, to, 'heading')) return false;
+      } else {
+        target.format = toggleFormat(roots, to);
+        delete target.number;
+      }
       reconcileLinks(beforeHeading, roots, title);
     }
     const beforeLink = structuredClone(roots);
@@ -1098,6 +1139,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

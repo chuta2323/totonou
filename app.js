@@ -1173,11 +1173,10 @@ function openBlockEditor(existing = false) {
   const kind = $('blockKind');
   kind.replaceChildren();
   const options = existing ? [[block.kind,'現在の書式']] : [
-    ['task','チェック項目を追加'],['ordered','番号付き項目を追加'],
     ['codeBlock','コードブロックを追加'],['quote','引用を追加'],['rule','水平線を追加']
   ];
-  if (!existing && view==='map' && item && !item.block && !Tree.imageInfo(item.text) && !Tree.tableInfo(item.text)) {
-    options.unshift(['toggleTask',Tree.taskInfo(item.text)?'選択項目のチェック書式を解除':'選択項目をチェック項目に変更'],['toggleOrdered',item.format==='ordered'?'選択項目を箇条書きに変更':'選択項目を番号付きに変更']);
+  if (!existing && view === 'markdown') {
+    options.unshift(['task','チェック項目を追加'],['ordered','番号付き項目を追加']);
   }
   for (const [value,label] of options) {
     const opt=document.createElement('option'); opt.value=value; opt.textContent=label; kind.append(opt);
@@ -1190,7 +1189,7 @@ function openBlockEditor(existing = false) {
 function syncBlockEditor() {
   const kind=$('blockKind').value;
   $('blockLanguageLabel').hidden=kind!=='codeBlock';
-  $('blockBodyLabel').hidden=['rule','toggleTask','toggleOrdered'].includes(kind);
+  $('blockBodyLabel').hidden=kind==='rule';
 }
 /** @brief 特殊項目を検証して反映する。 */
 function saveBlockEditor() {
@@ -1199,22 +1198,6 @@ function saveBlockEditor() {
   }
   const kind=$('blockKind').value, body=$('blockBody').value.replace(/\r\n?/g,'\n'), language=$('blockLanguage').value.trim();
   try {
-    if (kind==='toggleTask' || kind==='toggleOrdered') {
-      const success=edit(pos=>{
-        if (!pos) return false;
-        if (kind==='toggleTask') {
-          const task=Tree.taskInfo(pos.item.text);
-          pos.item.text=task ? task.body : '[ ] '+pos.item.text;
-          if (!task) {
-            pos.item.format='list'; delete pos.item.number;
-          }
-        } else {
-          pos.item.format=pos.item.format==='ordered'?'list':'ordered'; delete pos.item.number;
-        }
-      });
-      if (!success) throw Error('書式を変更できませんでした。');
-      $('blockDialog').close(); revealSelectedNode(); return;
-    }
     let label, special=false;
     if (kind==='codeBlock') {
       if (!/^[A-Za-z0-9_+#.-]*$/.test(language)) throw Error('言語名の記号を確認してください。');
@@ -1289,19 +1272,13 @@ $('crossLink').onclick = () => {
   linkSource = selected; syncContext();
   notify('接続先を選択（必要なら見出し化、再選択で解除、Escで取消）');
 };
-$('toggleHeading').onclick = () => {
-  if (edit(pos => {
-    if (!pos) return false;
-    const format = Tree.toggleFormat(doc.roots, pos.item.id);
-    if (!format) return false;
-    pos.item.format = format;
-    if (format !== 'ordered') {
-      delete pos.item.number;
+for (const button of document.querySelectorAll('[data-node-format]')) {
+  button.onclick = () => {
+    if (edit(pos => pos && Tree.setNodeFormat(doc.roots, pos.item.id, button.dataset.nodeFormat))) {
+      focusSelectedNode();
     }
-  })) {
-    focusSelectedNode();
-  }
-};
+  };
+}
 $('remove').onclick = () => {
   if (edit(pos => {
     if (!pos) return false;
@@ -1511,10 +1488,15 @@ function syncContext() {
     }
   }
   const heading = selected === DOCUMENT_ROOT_ID || Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
-  const toggle = $('toggleHeading');
-  toggle.disabled = !selected || selected === DOCUMENT_ROOT_ID || !Tree.toggleFormat(doc.roots, selected);
-  toggle.setAttribute('aria-pressed', String(heading));
-  toggle.title = toggle.disabled ? '親子関係を維持できないため見出しに変更できません' : heading ? '箇条書きに変更' : '見出しに変更';
+  const changeable = Tree.isTextNode(item);
+  const format = selected === DOCUMENT_ROOT_ID ? 'heading' : changeable ? Tree.nodeFormat(item, heading) : null;
+  const canHead = changeable && (heading || Tree.toggleFormat(doc.roots, selected) === 'heading');
+  for (const button of document.querySelectorAll('[data-node-format]')) {
+    const kind = button.dataset.nodeFormat;
+    button.disabled = !changeable || (kind === 'heading' && !canHead);
+    button.setAttribute('aria-pressed', String(kind === format));
+    button.title = kind === 'heading' && !canHead && changeable ? '親子関係を維持できないため見出しに変更できません' : button.getAttribute('aria-label');
+  }
   $('applyNode').hidden = !editingNode || !touch;
   document.body.classList.toggle('context-open', visible);
   syncImageAction();
