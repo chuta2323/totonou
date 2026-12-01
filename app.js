@@ -40,6 +40,7 @@ let importRequest = 0;
 let layout = null;
 const DRAG_THRESHOLD = 6;
 let nodeDrag = null;
+let viewportDrag = null;
 let suppressDragClick = false;
 let linkSource = null;
 /** @brief 現在のドキュメントを複製する。
@@ -473,7 +474,7 @@ function revealSelectedNode() {
  * @param [in] event ポインターイベント
  * @param [in] id 移動する項目 */
 function startNodeDrag(event, id) {
-  if (view !== 'map' || editingNode || linkSource || !id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
+  if (view !== 'map' || editingNode || linkSource || !id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag) return;
   nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
 }
 /** @brief ドラッグの移動先を表示する。
@@ -535,6 +536,52 @@ function finishNodeDrag(event, cancelled = false) {
     positionContext();
   }
 }
+/** @brief マウスで余白をつかみ、表示範囲を移動する準備をする。
+ * @param [in] event ポインターイベント */
+function startViewportDrag(event) {
+  if (view !== 'map' || event.pointerType !== 'mouse' || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag || event.target.closest('[data-node-id]')) return;
+  const viewport = $('viewport'), rect = viewport.getBoundingClientRect();
+  const x = event.clientX - rect.left - viewport.clientLeft, y = event.clientY - rect.top - viewport.clientTop;
+  if (x < 0 || y < 0 || x >= viewport.clientWidth || y >= viewport.clientHeight) return;
+  viewportDrag = {pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false};
+  event.preventDefault();
+}
+/** @brief ポインターの移動量に合わせて表示範囲をスクロールする。
+ * @param [in] event ポインターイベント */
+function updateViewportDrag(event) {
+  const drag = viewportDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  if (!(event.buttons & 1)) {
+    finishViewportDrag(event);
+    return;
+  }
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!drag.active) {
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    drag.active = true;
+    $('viewport').classList.add('viewport-dragging');
+  }
+  event.preventDefault();
+  const viewport = $('viewport');
+  viewport.scrollLeft -= dx;
+  viewport.scrollTop -= dy;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+}
+/** @brief 余白のドラッグを終了し、クリックによる選択解除を防ぐ。
+ * @param [in] event ポインターイベント */
+function finishViewportDrag(event) {
+  if (!viewportDrag || viewportDrag.pointerId !== event.pointerId) return;
+  if (viewportDrag.active) {
+    suppressDragClick = true;
+    $('viewport').classList.remove('viewport-dragging');
+  }
+  viewportDrag = null;
+}
+$('viewport').addEventListener('pointerdown', startViewportDrag);
+document.addEventListener('pointermove', updateViewportDrag, {passive:false});
+document.addEventListener('pointerup', finishViewportDrag);
+document.addEventListener('pointercancel', finishViewportDrag);
 document.addEventListener('pointerdown', () => { suppressDragClick = false; }, true);
 document.addEventListener('pointermove', updateNodeDrag, {passive:false});
 document.addEventListener('pointerup', event => {
@@ -547,6 +594,9 @@ document.addEventListener('pointercancel', event => finishNodeDrag(event, true))
 window.addEventListener('blur', () => {
   if (nodeDrag) {
     finishNodeDrag({pointerId:nodeDrag.pointerId}, true);
+  }
+  if (viewportDrag) {
+    finishViewportDrag({pointerId:viewportDrag.pointerId});
   }
 });
 document.addEventListener('click', event => {
@@ -1647,6 +1697,9 @@ document.addEventListener('keydown', event => {
       $('remove').click();
     }
     return;
+  }
+  if (event.key === 'Escape' && viewportDrag) {
+    event.preventDefault(); finishViewportDrag({pointerId:viewportDrag.pointerId}); return;
   }
   if (event.key === 'Escape' && linkSource) {
     event.preventDefault(); cancelCrossLink(); focusSelectedNode(); return;

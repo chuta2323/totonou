@@ -307,6 +307,42 @@ document.getElementById('app').addEventListener('load', () => {
     } else {
       check(w.getComputedStyle(shortcut).display === 'none', 'Touch-only shortcut button hidden');
     }
+    // 余白のマウスドラッグは表示範囲だけを変更する。
+    d.getElementById('tab-markdown').click();
+    source.value = '- Pan A\n  - B\n    - C\n      - D\n        - E\n          - F\n' + Array.from({length:40},(_,i)=>'- Pan '+i).join('\n') + '\n';
+    const panSource = source.value;
+    d.getElementById('tab-map').click();
+    const viewport = d.getElementById('viewport');
+    const bounds = viewport.getBoundingClientRect();
+    const panX = bounds.left + viewport.clientWidth / 2, panY = bounds.top + viewport.clientHeight / 2;
+    const pointer = (target,type,dx=0,dy=0,extra={})=>target.dispatchEvent(new w.PointerEvent(type,{bubbles:true,cancelable:true,pointerId:77,pointerType:'mouse',button:0,buttons:type==='pointerup'||type==='pointercancel'?0:1,isPrimary:true,clientX:panX+dx,clientY:panY+dy,...extra}));
+    findNode('Pan A').click();
+    const priorSelection = findNode('Pan A').dataset.nodeId;
+    viewport.scrollLeft = 0; viewport.scrollTop = 0;
+    pointer(viewport,'pointerdown');
+    pointer(viewport,'pointermove',-3,-3);
+    check(!viewport.classList.contains('viewport-dragging') && viewport.scrollTop===0, 'Small motion stays click');
+    pointer(viewport,'pointermove',-65,-75);
+    check(viewport.classList.contains('viewport-dragging') && viewport.scrollTop>0, 'Pan scrolls vertically');
+    if (viewport.scrollWidth>viewport.clientWidth) {
+      check(viewport.scrollLeft>0, 'Pan scrolls horizontally');
+    }
+    pointer(viewport,'pointerup',-65,-75);
+    viewport.click();
+    check(!viewport.classList.contains('viewport-dragging') && d.querySelector('.map-node.selected')?.dataset.nodeId===priorSelection, 'Pan preserves selection');
+    const left=viewport.scrollLeft, top=viewport.scrollTop;
+    pointer(viewport,'pointerdown',0,0,{pointerType:'touch'});
+    pointer(viewport,'pointermove',-30,-30,{pointerType:'touch'});
+    pointer(viewport,'pointerup',-30,-30,{pointerType:'touch'});
+    check(viewport.scrollLeft===left && viewport.scrollTop===top && !viewport.classList.contains('viewport-dragging'), 'Touch uses native scrolling');
+    pointer(viewport,'pointerdown');
+    pointer(viewport,'pointermove',10,10);
+    pointer(viewport,'pointercancel',10,10);
+    check(!viewport.classList.contains('viewport-dragging'), 'Pan cancel clears state');
+    pointer(viewport,'pointerdown'); pointer(viewport,'pointerup'); viewport.click();
+    check(!d.querySelector('.map-node.selected'), 'Ordinary click clears selection');
+    d.getElementById('tab-markdown').click();
+    check(source.value===panSource, 'Pan preserves Markdown source');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
