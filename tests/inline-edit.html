@@ -563,7 +563,7 @@ document.getElementById('app').addEventListener('load', () => {
     d.getElementById('exportBtn').click();
     const exportSelect=d.getElementById('exportFormat');
     check(Array.from(exportSelect.options,o=>o.value).join(',')==='opml,png,svg,json','Mindmap export formats');
-    check(exportSelect.value==='opml' && d.getElementById('printExport').hidden,'Mindmap default and no print');
+    check(exportSelect.value==='opml' && !d.getElementById('printExport').hidden,'Mindmap default and shared print');
     exportSelect.value='png'; exportSelect.dispatchEvent(new w.Event('change'));
     check(d.getElementById('copyExport').hidden && !d.getElementById('downloadExport').disabled,'PNG export');
     exportSelect.value='svg'; exportSelect.dispatchEvent(new w.Event('change'));
@@ -573,8 +573,29 @@ document.getElementById('app').addEventListener('load', () => {
     d.getElementById('exportBtn').click();
     check(Array.from(exportSelect.options,o=>o.value).join(',')==='markdown,json','Markdown export formats');
     check(exportSelect.value==='markdown' && !d.getElementById('printExport').hidden,'Markdown default and print');
-    check(d.getElementById('printDocument').querySelector('h1')?.textContent==='Format','Full document rendered for printing');
+    check(!d.getElementById('exportDialog').contains(d.getElementById('printExport')),'Print outside export dialog');
     d.getElementById('exportDialog').close();
+    const headerButtons=Array.from(d.querySelectorAll('.header-actions button'),button=>button.id);
+    check(headerButtons.join(',')==='newDoc,importBtn,exportBtn,printExport','Header order');
+    const originalPrint=w.print;
+    let printCalls=0;
+    w.print=()=>{
+      check(d.body.classList.contains('print-document'),'Print-only mode');
+      const target=d.getElementById('printDocument');
+      if (printCalls===0) {
+        check(target.querySelector('h1')?.textContent==='Format' && target.querySelector('em')?.textContent==='文字列' && !target.querySelector('textarea'),'Markdown preview only');
+      } else {
+        check(!!target.querySelector('svg') && !target.querySelector('h1'),'Full map SVG only');
+      }
+      printCalls++;
+      w.dispatchEvent(new w.Event('afterprint'));
+    };
+    d.getElementById('printExport').click();
+    check(printCalls===1 && !d.body.classList.contains('print-document'),'Markdown print and cleanup');
+    d.getElementById('tab-map').click();
+    d.getElementById('printExport').click();
+    check(printCalls===2 && !d.body.classList.contains('print-document'),'Mindmap print and cleanup');
+    w.print=originalPrint;
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

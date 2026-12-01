@@ -41,6 +41,7 @@ const VISUAL_EXPORTS = new Set(['svg','png']);
 const EXPORT_FORMATS = {map:['opml','png','svg','json'], markdown:['markdown','json']};
 let printRequest = 0;
 let printingDocument = false;
+let printBusy = false;
 let imagePickerTarget = null;
 let tableDraft = null;
 let blockDraft = null;
@@ -1347,20 +1348,13 @@ $('importDialog').addEventListener('close', () => { importRequest++; $('doImport
 $('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
-  resetPrintDocument();
   const select = $('exportFormat');
   const formats = EXPORT_FORMATS[view];
   const labels = {opml:'OPML (.opml)',png:'PNG (.png)',svg:'SVG (.svg)',markdown:'Markdown (.md)',json:'JSON (.json)'};
   select.replaceChildren(...formats.map(format => new Option(labels[format],format)));
   select.value = formats[0];
-  $('printExport').hidden = view !== 'markdown';
-  $('printNote').hidden = view !== 'markdown';
-  $('printNote').textContent = '印刷準備中…';
   syncExportFormat();
   $('exportDialog').showModal();
-  if (view === 'markdown') {
-    preparePrintDocument();
-  }
 };
 /** @brief 出力形式に応じて利用できる操作を設定する。 */
 function syncExportFormat() {
@@ -1441,61 +1435,83 @@ $('downloadExport').onclick = downloadDocument;
 function resetPrintDocument() {
   printRequest++;
   printingDocument = false;
+  printBusy = false;
   document.body.classList.remove('print-document');
   $('printDocument').replaceChildren();
-  $('printExport').disabled = true;
+  $('printExport').disabled = false;
   $('printExport').title = '印刷・PDF保存';
 }
-/** @brief Markdown全文を既存のプレビュー描画で整形し、画像の読み込みを完了する。 */
-async function preparePrintDocument() {
+/** @brief A4の印刷領域にマップ全体が収まる寸法を求める。
+ * @param [in] width マップの幅
+ * @param [in] height マップの高さ
+ * @return 印刷寸法（mm） */
+function mapPrintSize(width,height) {
+  const MAX_WIDTH_MM = 177, MAX_HEIGHT_MM = 263;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw Error('マップの寸法が正しくありません。');
+  const scale = Math.min(MAX_WIDTH_MM/width,MAX_HEIGHT_MM/height);
+  return {width:width*scale,height:height*scale};
+}
+/** @brief 現在の文書を整形し、読み込み待ちの画像を取得する。
+ * @param [in,out] target 印刷用領域
+ * @return 画像の読み込みPromise配列 */
+function preparePrintDocument(target) {
+  if (view === 'markdown') {
+    if (!Preview.render(target,Tree.toMarkdown(doc))) throw Error('文書の表示上限を超えているか、形式が正しくありません。');
+    return Array.from(target.querySelectorAll('img')).filter(image=>!image.complete || !image.naturalWidth).map(image=>image.decode());
+  }
+  // 既存のSVG出力を再利用し、ズームや選択に依存せず全体を印刷する。
+  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc),'image/svg+xml');
+  if (parsed.querySelector('parsererror')) throw Error('マップを印刷用に変換できません。');
+  const svg = document.importNode(parsed.documentElement,true);
+  const size = mapPrintSize(Number(svg.getAttribute('width')),Number(svg.getAttribute('height')));
+  svg.setAttribute('width',size.width+'mm');
+  svg.setAttribute('height',size.height+'mm');
+  svg.classList.add('print-map');
+  target.replaceChildren(svg);
+  return Array.from(svg.querySelectorAll('image'),element=>{
+    const image = new Image();
+    image.src = element.getAttribute('href');
+    return image.decode();
+  });
+}
+/** @brief 現在の表示モードの内容だけを印刷する。 */
+async function printCurrentDocument() {
+  if (printBusy || exportBusy || !flush()) return;
+  resetPrintDocument();
   const request = ++printRequest;
   const button = $('printExport');
+  printBusy = true;
   button.disabled = true;
   button.title = '印刷準備中';
   try {
     if (typeof window.print !== 'function') throw Error('印刷機能に対応していません。');
-    const target = $('printDocument');
-    if (!Preview.render(target,Tree.toMarkdown(doc))) throw Error('文書の表示上限を超えているか、形式が正しくありません。');
-    await Promise.all(Array.from(target.querySelectorAll('img'),image=>image.decode()));
-    if (request !== printRequest || !$('exportDialog').open || view !== 'markdown') return;
-    button.disabled = false;
-    button.title = '印刷・PDF保存';
-  } catch (error) {
+    const images = preparePrintDocument($('printDocument'));
+    if (images.length) {
+      await Promise.all(images);
+    }
     if (request !== printRequest) return;
-    button.title = error.message;
-    $('printNote').textContent = error.message + ' MarkdownまたはJSONで保存してください。';
-    return;
-  }
-  $('printNote').textContent = '印刷画面からPDFとして保存できます。';
-}
-/** @brief 印刷画面に整形した文書だけを出力する。 */
-function printMarkdown() {
-  if (view !== 'markdown' || !$('exportDialog').open || $('printExport').disabled) return;
-  printingDocument = true;
-  document.body.classList.add('print-document');
-  $('exportDialog').close();
-  try {
-    // ユーザー操作内で印刷を開始し、afterprintまで文書を保持する。
+    printingDocument = true;
+    document.body.classList.add('print-document');
+    // 画像待ちがなければユーザー操作内で同期的に印刷を開始する。
     window.print();
   } catch (error) {
-    resetPrintDocument();
-    notify('印刷画面を開けませんでした。通常のブラウザでお試しください。',true);
+    if (request === printRequest) {
+      resetPrintDocument();
+      notify(error.message + ' 通常のブラウザでお試しください。',true);
+    }
   }
 }
-$('printExport').onclick = printMarkdown;
-window.addEventListener('afterprint',resetPrintDocument);
-$('exportDialog').addEventListener('close', () => {
-  exportRequest++;
-  if (!printingDocument) {
-    resetPrintDocument();
-  }
-});
-// afterprintが通知されないブラウザでも、次の操作時には印刷状態を解除する。
-document.addEventListener('pointerdown',()=>{
+$('printExport').onclick = printCurrentDocument;
+window.addEventListener('afterprint',()=>{
   if (printingDocument) resetPrintDocument();
+});
+$('exportDialog').addEventListener('close', () => { exportRequest++; });
+// afterprintが通知されない場合も、次の操作で元の表示に戻す。
+document.addEventListener('pointerdown',()=>{
+  if (printingDocument || printBusy) resetPrintDocument();
 });
 document.addEventListener('keydown',()=>{
-  if (printingDocument) resetPrintDocument();
+  if (printingDocument || printBusy) resetPrintDocument();
 });
 window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
 /** @brief Markdownソースに箇条書き操作を適用する。
