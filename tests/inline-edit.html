@@ -143,6 +143,23 @@ document.getElementById('app').addEventListener('load', () => {
     check(!imageMenu.hidden, 'Context image menu open');
     d.getElementById('tab-markdown').click();
     check(imageMenu.hidden && imageButton.parentElement.id === 'toolbar', 'Mode switch closes menu');
+    source.value = '- A';
+    d.getElementById('tab-map').click();
+    findNode('A').click();
+    const tableButton = d.getElementById('addTable');
+    check(tableButton.parentElement.id === 'contextActions' && !tableButton.hidden, 'Context table action');
+    tableButton.click();
+    const dialog = d.getElementById('tableDialog');
+    check(dialog.open && d.querySelectorAll('#tableGrid input').length === 9, 'Table dialog');
+    const cell = d.querySelector('#tableGrid input');
+    cell.value = '品名'; cell.dispatchEvent(new w.Event('input',{bubbles:true}));
+    d.getElementById('saveTable').click();
+    check(!dialog.open && d.querySelector('.table-node th')?.textContent === '品名', 'Table insertion');
+    edit(d.querySelector('.table-node'));
+    check(dialog.open && d.querySelector('#tableGrid input').value === '品名', 'Reedit table');
+    dialog.close();
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('| 品名 |') && preview.querySelector('table'), 'Markdown table');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

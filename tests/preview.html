@@ -39,6 +39,9 @@ function run() {
   Preview.render(target, '- '+"![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)"+'\n- ![remote](https://example.com/a.png)');
   check(target.querySelectorAll('img').length === 1, 'Only embedded raster image');
   check(target.querySelector('img').alt === 'sample', 'Image alt');
+  Preview.render(target, '- 表\n  - | 品名 | 価格 |\n    | --- | ---: |\n    | ペン | 100円 |');
+  check(target.querySelector('th')?.textContent === '品名', 'Table header');
+  check(target.querySelector('td')?.textContent === 'ペン', 'Table body');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

@@ -52,6 +52,31 @@ const Preview = (() => {
     }
   }
 
+  /** @brief 表を安全なDOMで描画する。
+   * @param [in,out] parent 出力先
+   * @param [in] info 表の情報
+   * @param [in] compact ノード用省略表示か */
+  function appendTable(parent, info, compact = false) {
+    const table = document.createElement('table');
+    const head = document.createElement('thead'), body = document.createElement('tbody');
+    for (const [i,row] of info.rows.entries()) {
+      const tr = document.createElement('tr');
+      for (const [j,value] of row.entries()) {
+        const cell = document.createElement(i ? 'td' : 'th');
+        if (compact) {
+          cell.textContent = Tree.tableCellLabel(value); cell.title = value;
+        } else {
+          appendRuns(cell, Tree.inlineRuns(value.replace(/\\\|/g,'|')));
+          if (info.align[j]) {
+            cell.style.textAlign = info.align[j];
+          }
+        }
+        tr.append(cell);
+      }
+      (i ? body : head).append(tr);
+    }
+    table.append(head,body); parent.append(table);
+  }
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
    * @param [in,out] target プレビュー領域
    * @param [in] source 編集中のソース */
@@ -63,15 +88,26 @@ const Preview = (() => {
     }
     const stack = [];
     let count = 0, images = 0, imageTotal = 0;
-    for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
+    for (let index = 0; index < lines.length; index++) {
+      const raw = lines[index];
       if (!raw.trim()) continue;
+      let table;
+      try {
+        table = Tree.readTable(lines,index);
+      } catch {
+        target.textContent = '表の形式を確認してください。'; return;
+      }
+      if (table) {
+        index = table.end - 1;
+      }
       const label = raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
       const image = Tree.imageInfo(label);
       if (image) {
         images++;
         imageTotal += image.src.length;
       }
-      if (++count > MAX_LINES || (raw.length > MAX_LINE_LENGTH && !image) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
+      if (++count > MAX_LINES || (raw.length > MAX_LINE_LENGTH && !image && !table) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
         target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
         return;
       }
@@ -79,8 +115,12 @@ const Preview = (() => {
       const item = raw.match(/^([ \t]*)([-+*]|\d{1,9}[.)])\s+(.+?)\s*$/);
       if (heading || !item) {
         stack.length = 0;
-        const element = document.createElement(heading ? 'h' + heading[1].length : 'p');
-        appendInline(element, heading ? heading[2] : raw.trim());
+        const element = document.createElement(table ? 'div' : heading ? 'h' + heading[1].length : 'p');
+        if (table) {
+          appendTable(element,table);
+        } else {
+          appendInline(element, heading ? heading[2] : raw.trim());
+        }
         fragment.append(element);
         continue;
       }
@@ -103,11 +143,15 @@ const Preview = (() => {
         stack.push(frame);
       }
       const li = document.createElement('li');
-      appendInline(li, item[3]);
+      if (table) {
+        appendTable(li,table);
+      } else {
+        appendInline(li,item[3]);
+      }
       frame.list.append(li);
       frame.last = li;
     }
     target.replaceChildren(fragment);
   }
-  return {render, appendRuns};
+  return {render, appendRuns, appendTable};
 })();

@@ -24,6 +24,7 @@ let mdBase = '';
 let imageRefs = new Map();
 let imageBusy = false;
 let imagePickerTarget = null;
+let tableDraft = null;
 const PREVIEW_DELAY_MS = 180;
 let markdownHeightFrame = null;
 let previewTimer = null;
@@ -453,7 +454,10 @@ function renderMap() {
   fragment.append(svg);
   for (const n of layout.nodes) {
     const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
-    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.image ? (n.image.alt || '画像') : n.text;
+    Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.table ? '表（ダブルクリックで編集）' : n.image ? (n.image.alt || '画像') : n.text;
+    if (n.table) {
+      el.classList.add('table-node'); Preview.appendTable(el,n.table,true);
+    }
     if (n.image) {
       const image = document.createElement('img');
       image.src = n.image.src; image.alt = n.image.alt; image.draggable = false;
@@ -634,6 +638,11 @@ function syncImageAction() {
   }
   button.hidden = view === 'map' && !inContext && doc.roots.length !== 0;
   button.disabled = imageBusy;
+  const table = $('addTable');
+  if (table.parentElement !== parent) {
+    parent.insertBefore(table,before);
+  }
+  table.hidden = button.hidden;
 }
 /** @brief 画像メニューをトリガーの近くかつ表示領域内に配置する。 */
 function positionImageMenu() {
@@ -783,6 +792,114 @@ function copyMarkdownSelection(event, cut = false) {
     event.preventDefault(); notify(error.message, true);
   }
 }
+/** @brief セル内の未エスケープのパイプを文字として保持する。
+ * @param [in] value セルの入力
+ * @return Markdownセル */
+function escapeTableCell(value) {
+  let escaped = false, result = '';
+  for (const char of value.trim()) {
+    if (char === '|' && !escaped) {
+      result += '\\';
+    }
+    result += char;
+    escaped = char === '\\' && !escaped;
+  }
+  return result;
+}
+/** @brief 行列数に合わせてセル入力欄を構築する。 */
+function renderTableEditor() {
+  const table = document.createElement('table');
+  for (let i = 0; i < tableDraft.rows; i++) {
+    const tr = document.createElement('tr');
+    for (let j = 0; j < tableDraft.cols; j++) {
+      const td = document.createElement(i ? 'td' : 'th');
+      const input = document.createElement('input');
+      input.type = 'text'; input.maxLength = Tree.MAX_CELL_LENGTH;
+      input.value = tableDraft.cells[i][j];
+      input.setAttribute('aria-label', (i ? i+'行目' : '見出し')+'・'+(j+1)+'列目');
+      input.addEventListener('input', () => { tableDraft.cells[i][j] = input.value; });
+      td.append(input); tr.append(td);
+    }
+    table.append(tr);
+  }
+  $('tableGrid').replaceChildren(table);
+  $('tableRows').value = String(tableDraft.rows);
+  $('tableCols').value = String(tableDraft.cols);
+}
+/** @brief 新規または選択中の表の入力画面を開く。
+ * @param [in] existing 選択した表を編集するか */
+function openTableEditor(existing = false) {
+  if (view === 'map' && !flush()) return;
+  if ($('tableDialog').open) return;
+  closeImageMenu();
+  const info = existing ? Tree.tableInfo(selectedText) : null;
+  if (existing && !info) return;
+  const cells = Array.from({length:Tree.MAX_TABLE_ROWS}, (_,i) => Array.from({length:Tree.MAX_TABLE_COLS}, (_,j) => info?.rows[i]?.[j] ?? (i === 0 ? '列'+(j+1) : '')));
+  tableDraft = {target:imageTarget(), editId:existing ? selected : null, cells, rows:info?.rows.length ?? 3, cols:info?.rows[0].length ?? 3, align:info?.align ?? []};
+  $('tableError').textContent = '';
+  renderTableEditor();
+  $('tableDialog').showModal();
+}
+/** @brief 行列数を変更する。縮小したセルの内容は確定まで保持する。 */
+function resizeTableEditor() {
+  if (!tableDraft) return;
+  const rows = Number($('tableRows').value), cols = Number($('tableCols').value);
+  if (Number.isInteger(rows) && rows >= 1 && rows <= Tree.MAX_TABLE_ROWS && Number.isInteger(cols) && cols >= 1 && cols <= Tree.MAX_TABLE_COLS) {
+    tableDraft.rows = rows; tableDraft.cols = cols;
+  }
+  renderTableEditor();
+}
+/** @brief 表を検証し現在の階層へ反映する。 */
+function saveTableEditor() {
+  const draft = tableDraft;
+  if (!draft || !sameImageTarget(draft.target)) {
+    $('tableError').textContent = '挿入先が変更されました。開き直してください。'; return;
+  }
+  const rows = draft.cells.slice(0,draft.rows).map(row => row.slice(0,draft.cols).map(escapeTableCell));
+  const label = Tree.tableText(rows,draft.align);
+  const info = Tree.tableInfo(label);
+  if (!info || info.rows[0].length !== draft.cols || info.rows.length !== draft.rows) {
+    $('tableError').textContent = 'セルの内容または表の大きさを確認してください。'; return;
+  }
+  try {
+    if (view === 'markdown') {
+      const editor = $('markdownText');
+      const result = MarkdownEdit.insertImage(editor.value,editor.selectionStart,label);
+      Tree.parse(MarkdownEdit.expandImages(result.source,imageRefs),'markdown');
+      $('tableDialog').close();
+      applyMarkdownCommand('table',result);
+    } else {
+      if (draft.editId && Tree.find(doc.roots,draft.editId)?.item.text === label) {
+        $('tableDialog').close(); revealSelectedNode(); return;
+      }
+      const changed = edit(pos => {
+        if (draft.editId) {
+          if (!pos || pos.item.id !== draft.editId) return false;
+          pos.item.text = label;
+        } else {
+          const item = Tree.node(label,[],'list');
+          (pos?.item.children ?? doc.roots).push(item);
+          selected = item.id;
+        }
+      });
+      if (!changed) {
+        $('tableError').textContent = '表を反映できませんでした。文書の上限を確認してください。'; return;
+      }
+      $('tableDialog').close();
+      revealSelectedNode();
+    }
+  } catch (error) {
+    $('tableError').textContent = error.message;
+  }
+}
+$('addTable').onclick = () => openTableEditor();
+$('tableRows').onchange = resizeTableEditor;
+$('tableCols').onchange = resizeTableEditor;
+$('saveTable').onclick = saveTableEditor;
+$('tableDialog').addEventListener('submit', event => {
+  if (event.submitter?.value === 'cancel') return;
+  event.preventDefault(); saveTableEditor();
+});
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
@@ -1034,6 +1151,9 @@ function positionContext() {
  * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
 function beginNodeEdit(selectAll = true) {
   if (!selectedElement || view === 'markdown') return;
+  if (Tree.tableInfo(selectedText)) {
+    openTableEditor(true); return;
+  }
   if (Tree.imageInfo(selectedText)) {
     notify('画像は削除・移動できます。文字ノードとしては編集できません。');
     return;

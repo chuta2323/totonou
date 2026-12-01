@@ -31,6 +31,17 @@ function run() {
   try { MarkdownEdit.expandImages('![写真](totonou-image:999)',compact.refs); } catch { invalid = true; }
   if (!invalid) throw Error('Missing reference accepted');
   checks++;
+  const table = Tree.tableText([['A','B'],['C','D']]);
+  const withTable = '- A\n- | A | B |\n  | --- | --- |\n  | C | D |\n- B';
+  const pos = withTable.indexOf('| A');
+  for (const [command,order] of [['up','table,A,B'],['down','A,B,table'],['indent','A,B']]) {
+    const result = MarkdownEdit.apply(withTable,pos,pos,command);
+    const roots = Tree.parse(result.source,'markdown').roots;
+    if (roots.map(node => Tree.tableInfo(node.text) ? 'table' : node.text).join(',') !== order) throw Error('Table '+command);
+    checks++;
+  }
+  if (Tree.parse(MarkdownEdit.insertImage('- A',2,table).source,'markdown').roots[1].text !== table) throw Error('Insert table');
+  checks++;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }

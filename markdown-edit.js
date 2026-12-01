@@ -20,7 +20,17 @@ const MarkdownEdit = (() => {
     const first = source.slice(0, start).split('\n').length - 1;
     const last = source.slice(0, end > start && source[end - 1] === '\n' ? end - 1 : end).split('\n').length - 1;
     const info = lines.map(item);
+    const blocks = tableBlocks(lines);
+    for (const table of blocks) {
+      if (!info[table.start]) continue;
+      for (let i = table.start + 1; i < table.end; i++) {
+        info[i] = {depth:lines[i].match(/^[ \t]*/)[0].replace(/\t/g,'  ').length, body:lines[i].trim(), marker:''};
+      }
+    }
     const current = info[first];
+    const currentTable = blocks.find(value => first >= value.start && first < value.end);
+    if (currentTable && (first !== currentTable.start || command === 'enter')) return null;
+    if (blocks.some(table => table.start < first && first < table.end)) return null;
     if (!current) return null;
     const same = () => ({source,start,end});
     const prefix = lines.slice(0, first).reduce((n,line) => n + line.length + 1,0);
@@ -159,28 +169,51 @@ const MarkdownEdit = (() => {
       if (match && refs.has(match[4])) {
         return expand(line, match[1] + '![' + match[3] + '](', match[4], ')' + match[5]);
       }
-      if (line.includes('](totonou-image:')) throw Error('画像参照が不正です。画像行を修正するか削除してください。');
+      if (!/^\s*(?:(?:[-+*]|\d+[.)])\s+)?\|/.test(line) && line.includes('](totonou-image:')) throw Error('画像参照が不正です。画像行を修正するか削除してください。');
       return line;
     }).join('\n');
   }
-  /** @brief 現在行に対応する階層を維持して独立した画像行を挿入する。
+  /** @brief 完成した表の行範囲を取得する。
+   * @param [in] lines ソース行
+   * @return 表の範囲 */
+  function tableBlocks(lines) {
+    const blocks = [];
+    for (let i = 0; i < lines.length; i++) {
+      try {
+        const table = Tree.readTable(lines,i);
+        if (table) {
+          blocks.push({start:i,end:table.end}); i = table.end-1;
+        }
+      } catch {
+        // 不完全な表は変換確定時に検証する。
+      }
+    }
+    return blocks;
+  }
+  /** @brief 現在行に対応する階層を維持して独立した画像または表を挿入する。
    * @param [in] source 編集中のソース
    * @param [in] cursor カーソル位置
    * @param [in] label 画像参照
    * @return 編集結果 */
   function insertImage(source, cursor, label) {
     const lines = source.split('\n');
-    const first = source.slice(0, cursor).split('\n').length - 1;
+    let first = source.slice(0, cursor).split('\n').length - 1;
+    const blocks = tableBlocks(lines);
+    const currentTable = blocks.find(value => first >= value.start && first < value.end);
+    if (currentTable) {
+      first = currentTable.start;
+    }
     const line = lines[first], current = item(line);
-    let destination = first + 1;
+    let destination = currentTable?.end ?? first + 1;
     if (current && current.body.trim()) {
       while (destination < lines.length && item(lines[destination])?.depth > current.depth) {
-        destination++;
+        destination = blocks.find(value => value.start === destination)?.end ?? destination+1;
       }
     }
     const marker = current?.marker ?? '-';
     const nextMarker = current?.body.trim() && /^\d/.test(marker) ? String(Number.parseInt(marker,10)+1)+marker.at(-1) : marker;
-    const inserted = ' '.repeat(current?.depth ?? 0) + nextMarker + ' ' + label;
+    const prefix = ' '.repeat(current?.depth ?? 0) + nextMarker + ' ';
+    const inserted = prefix + label.replace(/\n/g,'\n'+' '.repeat(prefix.length));
     if (!line.trim() || (current && !current.body.trim())) {
       destination = first;
       lines.splice(destination, 1, inserted);

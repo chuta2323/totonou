@@ -8,6 +8,11 @@ const Tree = (() => {
   const MAX_IMAGE_TOTAL = 1_500_000;
   const MAX_IMAGES = 20;
   const MAX_HEADING_DEPTH = 3;
+  const MAX_TABLE_ROWS = 12;
+  const MAX_TABLE_COLS = 6;
+  const MAX_CELL_LENGTH = 120;
+  const TABLE_CELL_WIDTH = 112;
+  const TABLE_ROW_HEIGHT = 30;
   let nextId = 0;
   /** @brief 新しい項目を生成する。
    * @param [in] text 項目名
@@ -33,12 +38,93 @@ const Tree = (() => {
     if (data.length > MAX_IMAGE_LENGTH || data.length % 4 || !data.startsWith(signatures[mime])) return null;
     return {alt, src};
   }
+  /** @brief 外枠付き表の行を分割する。エスケープしたパイプは保持する。
+   * @param [in] text 行
+   * @return セル配列、またはnull */
+  function tableRow(text) {
+    const source = text.trim();
+    if (!source.startsWith('|') || !source.endsWith('|')) return null;
+    const cells = [];
+    let cell = '', escaped = false;
+    for (const char of source.slice(1)) {
+      if (char === '|' && !escaped) {
+        cells.push(cell.trim()); cell = '';
+      } else {
+        cell += char;
+      }
+      escaped = char === '\\' && !escaped;
+    }
+    return cell || escaped || !cells.length ? null : cells;
+  }
+  /** @brief セル配列から表のMarkdownを生成する。
+   * @param [in] rows 見出しを含むセル配列
+   * @param [in] align 列の揃え方
+   * @return 表文字列 */
+  function tableText(rows, align = []) {
+    const line = cells => '| ' + cells.map(cell => cell.trim()).join(' | ') + ' |';
+    const separator = rows[0].map((_, i) => ({left:':---',center:':---:',right:'---:'}[align[i]] ?? '---'));
+    return [line(rows[0]), line(separator), ...rows.slice(1).map(line)].join('\n');
+  }
+  /** @brief 表ノードの記法と上限を検証する。
+   * @param [in] text 項目文字列
+   * @return 表の情報、またはnull */
+  function tableInfo(text) {
+    if (typeof text !== 'string' || !text.startsWith('|') || !text.includes('\n') || text.length > 20_000) return null;
+    const lines = text.split('\n');
+    if (lines.length < 2 || lines.length > MAX_TABLE_ROWS + 1) return null;
+    const rows = lines.map(tableRow);
+    if (rows.some(row => !row)) return null;
+    const columns = rows[0].length;
+    if (columns > MAX_TABLE_COLS || rows.some(row => row.length !== columns || row.some(cell => cell.length > MAX_CELL_LENGTH || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(cell)))) return null;
+    if (!rows[1].every(cell => /^:?-{3,}:?$/.test(cell))) return null;
+    const align = rows[1].map(cell => cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : (cell.startsWith(':') ? 'left' : ''));
+    rows.splice(1, 1);
+    return {rows, align};
+  }
+  /** @brief ソース中の表ブロックを取得する。
+   * @param [in] lines 行配列
+   * @param [in] start 開始行
+   * @param [in] markdown Markdown形式か
+   * @return 表ブロック、またはnull */
+  function readTable(lines, start, markdown = true) {
+    const expand = line => line.replace(/^[ \t]+/, prefix => prefix.replace(/\t/g, '  '));
+    const line = expand(lines[start] ?? '');
+    const first = line.match(markdown ? /^( *)(?:(?:[-+*]|\d+[.)])[ \t]+)?(\|.*\|)[ \t]*$/ : /^( *)(\|.*\|)[ \t]*$/);
+    if (!first || !tableRow(first[2])) return null;
+    const prefix = line.indexOf('|');
+    const separator = expand(lines[start+1] ?? '');
+    if (separator.match(/^ */)[0].length !== prefix || !tableRow(separator)?.every(cell => /^:?-{3,}:?$/.test(cell))) return null;
+    const rows = [first[2], separator.trim()];
+    let end = start + 2;
+    while (end < lines.length) {
+      const next = expand(lines[end]);
+      if (next.match(/^ */)[0].length !== prefix || !next.trim().startsWith('|')) break;
+      rows.push(next.trim()); end++;
+      if (rows.length > MAX_TABLE_ROWS + 1) throw Error('表の行数が上限を超えています。');
+    }
+    const info = tableInfo(rows.join('\n'));
+    if (!info) throw Error('表の列数・区切り・セルの長さが正しくありません。');
+    return {end, indent:first[1].length, text:tableText(info.rows,info.align), ...info};
+  }
+  /** @brief 表のセルをノード内の短い表示にする。
+   * @param [in] cell セル
+   * @return 表示文字列 */
+  function tableCellLabel(cell) {
+    const text = inlineRuns(cell.replace(/\\\|/g,'|')).map(run => run.text).join('');
+    let result = '', width = 0;
+    for (const char of text) {
+      const next = char.codePointAt(0) > 255 ? 2 : 1;
+      if (width + next > 13) return result + '…';
+      result += char; width += next;
+    }
+    return result;
+  }
   /** @brief 外部データを検証し新しいIDで正規化する。
    * @param [in] roots 外部の項目配列
    * @param [in] copy 新しいIDのコピーを作成するか
    * @return 正規化済み配列 */
   function normalize(roots, copy = true) {
-    let count = 0, imageTotal = 0, images = 0;
+    let count = 0, imageTotal = 0, images = 0, tableTotal = 0;
     /** @brief 項目と子孫を検証する。
      * @param [in] item 項目
      * @param [in] depth 深さ
@@ -46,15 +132,22 @@ const Tree = (() => {
     function visit(item, depth) {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
-      const image = imageInfo(item.text);
+      const image = imageInfo(item.text), table = tableInfo(item.text);
+      if (table) {
+        tableTotal += item.text.length;
+        if (tableTotal > 1_500_000) throw Error('表の合計サイズが上限を超えています。');
+      }
       if (image) {
         imageTotal += image.src.length;
         if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
       }
-      if (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text)) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
+      if (!table && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text))) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
       if (item.format !== undefined && !['heading', 'list'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (copy) {
-        return node(item.text.trim(), item.children.map(child => visit(child, depth + 1)), item.format);
+        return node(table ? tableText(table.rows,table.align) : item.text.trim(), item.children.map(child => visit(child, depth + 1)), table ? 'list' : item.format);
+      }
+      if (table) {
+        item.text = tableText(table.rows,table.align); item.format = 'list';
       }
       for (const child of item.children) visit(child, depth + 1);
       return item;
@@ -138,10 +231,26 @@ const Tree = (() => {
     const headings = [];
     let list = [];
     let count = 0;
-    for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
+    for (let index = 0; index < lines.length; index++) {
+      const raw = lines[index];
       if (!raw.trim()) continue;
       if (++count > MAX_NODES) throw Error('項目数の上限を超えています。');
       const line = raw.replace(/^[ \t]+/, prefix => prefix.replace(/\t/g, '  '));
+      const table = readTable(lines,index,markdown);
+      if (table) {
+        const marked = markdown && /^ *(?:[-+*]|\d+[.)])\s+\|/.test(line);
+        if (markdown && !marked) {
+          list = [];
+        }
+        while (list.length && list.at(-1).indent >= table.indent) list.pop();
+        if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
+        const item = node(table.text, [], 'list');
+        (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
+        list.push({indent:table.indent, item});
+        index = table.end - 1;
+        continue;
+      }
       const heading = markdown && line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*$/);
       if (heading) {
         const level = heading[1].length;
@@ -153,7 +262,7 @@ const Tree = (() => {
         continue;
       }
       if (markdown && /^\s*(?:(?:[-+*]|\d+[.)])\s+)?(?:```|~~~|>|\||<(?:[a-zA-Z!/])|(?:[-*_]\s*){3,}$|:?-{3,}:?\s*\|)/.test(line)) {
-        throw Error('コード・引用・表・HTML・区切り線は変換対象外です。箇条書きに直してください。');
+        throw Error('コード・引用・HTML・区切り線、または不正な表は変換できません。記法を確認してください。');
       }
       const indent = line.match(/^ */)[0].length;
       const body = line.trim();
@@ -178,7 +287,7 @@ const Tree = (() => {
    * @return IDごとの見出しレベル（0は箇条書き） */
   function headingPlan(roots, override = null) {
     const levels = new Map();
-    const formatOf = item => override?.id === item.id ? override.format : item.format;
+    const formatOf = item => tableInfo(item.text) ? 'list' : (override?.id === item.id ? override.format : item.format);
     /** @brief 兄弟の箇条書き接頭部と見出し接尾部を決める。
      * @param [in] items 兄弟項目
      * @param [in] depth 階層
@@ -235,7 +344,20 @@ const Tree = (() => {
      * @param [in] listDepth 箇条書きの深さ。-1は見出しを使用可能 */
     function visit(items, depth, listDepth) {
       for (const item of items) {
-        if (!markdown) {
+        const table = tableInfo(item.text);
+        if (table) {
+          const indent = markdown ? Math.max(0,listDepth) : depth - 1;
+          const prefix = '  '.repeat(indent);
+          const rows = tableText(table.rows,table.align).split('\n');
+          lines.push(prefix + (markdown ? '- ' : '') + rows[0]);
+          for (const row of rows.slice(1)) {
+            lines.push(prefix + (markdown ? '  ' : '') + row);
+          }
+          if (!markdown) {
+            lines.push('');
+          }
+          visit(item.children, depth + 1, markdown ? indent + 1 : -1);
+        } else if (!markdown) {
           lines.push('  '.repeat(depth - 1) + item.text);
           visit(item.children, depth + 1, -1);
         } else if (levels.get(item.id)) {
@@ -254,7 +376,7 @@ const Tree = (() => {
   /** @brief XML内の特殊文字をエスケープする。
    * @param [in] value 文字列
    * @return XML用文字列 */
-  function xml(value) { return String(value).replace(/[&<>"'\t]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;', '\t':'&#9;'}[char])); }
+  function xml(value) { return String(value).replace(/[&<>"'\t\n]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&apos;', '\t':'&#9;', '\n':'&#10;'}[char])); }
   /** @brief OPMLを読み込む。
    * @param [in] source XML文字列
    * @return ドキュメント */
@@ -464,7 +586,7 @@ const Tree = (() => {
    * @return ノード、接続線、サイズ */
   function layout(doc) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
-    const nodes = [], edges = [];
+    const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots);
     const root = doc.roots.length === 1 ? doc.roots[0] : {id: null, text: doc.title, children: doc.roots};
     /** @brief 装飾を保持して表示文字列を折り返す。
@@ -497,14 +619,16 @@ const Tree = (() => {
     /** @brief 部分木の高さを計算する。
      * @param [in] item 項目
      * @return 配置用部分木 */
-    function measure(item) {
-      const image = item.id ? imageInfo(item.text) : null;
-      const styledLines = image ? [[]] : linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
+    function measure(item, depth = 0) {
+      const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null;
+      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : WIDTH;
+      widths[depth] = Math.max(widths[depth] ?? WIDTH, w);
+      const styledLines = image || table ? [[]] : linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
-      const h = image ? 144 : Math.max(48, 24 + lines.length * 20);
-      const kids = item.children.map(measure);
+      const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
+      const kids = item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, image, lines, styledLines, h, kids, childrenH, span: Math.max(h, childrenH)};
+      return {item, image, table, lines, styledLines, w, h, depth, kids, childrenH, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -514,14 +638,14 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: WIDTH, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
+      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
       }
       let top = y - entry.childrenH / 2;
       for (const child of entry.kids) {
-        place(child, x + WIDTH + GAP_X, top + child.span / 2, current);
+        place(child, x + widths[entry.depth] + GAP_X, top + child.span / 2, current);
         top += child.span + GAP_Y;
       }
     }
@@ -552,7 +676,11 @@ const Tree = (() => {
     const {nodes, edges, width, height} = layout(doc);
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
     const boxes = nodes.map(n => {
-      const content = n.image
+      const tableSvg = n.table ? n.table.rows.map((row,i) => row.map((cell,j) => {
+        const cellWidth = (n.w-20)/row.length, x = n.x+10+j*cellWidth, y = n.y+10+i*TABLE_ROW_HEIGHT;
+        return `<rect x="${x}" y="${y}" width="${cellWidth}" height="${TABLE_ROW_HEIGHT}" fill="${i ? '#FFFEFA' : '#EEE8DE'}" stroke="#C9C1B4"/><text x="${x+cellWidth/2}" y="${y+19}" font-size="12" font-family="Noto Sans JP, system-ui, sans-serif" text-anchor="middle" fill="#302F2C">${xml(tableCellLabel(cell))}</text>`;
+      }).join('')).join('') : '';
+      const content = n.table ? tableSvg : n.image
         ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
         : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
       return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}</g>`;
@@ -566,6 +694,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, imageInfo, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

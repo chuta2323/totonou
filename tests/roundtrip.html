@@ -88,6 +88,15 @@ function run() {
     }
     if (!Tree.layout(imageDoc).nodes[1].image || !Tree.toSvg(imageDoc).includes('<image ')) throw Error('Image rendering');
     tests++;
+    const table = Tree.tableText([['品名','価格'],['ペン','100円'],['A\\|B','']],['left','right']);
+    const tableDoc = {title:'table',roots:[n('親',[n(table,[n('補足')],'list'),n('次')]),n('末尾')]};
+    for (const [format,fn] of Object.entries(encode)) {
+      if (Tree.rootsKey(Tree.parse(fn(tableDoc),format,'table.txt').roots) !== Tree.rootsKey(tableDoc.roots)) throw Error('Table roundtrip '+format);
+      tests++;
+    }
+    if (Tree.parse(table,'markdown').roots[0].text !== table) throw Error('Standalone table');
+    if (!Tree.layout(tableDoc).nodes.find(node => node.table) || !Tree.toSvg(tableDoc).includes('100円')) throw Error('Table layout');
+    tests += 2;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');
