@@ -160,6 +160,20 @@ document.getElementById('app').addEventListener('load', () => {
     dialog.close();
     d.getElementById('tab-markdown').click();
     check(source.value.includes('| 品名 |') && preview.querySelector('table'), 'Markdown table');
+    source.value = '- 課題\n# 対策\n- 手順';
+    d.getElementById('tab-map').click();
+    findNode('課題').click();
+    d.getElementById('crossLink').click();
+    findNode('対策').click();
+    check(d.querySelector('.cross-links'), 'Cross-link arrow');
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('[参照](#対策)'), 'Cross-link Markdown');
+    d.getElementById('tab-map').click();
+    edit(findNode('対策'));
+    d.querySelector('.inline-node-editor').textContent = '改善';
+    key(d.querySelector('.inline-node-editor'),'Enter',{ctrlKey:true});
+    d.getElementById('tab-markdown').click();
+    check(source.value.includes('[参照](#改善)'), 'Cross-link rename');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

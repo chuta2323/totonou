@@ -565,8 +565,8 @@ const Tree = (() => {
       if (escaped !== undefined) {
         runs.push({kind:'text', text:escaped});
       } else if (url !== undefined) {
-        if (!raw.startsWith('!') && /^(?:https?:\/\/|mailto:)/i.test(url)) {
-          runs.push({kind:'link', text:label, url});
+        if (!raw.startsWith('!') && /^(?:https?:\/\/|mailto:|#[^#])/i.test(url)) {
+          runs.push({kind:'link', text:label, url, start:match.index, end:match.index+raw.length});
         } else {
           runs.push({kind:'text', text:raw});
         }
@@ -580,6 +580,112 @@ const Tree = (() => {
       runs.push({kind:'text', text:source.slice(end)});
     }
     return runs;
+  }
+  /** @brief 見出しから文書内リンク用のアンカーを生成する。
+   * @param [in] text 見出しのMarkdown
+   * @param [in,out] used 使用済みアンカー
+   * @return 重複を避けたアンカー */
+  function headingAnchor(text, used) {
+    const plain = inlineRuns(text).map(run => run.text).join('').trim().replace(/[ \t]+#+$/, '');
+    const base = plain.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\- \t]/gu,'').replace(/[ \t]/g,'-');
+    let anchor = base, suffix = 0;
+    while (used.has(anchor)) {
+      anchor = base+'-'+(++suffix);
+    }
+    used.add(anchor);
+    return anchor;
+  }
+  /** @brief 文書内の全項目を表示順で取得する。
+   * @param [in] roots 項目配列
+   * @return 項目配列 */
+  function itemsInOrder(roots) {
+    return roots.flatMap(item => [item,...itemsInOrder(item.children)]);
+  }
+  /** @brief 実際に見出しとして出力される項目のアンカーを求める。
+   * @param [in] roots 項目配列
+   * @return IDとアンカーの対応 */
+  function anchors(roots) {
+    const levels = headingPlan(roots), used = new Set(), result = new Map();
+    for (const item of itemsInOrder(roots)) {
+      if (levels.get(item.id)) {
+        result.set(item.id,headingAnchor(item.text,used));
+      }
+    }
+    return result;
+  }
+  /** @brief URLのフラグメントを安全に復元する。
+   * @param [in] url リンク先
+   * @return アンカー、またはnull */
+  function fragmentId(url) {
+    if (!url.startsWith('#') || url.length === 1) return null;
+    try { return decodeURIComponent(url.slice(1)); } catch { return null; }
+  }
+  /** @brief 通常の文字項目の文書内リンクを抽出する。
+   * @param [in] item 項目
+   * @return リンク配列 */
+  function localLinks(item) {
+    if (imageInfo(item.text) || tableInfo(item.text)) return [];
+    return inlineRuns(item.text).filter(run => run.kind === 'link' && fragmentId(run.url) !== null);
+  }
+  /** @brief 文字列内のリンクを後ろから置換する。
+   * @param [in] text 項目文字列
+   * @param [in] links リンク配列
+   * @param [in] replace 置換関数
+   * @return 置換後の文字列 */
+  function rewriteLinks(text, links, replace) {
+    for (const run of [...links].reverse()) {
+      const replacement = replace(run,text.slice(run.start,run.end));
+      text = text.slice(0,run.start)+replacement+text.slice(run.end);
+    }
+    return text;
+  }
+  /** @brief 元の接続先IDを維持しながら、変更後の見出しアンカーにリンクを追従させる。
+   * @param [in] before 変更前の項目配列
+   * @param [in,out] after 変更後の項目配列 */
+  function reconcileLinks(before, after) {
+    const old = new Map(Array.from(anchors(before),([id,anchor])=>[anchor,id]));
+    const current = anchors(after), remaining = new Set(itemsInOrder(after).map(item=>item.id));
+    for (const item of itemsInOrder(after)) {
+      const text = rewriteLinks(item.text,localLinks(item),(run,raw)=>{
+        const id = old.get(fragmentId(run.url));
+        if (!id) return raw;
+        if (!remaining.has(id)) return run.text;
+        const anchor = current.get(id);
+        if (!anchor) throw Error('リンク先の見出しを維持してください。先にクロスリンクを解除してください。');
+        return anchor === fragmentId(run.url) ? raw : '['+run.text+'](#'+anchor+')';
+      });
+      item.text = text;
+    }
+  }
+  /** @brief 指定した見出しへのリンクを追加または解除する。
+   * @param [in,out] roots 項目配列
+   * @param [in] from 接続元ID
+   * @param [in] to 接続先ID
+   * @retval true 変更した
+   * @retval false 不正な接続先 */
+  function toggleCrossLink(roots, from, to) {
+    const item = find(roots,from)?.item, anchor = anchors(roots).get(to);
+    if (!item || from === to || !anchor || imageInfo(item.text) || tableInfo(item.text)) return false;
+    const links = localLinks(item).filter(run=>fragmentId(run.url)===anchor);
+    if (links.length) {
+      const text = rewriteLinks(item.text,links,run=>run.text === '参照' ? '' : run.text).trim();
+      item.text = text || links[0].text;
+    } else {
+      item.text += ' [参照](#'+anchor+')';
+    }
+    return true;
+  }
+  /** @brief 表示位置の間を結ぶクロスリンクのパスと矢じり。
+   * @param [in] edge 接続線
+   * @return SVGパス文字列 */
+  function crossPath(edge) {
+    const a=edge.from,b=edge.to, ax=a.x+a.w/2, ay=a.y+a.h/2, bx=b.x+b.w/2, by=b.y+b.h/2;
+    const dx=bx-ax, dy=by-ay;
+    const startScale=1/Math.max(Math.abs(dx)/(a.w/2),Math.abs(dy)/(a.h/2));
+    const endScale=1/Math.max(Math.abs(dx)/(b.w/2+3),Math.abs(dy)/(b.h/2+3));
+    const x1=ax+dx*startScale,y1=ay+dy*startScale,x2=bx-dx*endScale,y2=by-dy*endScale;
+    const angle=Math.atan2(y2-y1,x2-x1), size=9;
+    return 'M '+x1+' '+y1+' L '+x2+' '+y2+' M '+(x2-size*Math.cos(angle-.5))+' '+(y2-size*Math.sin(angle-.5))+' L '+x2+' '+y2+' L '+(x2-size*Math.cos(angle+.5))+' '+(y2-size*Math.sin(angle+.5));
   }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
@@ -651,7 +757,18 @@ const Tree = (() => {
     }
     place(center, PAD, PAD + totalH / 2, null);
     const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w), 0) + PAD;
-    return {nodes, edges, width, height: totalH + PAD * 2};
+    const byId = new Map(nodes.map(node=>[node.id,node]));
+    const byAnchor = new Map(Array.from(anchors(doc.roots),([id,anchor])=>[anchor,id]));
+    const crossLinks = [];
+    for (const item of itemsInOrder(doc.roots)) {
+      const targets = new Set(localLinks(item).map(run=>byAnchor.get(fragmentId(run.url))));
+      for (const target of targets) {
+        if (target && target !== item.id) {
+          crossLinks.push({from:byId.get(item.id),to:byId.get(target)});
+        }
+      }
+    }
+    return {nodes, edges, crossLinks, width, height: totalH + PAD * 2};
   }
   /** @brief 接続線のパスを生成する。
    * @param [in] edge 接続線
@@ -673,8 +790,9 @@ const Tree = (() => {
    * @param [in] doc ドキュメント
    * @return SVG文字列 */
   function toSvg(doc) {
-    const {nodes, edges, width, height} = layout(doc);
+    const {nodes, edges, crossLinks, width, height} = layout(doc);
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
+    const crosses = crossLinks.length ? `<path d="${crossLinks.map(crossPath).join(' ')}" fill="none" stroke="#A84337" stroke-width="2" stroke-dasharray="6 4"/>` : '';
     const boxes = nodes.map(n => {
       const tableSvg = n.table ? n.table.rows.map((row,i) => row.map((cell,j) => {
         const cellWidth = (n.w-20)/row.length, x = n.x+10+j*cellWidth, y = n.y+10+i*TABLE_ROW_HEIGHT;
@@ -685,7 +803,7 @@ const Tree = (() => {
         : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
       return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}</g>`;
     }).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${boxes}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${crosses}${boxes}</svg>`;
   }
   /** @brief 文書名の共通形式を検証する。
    * @param [in] title 文書名
@@ -694,6 +812,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

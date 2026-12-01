@@ -42,6 +42,9 @@ function run() {
   Preview.render(target, '- 表\n  - | 品名 | 価格 |\n    | --- | ---: |\n    | ペン | 100円 |');
   check(target.querySelector('th')?.textContent === '品名', 'Table header');
   check(target.querySelector('td')?.textContent === 'ペン', 'Table body');
+  Preview.render(target,'- [参照](#対策-1)\n# 対策\n# 対策');
+  check(target.querySelectorAll('h1')[1]?.dataset.headingAnchor === '対策-1','Heading anchor');
+  check(target.querySelector('a')?.getAttribute('href') === '#対策-1','Internal link');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

@@ -35,6 +35,7 @@ let layout = null;
 const DRAG_THRESHOLD = 6;
 let nodeDrag = null;
 let suppressDragClick = false;
+let linkSource = null;
 /** @brief 現在のドキュメントを複製する。
  * @return 履歴用データ */
 function snapshot() { return {doc: structuredClone(doc), selected, weight: contentKey.length}; }
@@ -71,6 +72,9 @@ function notify(message, error = false) {
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
   detachNodeEditor();
+  if (redraw) {
+    linkSource = null;
+  }
   if (selected && !Tree.find(doc.roots, selected)) { selected = null; editingNode = false; }
   $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
@@ -153,7 +157,18 @@ function flush() {
     }
     catch (err) { notify(err.message, true); return false; }
   }
-  if (title !== doc.title || roots || (view !== 'markdown' && pos && label !== pos.item.text)) {
+  let renamedRoots = null;
+  if (view !== 'markdown' && pos && label !== pos.item.text) {
+    try {
+      renamedRoots = structuredClone(doc.roots);
+      Tree.find(renamedRoots,selected).item.text = label;
+      Tree.reconcileLinks(doc.roots,renamedRoots);
+      Tree.normalize(renamedRoots,false);
+    } catch (error) {
+      notify(error.message,true); editingLabel?.focus({preventScroll:true}); return false;
+    }
+  }
+  if (title !== doc.title || roots || renamedRoots) {
     remember(); doc.title = title;
     if (roots) {
       doc.roots = roots;
@@ -164,8 +179,8 @@ function flush() {
       }
       selected = null; editingNode = false;
     }
-    if (view !== 'markdown' && pos && label !== pos.item.text) {
-      pos.item.text = label;
+    if (renamedRoots) {
+      doc.roots = renamedRoots;
       delete doc.markdownSource;
     }
     editingNode = false;
@@ -186,6 +201,8 @@ function edit(action) {
   try {
     if (action(Tree.find(doc.roots, selected)) === false) return false;
     Tree.normalize(doc.roots, false);
+    Tree.reconcileLinks(previous.doc.roots,doc.roots);
+    Tree.normalize(doc.roots,false);
     delete doc.markdownSource;
   } catch (err) {
     doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return false;
@@ -216,6 +233,9 @@ function bindNodeInteraction(element, id) {
     }
   });
   element.onclick = event => {
+    if (linkSource) {
+      finishCrossLink(id); return;
+    }
     if (editingLabel === element) return;
     const type = event.detail === 0 ? '' : pointerType || event.pointerType;
     pointerType = '';
@@ -234,6 +254,7 @@ function bindNodeInteraction(element, id) {
     }
   };
   element.ondblclick = () => {
+    if (linkSource) return;
     lastTap = null;
     if (selectNode(id) && !editingNode) { beginNodeEdit(); }
   };
@@ -277,6 +298,9 @@ function bindNodeInteraction(element, id) {
       return;
     }
     if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey) return;
+    if (linkSource && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault(); finishCrossLink(id); return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) && !event.shiftKey) {
       if (event.altKey && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
       event.preventDefault();
@@ -359,7 +383,7 @@ function revealSelectedNode() {
  * @param [in] event ポインターイベント
  * @param [in] id 移動する項目 */
 function startNodeDrag(event, id) {
-  if (view !== 'map' || editingNode || !id || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
+  if (view !== 'map' || editingNode || linkSource || !id || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
   nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
 }
 /** @brief ドラッグの移動先を表示する。
@@ -449,6 +473,14 @@ function renderMap() {
     const path = document.createElementNS(svg.namespaceURI, 'path');
     path.setAttribute('d', layout.edges.map(Tree.edgePath).join(' '));
     path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#A49B8B'); path.setAttribute('stroke-width', '2');
+    svg.append(path);
+  }
+  if (layout.crossLinks.length) {
+    const path = document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',layout.crossLinks.map(Tree.crossPath).join(' '));
+    path.setAttribute('fill','none'); path.setAttribute('stroke','#A84337');
+    path.setAttribute('stroke-width','2'); path.setAttribute('stroke-dasharray','6 4');
+    path.setAttribute('class','cross-links');
     svg.append(path);
   }
   fragment.append(svg);
@@ -909,6 +941,34 @@ $('moveHandle').addEventListener('pointerdown', event => {
     event.preventDefault();
   }
 });
+/** @brief リンク先の選択状態を解除する。 */
+function cancelCrossLink() {
+  if (!linkSource) return;
+  linkSource = null; syncContext(); notify('');
+}
+/** @brief 接続先の見出しを選び、同じ接続の再選択で解除する。
+ * @param [in] id 接続先ID */
+function finishCrossLink(id) {
+  const from = linkSource;
+  if (!from) return;
+  if (id === from || !Tree.anchors(doc.roots).get(id)) {
+    notify('リンク先は別の見出しノードを選択してください。',true); return;
+  }
+  linkSource = null;
+  if (edit(()=>Tree.toggleCrossLink(doc.roots,from,id))) {
+    notify('クロスリンクを更新しました。'); revealSelectedNode();
+  } else {
+    syncContext();
+  }
+}
+$('crossLink').onclick = () => {
+  if (linkSource) {
+    cancelCrossLink(); return;
+  }
+  if (!selected || !flush()) return;
+  linkSource = selected; syncContext();
+  notify('接続先の見出しを選択（同じ接続を再選択すると解除、Escで取消）');
+};
 $('toggleHeading').onclick = () => {
   if (edit(pos => {
     if (!pos) return false;
@@ -1112,6 +1172,11 @@ function syncContext() {
   const visible = view !== 'markdown' && Boolean(selectedElement) && (!editingNode || touch);
   $('contextPanel').hidden = !visible;
   $('contextActions').hidden = editingNode;
+  const link = $('crossLink');
+  const item = Tree.find(doc.roots,selected)?.item;
+  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text)) || !Array.from(Tree.anchors(doc.roots)).some(([id,anchor])=>id!==selected && anchor);
+  link.setAttribute('aria-pressed',String(Boolean(linkSource)));
+  $('mapWorld').classList.toggle('link-selecting',Boolean(linkSource));
   const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
   const toggle = $('toggleHeading');
   toggle.disabled = !selected || !Tree.toggleFormat(doc.roots, selected);
@@ -1203,6 +1268,9 @@ function finishNodeEdit() {
 }
 /** @brief 選択解除前に未確定の入力を保存する。 */
 function clearSelection() {
+  if (linkSource) {
+    cancelCrossLink(); return;
+  }
   if (!selected || !flush()) return;
   lastTap = null; selected = null; editingNode = false; render(false);
 }
@@ -1247,6 +1315,9 @@ document.addEventListener('keydown', event => {
       $('remove').click();
     }
     return;
+  }
+  if (event.key === 'Escape' && linkSource) {
+    event.preventDefault(); cancelCrossLink(); focusSelectedNode(); return;
   }
   if (event.key === 'Escape' && nodeDrag) {
     event.preventDefault(); finishNodeDrag({pointerId:nodeDrag.pointerId}, true); return;

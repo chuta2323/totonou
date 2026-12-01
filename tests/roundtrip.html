@@ -97,6 +97,18 @@ function run() {
     if (Tree.parse(table,'markdown').roots[0].text !== table) throw Error('Standalone table');
     if (!Tree.layout(tableDoc).nodes.find(node => node.table) || !Tree.toSvg(tableDoc).includes('100円')) throw Error('Table layout');
     tests += 2;
+    const linked = Tree.parse('- 課題\n# 対策\n- 手順\n# 対策\n- 別手順\n','markdown');
+    const [from,first,to] = linked.roots;
+    const original = structuredClone(linked.roots);
+    if (!Tree.toggleCrossLink(linked.roots,from.id,to.id)) throw Error('Add cross-link');
+    Tree.reconcileLinks(original,linked.roots);
+    if (!from.text.includes('#対策-1') || Tree.layout(linked).crossLinks[0]?.to.id !== to.id) throw Error('Duplicate headings');
+    const beforeRename = structuredClone(linked.roots);
+    to.text = '改善'; Tree.reconcileLinks(beforeRename,linked.roots);
+    if (!from.text.includes('#改善') || !Tree.toSvg(linked).includes('stroke-dasharray="6 4"')) throw Error('Link rename');
+    const back = Tree.parse(Tree.toMarkdown(linked),'markdown');
+    if (Tree.layout(back).crossLinks.length !== 1) throw Error('Link roundtrip');
+    tests += 4;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

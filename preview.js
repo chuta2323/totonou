@@ -20,8 +20,19 @@ const Preview = (() => {
       if (run.kind === 'link') {
         if (interactive) {
           element.href = run.url;
-          element.target = '_blank';
-          element.rel = 'noopener noreferrer';
+          if (run.url.startsWith('#')) {
+            const anchor = Tree.fragmentId(run.url);
+            element.addEventListener('click',event=>{
+              event.preventDefault();
+              if (anchor === null) return;
+              const preview = element.closest('.markdown-preview');
+              const heading = Array.from(preview?.querySelectorAll('[data-heading-anchor]') ?? []).find(node=>node.dataset.headingAnchor===anchor);
+              heading?.scrollIntoView({block:'start'});
+            });
+          } else {
+            element.target = '_blank';
+            element.rel = 'noopener noreferrer';
+          }
         } else {
           element.className = 'node-link';
         }
@@ -86,7 +97,7 @@ const Preview = (() => {
       target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
       return;
     }
-    const stack = [];
+    const stack = [], headingIds = new Set();
     let count = 0, images = 0, imageTotal = 0;
     const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
     for (let index = 0; index < lines.length; index++) {
@@ -120,6 +131,9 @@ const Preview = (() => {
           appendTable(element,table);
         } else {
           appendInline(element, heading ? heading[2] : raw.trim());
+        }
+        if (heading) {
+          element.dataset.headingAnchor = Tree.headingAnchor(heading[2],headingIds);
         }
         fragment.append(element);
         continue;
