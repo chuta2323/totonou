@@ -2,26 +2,33 @@
 'use strict';
 
 const CACHE_PREFIX = 'totonou:' + self.registration.scope + ':';
-const CACHE_NAME = CACHE_PREFIX + '1.19.1';
+const APP_VERSION = '1.19.2';
+const CACHE_NAME = CACHE_PREFIX + APP_VERSION;
 const APP_SHELL = [
   "index.html",
-  "tree.js?v=1.19.1",
-  "markdown-edit.js?v=1.19.1",
-  "preview.js?v=1.19.1",
-  "app.js?v=1.19.1",
-  "manifest.webmanifest?v=1.19.1",
-  "icons/icon-192.png?v=1.19.1",
-  "icons/icon-512.png?v=1.19.1",
-  "icons/icon-maskable-512.png?v=1.19.1"
+  "tree.js?v=1.19.2",
+  "markdown-edit.js?v=1.19.2",
+  "preview.js?v=1.19.2",
+  "app.js?v=1.19.2",
+  "manifest.webmanifest?v=1.19.2",
+  "icons/icon-192.png?v=1.19.2",
+  "icons/icon-512.png?v=1.19.2",
+  "icons/icon-maskable-512.png?v=1.19.2"
 ];
 const SHELL_URL = new URL('index.html', self.registration.scope).href;
 const ASSET_URLS = new Set(APP_SHELL.map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {
-  // すべてのファイルが取得できた場合のみインストールを完了する。
-  event.waitUntil(caches.open(CACHE_NAME).then(cache =>
-    cache.addAll(APP_SHELL.map(path => new Request(new URL(path, self.registration.scope), {cache:'reload'})))
-  ));
+  // 新版の全ファイルを取得してから待機を解除する。開いている画面は再読み込みしない。
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(APP_SHELL.map(path => new Request(new URL(path, self.registration.scope), {cache:'reload'})));
+    const shell = await cache.match(SHELL_URL);
+    if (!shell || !(await shell.text()).includes('Ver.' + APP_VERSION)) {
+      throw Error('App shell version mismatch');
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
@@ -29,6 +36,13 @@ self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(
     keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key))
   )).then(() => self.clients.claim()));
+});
+
+// ページ自身の版と制御中のService Workerの版を比較できるようにする。
+self.addEventListener('message', event => {
+  if (event.data?.type === 'GET_VERSION') {
+    event.source?.postMessage({type:'APP_VERSION',version:APP_VERSION});
+  }
 });
 
 /** @brief 指定のバージョンの静的リソースを優先して取得する。
