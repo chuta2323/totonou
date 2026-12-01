@@ -8,6 +8,7 @@ const DOCUMENT_ROOT_ID = 'document-title';
 let doc = {title: '無題', roots: []};
 let selected = null;
 let editingNode = false;
+let pendingAddition = null;
 let editingLabel = null;
 let originalDisplayNodes = [];
 let composingNode = false;
@@ -131,6 +132,25 @@ function refreshStatus() {
   $('undo').disabled = !past.length && !pending();
   $('redo').disabled = !future.length;
 }
+/** @brief 本文ノードの入力が空欄か判定する。チェック項目の記号だけも空欄とする。
+ * @param [in] label 編集中の文字列
+ * @param [in] original 編集開始前の文字列
+ * @retval true 未入力
+ * @retval false 入力あり */
+function emptyNodeInput(label, original) {
+  const text = label.trim();
+  return !text || (Boolean(Tree.taskInfo(original)) && /^\[[ xX]\]$/.test(text));
+}
+/** @brief 未確定の新規ノードを取り消し、追加前の状態と履歴を維持する。 */
+function discardAddition() {
+  if (!pendingAddition) return;
+  doc = pendingAddition.doc;
+  selected = pendingAddition.selected;
+  pendingAddition = null;
+  editingNode = false;
+  notify('');
+  render();
+}
 /** @brief テキスト編集中の内容を確定する。
  * @return 反映できたか */
 function flush() {
@@ -147,8 +167,26 @@ function flush() {
     return false;
   }
   const pos = Tree.find(doc.roots, selected);
-  const label = editingLabel ? editingLabel.textContent.trim() : selectedText;
-  if (view !== 'markdown' && pos) {
+  let label = editingLabel ? editingLabel.textContent.trim() : selectedText;
+  let removeEmpty = false;
+  if (view !== 'markdown' && pos && editingLabel && emptyNodeInput(label, pos.item.text)) {
+    if (pendingAddition) {
+      discardAddition();
+      if (title !== doc.title) {
+        remember();
+        doc.title = title;
+        render();
+      }
+      return true;
+    }
+    // 入力済みの子孫は消さず、親ノードの名前を元に戻す。
+    removeEmpty = pos.item.children.length === 0;
+    if (!removeEmpty) {
+      label = pos.item.text;
+    }
+    notify('');
+  }
+  if (view !== 'markdown' && pos && !removeEmpty) {
     try { Tree.normalize([{text: label, children: [], ...(pos.item.block ? {block:true} : {})}], false); }
     catch (err) {
       notify(err.message, true);
@@ -169,18 +207,35 @@ function flush() {
     catch (err) { notify(err.message, true); return false; }
   }
   let renamedRoots = null;
-  if (view !== 'markdown' && pos && label !== pos.item.text) {
+  if (view !== 'markdown' && pos && (removeEmpty || label !== pos.item.text)) {
     try {
       renamedRoots = structuredClone(doc.roots);
-      Tree.find(renamedRoots,selected).item.text = label;
+      const target = Tree.find(renamedRoots, selected);
+      if (removeEmpty) {
+        target.siblings.splice(target.index, 1);
+      } else {
+        target.item.text = label;
+      }
       Tree.reconcileLinks(doc.roots,renamedRoots);
       Tree.normalize(renamedRoots,false);
     } catch (error) {
-      notify(error.message,true); editingLabel?.focus({preventScroll:true}); return false;
+      if (!removeEmpty) {
+        notify(error.message,true); editingLabel?.focus({preventScroll:true}); return false;
+      }
+      // 削除すると既存のリンク・階層が不正になる場合は元のノードを保持する。
+      renamedRoots = null;
+      removeEmpty = false;
     }
   }
-  if (title !== doc.title || roots || renamedRoots) {
-    remember(); doc.title = title;
+  if (title !== doc.title || roots || renamedRoots || pendingAddition) {
+    if (pendingAddition) {
+      pushHistory(past, pendingAddition);
+      pendingAddition = null;
+      future = [];
+    } else {
+      remember();
+    }
+    doc.title = title;
     if (roots) {
       doc.roots = roots;
       if (markdownSource === undefined) {
@@ -192,6 +247,9 @@ function flush() {
     }
     if (renamedRoots) {
       doc.roots = renamedRoots;
+      if (removeEmpty) {
+        selected = (pos.siblings[pos.index + 1] ?? pos.siblings[pos.index - 1] ?? pos.parent)?.id ?? DOCUMENT_ROOT_ID;
+      }
       delete doc.markdownSource;
     }
     editingNode = false;
@@ -199,14 +257,16 @@ function flush() {
   } else if (editingNode) {
     editingNode = false;
     syncContext();
+    refreshStatus();
   }
   return true;
 }
 /** @brief 編集後の階層を検証する。
  * @param [in] action 変更操作
+ * @param [in] provisional 新規ノードの入力確定まで履歴を保留するか
  * @retval true 変更成功
  * @retval false 変更なし、または失敗 */
-function edit(action) {
+function edit(action, provisional = false) {
   if (!flush()) return false;
   const previous = snapshot();
   try {
@@ -218,7 +278,11 @@ function edit(action) {
   } catch (err) {
     doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return false;
   }
-  pushHistory(past, previous); future = [];
+  if (provisional) {
+    pendingAddition = previous;
+  } else {
+    pushHistory(past, previous); future = [];
+  }
   notify(''); render(); return true;
 }
 /** @brief 項目を選択する。
@@ -598,13 +662,18 @@ function add(sibling, above = false) {
       doc.roots.push(item);
     }
     selected = item.id;
-  });
-  if (added && selectedElement) { selectedElement.scrollIntoView({block:'nearest', inline:'nearest'}); beginNodeEdit(); }
+  }, true);
+  if (added && selectedElement) {
+    selectedElement.scrollIntoView({block:'nearest', inline:'nearest'});
+    beginNodeEdit(!Tree.taskInfo(selectedText));
+    refreshStatus();
+  }
 }
 /** @brief 履歴からドキュメントを復元する。
  * @param [in] undo 元に戻す方向か */
 function history(undo) {
-  if (!flush()) return;
+  const cancellingAddition = undo && pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText);
+  if (!flush() || cancellingAddition) return;
   const from = undo ? past : future, to = undo ? future : past;
   if (!from.length) return;
   pushHistory(to, snapshot()); const state = from.pop(); doc = state.doc; selected = state.selected; editingNode = false; render(); notify('');
@@ -1178,7 +1247,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1329,7 +1398,7 @@ function attachNodeEditor() {
   detachNodeEditor();
   editingLabel = label;
   originalDisplayNodes = Array.from(label.childNodes);
-  label.textContent = selectedText;
+  label.textContent = pendingAddition ? (Tree.taskInfo(selectedText) ? '[ ] ' : '') : selectedText;
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
   label.setAttribute('aria-multiline', 'false');
@@ -1420,7 +1489,9 @@ function beginNodeEdit(selectAll = true) {
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
-  if (selected === DOCUMENT_ROOT_ID && event.key === 'Enter') {
+  if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && (event.key === 'Enter' || event.key === 'Tab')) {
+    event.preventDefault(); finishNodeEdit();
+  } else if (selected === DOCUMENT_ROOT_ID && event.key === 'Enter') {
     event.preventDefault(); finishNodeEdit();
   } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
@@ -1504,7 +1575,12 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();
   if (editingNode) {
-    editingNode = false; syncContext(); refreshStatus(); focusSelectedNode();
+    if (pendingAddition) {
+      discardAddition();
+      focusSelectedNode();
+    } else {
+      editingNode = false; syncContext(); refreshStatus(); focusSelectedNode();
+    }
   } else {
     clearSelection();
   }
