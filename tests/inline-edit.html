@@ -499,10 +499,17 @@ document.getElementById('app').addEventListener('load', () => {
     blankEditor().dispatchEvent(new w.InputEvent('beforeinput',{inputType:'insertParagraph',bubbles:true,cancelable:true}));
     check(center().textContent==='Renamed' && countNodes()===4 && !blankEditor(),'Software keyboard title confirms only');
     edit(findNode('B')); blankEditor().textContent='B1';
-    d.getElementById('applyNode').click();
-    check(findNode('B1') && countNodes()===4 && !blankEditor(),'Check button finishes without adding');
+    check(!d.getElementById('applyNode') && d.getElementById('contextPanel').hidden && !d.body.classList.contains('context-open'),'No confirm button or panel while editing');
+    findNode('A1').click();
+    check(findNode('B1') && countNodes()===4 && !blankEditor() && findNode('A1').classList.contains('selected'),'Selecting another node confirms without adding');
+    edit(findNode('B1')); blankEditor().textContent='B2';
+    d.getElementById('viewport').click();
+    check(findNode('B2') && countNodes()===4 && !blankEditor() && !d.querySelector('.map-node.selected'),'Tap background confirms and clears selection');
+    findNode('B2').click(); addSibling.click();
+    d.getElementById('viewport').click();
+    check(countNodes()===4 && !blankEditor() && noError(),'Tap background silently discards empty draft');
     d.getElementById('tab-markdown').click();
-    check(source.value==='# Renamed\n- A1\n- A2\n- A3\n- B1\n','Sequential entry preserves order');
+    check(source.value==='# Renamed\n- A1\n- A2\n- A3\n- B2\n','Sequential entry preserves order');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

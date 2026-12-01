@@ -86,7 +86,6 @@ function render(redraw = true) {
   $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
   selectedText = selected === DOCUMENT_ROOT_ID ? doc.title : pos?.item.text ?? '';
-  $('applyNode').disabled = !pos && selected !== DOCUMENT_ROOT_ID;
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
   $('addAbove').disabled = !pos;
@@ -799,7 +798,6 @@ $('docTitle').onkeydown = event => {
     event.preventDefault(); flush();
   }
 };
-$('applyNode').onclick = finishNodeEdit;
 /** @brief 画像ファイルを端末内で縮小し、保存可能なデータURLを作る。
  * @param [in] file ローカル画像
  * @return 埋め込み用Markdown記法のPromise */
@@ -1466,8 +1464,7 @@ function syncContext() {
   } else {
     detachNodeEditor();
   }
-  const touch = !matchMedia('(hover: hover) and (pointer: fine)').matches;
-  const visible = view !== 'markdown' && Boolean(selectedElement) && (!editingNode || touch);
+  const visible = view !== 'markdown' && Boolean(selectedElement) && !editingNode;
   $('contextPanel').hidden = !visible;
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
@@ -1492,7 +1489,6 @@ function syncContext() {
     button.setAttribute('aria-pressed', String(kind === format));
     button.title = kind === 'heading' && !canHead && changeable ? '親子関係を維持できないため見出しに変更できません' : button.getAttribute('aria-label');
   }
-  $('applyNode').hidden = !editingNode || !touch;
   document.body.classList.toggle('context-open', visible);
   syncImageAction();
   if (visible) { positionContext(); }
