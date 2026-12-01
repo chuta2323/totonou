@@ -269,6 +269,44 @@ document.getElementById('app').addEventListener('load', () => {
     edit(center()); blankEditor().textContent = '';
     key(blankEditor(),'Enter');
     check(center().textContent === '無題' && title.value === '無題', 'Blank document title remains');
+    // F2は同じノードの選択・編集を切り替える。
+    findNode('親').click();
+    key(findNode('親'),'F2');
+    check(blankEditor()?.isContentEditable, 'F2 starts editing');
+    blankEditor().textContent = '親2';
+    key(blankEditor(),'F2');
+    check(findNode('親2')?.classList.contains('selected') && !blankEditor() && d.activeElement === findNode('親2'), 'F2 commits and returns to selected node');
+    key(findNode('親2'),'F2');
+    key(blankEditor(),'F2',{isComposing:true});
+    check(blankEditor()?.isContentEditable, 'F2 ignores IME composition');
+    key(blankEditor(),'Escape');
+    findNode('親2').click(); addChild.click();
+    const beforeBlankF2 = countNodes();
+    key(blankEditor(),'F2');
+    check(countNodes() === beforeBlankF2 - 1 && noError(), 'F2 discards blank draft');
+    const shortcut = d.getElementById('shortcutHelp');
+    const panel = d.getElementById('shortcutPanel');
+    check(shortcut.previousElementSibling.id === 'redo', 'Shortcut button follows Redo');
+    if (w.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      findNode('親2').click();
+      key(findNode('親2'), '?', {shiftKey:true});
+      check(!panel.hidden && shortcut.getAttribute('aria-expanded') === 'true' && !d.getElementById('shortcutMap').hidden && d.getElementById('shortcutMarkdown').hidden, 'Map shortcut help');
+      key(d.getElementById('closeShortcutHelp'), 'Escape');
+      check(panel.hidden && d.activeElement === findNode('親2') && findNode('親2').classList.contains('selected'), 'Escape closes help and restores focus');
+      shortcut.click();
+      check(!panel.hidden, 'Shortcut button opens help');
+      d.getElementById('tab-markdown').dispatchEvent(new w.Event('pointerdown',{bubbles:true}));
+      check(panel.hidden, 'Outside pointer closes help');
+      d.getElementById('tab-markdown').click();
+      shortcut.click();
+      check(!panel.hidden && d.getElementById('shortcutMap').hidden && !d.getElementById('shortcutMarkdown').hidden, 'Markdown shortcut help');
+      d.getElementById('closeShortcutHelp').click();
+      source.focus();
+      key(source,'?',{shiftKey:true});
+      check(panel.hidden, 'Question mark in editor does not open help');
+    } else {
+      check(w.getComputedStyle(shortcut).display === 'none', 'Touch-only shortcut button hidden');
+    }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

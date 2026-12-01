@@ -8,6 +8,8 @@ const DOCUMENT_ROOT_ID = 'document-title';
 let doc = {title: '無題', roots: []};
 let selected = null;
 let editingNode = false;
+const KEYBOARD_POINTER = matchMedia('(hover: hover) and (pointer: fine)');
+let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
 let originalDisplayNodes = [];
@@ -121,6 +123,7 @@ function render(redraw = true) {
     selectedElement?.classList.add('selected');
   }
   syncContext();
+  syncShortcutHelp();
   syncMarkdownPreview();
   refreshStatus();
 }
@@ -1489,7 +1492,9 @@ function beginNodeEdit(selectAll = true) {
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
-  if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && (event.key === 'Enter' || event.key === 'Tab')) {
+  if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault(); finishNodeEdit();
+  } else if (selected !== DOCUMENT_ROOT_ID && editingLabel && emptyNodeInput(editingLabel.textContent, selectedText) && (event.key === 'Enter' || event.key === 'Tab')) {
     event.preventDefault(); finishNodeEdit();
   } else if (selected === DOCUMENT_ROOT_ID && event.key === 'Enter') {
     event.preventDefault(); finishNodeEdit();
@@ -1527,9 +1532,77 @@ function clearSelection() {
 for (const id of ['viewport']) {
   $(id).addEventListener('click', event => { if (!event.target.closest('[data-node-id]')) { clearSelection(); } });
 }
+/** @brief モードに応じたショートカット一覧を表示する。 */
+function syncShortcutHelp() {
+  $('shortcutMap').hidden = view !== 'map';
+  $('shortcutMarkdown').hidden = view !== 'markdown';
+  if (!KEYBOARD_POINTER.matches) {
+    closeShortcutHelp();
+  } else {
+    positionShortcutHelp();
+  }
+}
+/** @brief ツールバーの右端を基準に一覧を画面内へ配置する。 */
+function positionShortcutHelp() {
+  const panel = $('shortcutPanel');
+  if (panel.hidden) return;
+  const rect = $('shortcutHelp').getBoundingClientRect();
+  if (rect.bottom < 0 || rect.top > innerHeight) {
+    closeShortcutHelp();
+    return;
+  }
+  const width = panel.offsetWidth, height = panel.offsetHeight;
+  const top = rect.bottom + 6 + height <= innerHeight - 8 ? rect.bottom + 6 : rect.top - height - 6;
+  panel.style.left = Math.max(8, Math.min(innerWidth - width - 8, rect.right - width)) + 'px';
+  panel.style.top = Math.max(8, Math.min(innerHeight - height - 8, top)) + 'px';
+}
+/** @brief 一覧を閉じ、必要なら操作元にフォーカスを戻す。
+ * @param [in] restoreFocus フォーカスを戻すか */
+function closeShortcutHelp(restoreFocus = false) {
+  const panel = $('shortcutPanel');
+  if (panel.hidden) return;
+  panel.hidden = true;
+  $('shortcutHelp').setAttribute('aria-expanded', 'false');
+  const previous = shortcutReturnFocus;
+  shortcutReturnFocus = null;
+  if (restoreFocus) {
+    (previous?.isConnected ? previous : selectedElement ?? $('shortcutHelp')).focus({preventScroll:true});
+  }
+}
+/** @brief ショートカット一覧を開閉する。 */
+function toggleShortcutHelp() {
+  if (!KEYBOARD_POINTER.matches) return;
+  const panel = $('shortcutPanel');
+  if (!panel.hidden) {
+    closeShortcutHelp(true);
+    return;
+  }
+  shortcutReturnFocus = editingLabel ?? document.activeElement;
+  panel.hidden = false;
+  $('shortcutHelp').setAttribute('aria-expanded', 'true');
+  syncShortcutHelp();
+  if (!panel.hidden) {
+    $('closeShortcutHelp').focus({preventScroll:true});
+  }
+}
+$('shortcutHelp').onclick = toggleShortcutHelp;
+$('closeShortcutHelp').onclick = () => closeShortcutHelp(true);
+KEYBOARD_POINTER.addEventListener('change', syncShortcutHelp);
+window.addEventListener('resize', positionShortcutHelp);
+window.addEventListener('scroll', positionShortcutHelp, true);
+document.addEventListener('pointerdown', event => {
+  if (!$('shortcutPanel').hidden && !event.target.closest('#shortcutPanel, #shortcutHelp')) {
+    closeShortcutHelp();
+  }
+});
+document.addEventListener('focusin', event => {
+  if (!$('shortcutPanel').hidden && !event.target.closest('#shortcutPanel, #shortcutHelp')) {
+    closeShortcutHelp();
+  }
+});
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd, #imageMenu, #addImage')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
   flush();
 });
 document.addEventListener('pointerdown', event => {
@@ -1548,11 +1621,20 @@ window.visualViewport?.addEventListener('scroll', positionImageMenu);
 for (const id of ['zoomIn', 'zoomOut', 'fit']) { $(id).addEventListener('click', () => requestAnimationFrame(positionContext)); }
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || composingNode || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')) return;
+  if (!$('shortcutPanel').hidden) {
+    if (event.key === 'Escape' || event.key === '?') {
+      event.preventDefault(); closeShortcutHelp(true);
+    }
+    return;
+  }
   if (event.key === 'Escape' && !$('imageMenu').hidden) {
     event.preventDefault(); closeImageMenu(true); return;
   }
   const target = event.target;
   const textInput = target?.isContentEditable || target?.matches?.('input, textarea, select');
+  if (!textInput && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && KEYBOARD_POINTER.matches) {
+    event.preventDefault(); toggleShortcutHelp(); return;
+  }
   if (!textInput && (event.ctrlKey || event.metaKey) && !event.altKey) {
     const key = event.key.toLowerCase();
     if (key === 'z' || key === 'y') {
