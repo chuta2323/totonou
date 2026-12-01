@@ -28,6 +28,9 @@ let previewSource = null;
 let importName = '';
 let importRequest = 0;
 let layout = null;
+const DRAG_THRESHOLD = 6;
+let nodeDrag = null;
+let suppressDragClick = false;
 /** @brief 現在のドキュメントを複製する。
  * @return 履歴用データ */
 function snapshot() { return {doc: structuredClone(doc), selected, weight: contentKey.length}; }
@@ -71,6 +74,8 @@ function render(redraw = true) {
   $('applyNode').disabled = !pos;
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
+  $('addAbove').disabled = !pos;
+  $('moveHandle').disabled = !pos;
   $('remove').disabled = !pos;
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
@@ -197,13 +202,19 @@ function bindNodeInteraction(element, id) {
   element.tabIndex = 0;
   element.setAttribute('role', 'button');
   let pointerType = '';
-  element.addEventListener('pointerdown', event => { pointerType = event.pointerType; });
+  element.addEventListener('pointerdown', event => {
+    pointerType = event.pointerType;
+    if (event.pointerType === 'mouse') {
+      startNodeDrag(event, id);
+    }
+  });
   element.onclick = event => {
     if (editingLabel === element) return;
     const type = event.detail === 0 ? '' : pointerType || event.pointerType;
     pointerType = '';
     if (!selectNode(id)) return;
     if (type !== 'touch' && type !== 'pen') {
+      focusSelectedNode();
       lastTap = null;
       return;
     }
@@ -258,7 +269,28 @@ function bindNodeInteraction(element, id) {
       handleNodeKey(event);
       return;
     }
-    if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey) return;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) && !event.shiftKey) {
+      if (event.altKey && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      if (!selectNode(id)) return;
+      if (event.altKey) {
+        if (!event.repeat) {
+          moveSibling(event.key === 'ArrowUp' ? -1 : 1);
+        }
+      } else {
+        navigateNode(event.key);
+      }
+      return;
+    }
+    if (event.altKey || event.repeat) return;
+    if (event.key === 'Enter' && event.shiftKey) {
+      event.preventDefault();
+      if (selectNode(id)) {
+        add(true, true);
+      }
+      return;
+    }
     if (event.shiftKey) return;
     if (event.key === 'F2') {
       event.preventDefault();
@@ -271,6 +303,130 @@ function bindNodeInteraction(element, id) {
     }
   });
 }
+/** @brief 矢印キーで親・子・同じ列の上下の項目へ移動する。
+ * @param [in] key 矢印キー */
+function navigateNode(key) {
+  const pos = Tree.find(doc.roots, selected);
+  if (!pos || !layout) return;
+  let id = null;
+  if (key === 'ArrowLeft') {
+    id = pos.parent?.id;
+  } else if (key === 'ArrowRight') {
+    id = pos.item.children[0]?.id;
+  } else {
+    const current = layout.nodes.find(node => node.id === selected);
+    if (!current) return;
+    const direction = key === 'ArrowUp' ? -1 : 1;
+    const center = current.y + current.h / 2;
+    let distance = Infinity;
+    for (const node of layout.nodes) {
+      if (!node.id || node.x !== current.x) continue;
+      const delta = direction * (node.y + node.h / 2 - center);
+      if (delta > 0 && delta < distance) {
+        distance = delta; id = node.id;
+      }
+    }
+  }
+  if (id && selectNode(id)) {
+    revealSelectedNode();
+  }
+}
+/** @brief 選択した部分木を同じ親の中で上下に移動する。
+ * @param [in] direction -1は上、1は下 */
+function moveSibling(direction) {
+  if (edit(pos => {
+    if (!pos) return false;
+    const target = pos.siblings[pos.index + direction];
+    return target ? Tree.move(doc.roots, pos.item.id, target.id, direction < 0 ? 'before' : 'after') : false;
+  })) {
+    revealSelectedNode();
+  }
+}
+/** @brief 選択項目を表示範囲に入れ、フォーカスを戻す。 */
+function revealSelectedNode() {
+  selectedElement?.scrollIntoView({block:'nearest', inline:'nearest'});
+  focusSelectedNode();
+  positionContext();
+}
+/** @brief ポインターで部分木を移動する準備をする。
+ * @param [in] event ポインターイベント
+ * @param [in] id 移動する項目 */
+function startNodeDrag(event, id) {
+  if (view !== 'map' || editingNode || !id || event.button !== 0 || event.isPrimary === false || nodeDrag) return;
+  nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
+}
+/** @brief ドラッグの移動先を表示する。
+ * @param [in] event ポインターイベント */
+function updateNodeDrag(event) {
+  const drag = nodeDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  if (!drag.active) {
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_THRESHOLD) return;
+    if (!flush()) {
+      nodeDrag = null;
+      return;
+    }
+    drag.active = true;
+    document.body.classList.add('node-dragging');
+    $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.add('drag-source');
+  }
+  event.preventDefault();
+  const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-node-id]');
+  const id = element?.dataset.nodeId;
+  let position = null;
+  if (id) {
+    const rect = element.getBoundingClientRect();
+    const fraction = (event.clientY - rect.top) / rect.height;
+    position = fraction < .25 ? 'before' : fraction > .75 ? 'after' : 'child';
+  }
+  if (drag.target === id && drag.position === position) return;
+  drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
+  drag.target = id; drag.position = position; drag.element = null;
+  if (id && Tree.movePlan(doc.roots, drag.id, id, position)) {
+    drag.element = element;
+    element.classList.add('drop-' + position);
+  }
+}
+/** @brief ドラッグを終了し、有効な移動先に部分木を挿入する。
+ * @param [in] event ポインターイベント
+ * @param [in] cancelled キャンセルか */
+function finishNodeDrag(event, cancelled = false) {
+  const drag = nodeDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  nodeDrag = null;
+  if (!drag.active) return;
+  suppressDragClick = true;
+  drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
+  $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.remove('drag-source');
+  document.body.classList.remove('node-dragging');
+  if (!cancelled && drag.element && edit(() => {
+    if (!Tree.move(doc.roots, drag.id, drag.target, drag.position)) return false;
+    selected = drag.id;
+  })) {
+    revealSelectedNode();
+  } else {
+    positionContext();
+  }
+}
+document.addEventListener('pointerdown', () => { suppressDragClick = false; }, true);
+document.addEventListener('pointermove', updateNodeDrag, {passive:false});
+document.addEventListener('pointerup', event => {
+  if (nodeDrag?.active) {
+    updateNodeDrag(event);
+  }
+  finishNodeDrag(event);
+});
+document.addEventListener('pointercancel', event => finishNodeDrag(event, true));
+window.addEventListener('blur', () => {
+  if (nodeDrag) {
+    finishNodeDrag({pointerId:nodeDrag.pointerId}, true);
+  }
+});
+document.addEventListener('click', event => {
+  if (!suppressDragClick) return;
+  suppressDragClick = false;
+  event.preventDefault(); event.stopImmediatePropagation();
+}, true);
 /** @brief マップの倍率を反映する。 */
 function applyZoom() {
   if (!layout) return;
@@ -321,10 +477,21 @@ function centerMap() {
 /** @brief 形式を切り替える。
  * @param [in] next 次の表示形式 */
 function switchView(next) { if (next === view || !flush()) return; view = next; selected = null; editingNode = false; notify(''); render(); if (view === 'map') centerMap(); }
-/** @brief 子または兄弟の項目を追加する。
- * @param [in] sibling 兄弟として追加するか */
-function add(sibling) {
-  const added = edit(pos => { const item = Tree.node('新しい項目'); if (pos && sibling) { pos.siblings.splice(pos.index + 1, 0, item); } else if (pos) { pos.item.children.push(item); } else { doc.roots.push(item); } selected = item.id; });
+/** @brief 子または上下の兄弟の項目を追加する。
+ * @param [in] sibling 兄弟として追加するか
+ * @param [in] above 選択項目の上に追加するか */
+function add(sibling, above = false) {
+  const added = edit(pos => {
+    const item = Tree.node('新しい項目');
+    if (pos && sibling) {
+      pos.siblings.splice(pos.index + (above ? 0 : 1), 0, item);
+    } else if (pos) {
+      pos.item.children.push(item);
+    } else {
+      doc.roots.push(item);
+    }
+    selected = item.id;
+  });
   if (added && selectedElement) { selectedElement.scrollIntoView({block:'nearest', inline:'nearest'}); beginNodeEdit(); }
 }
 /** @brief 履歴からドキュメントを復元する。
@@ -359,6 +526,13 @@ $('docTitle').oninput = refreshStatus; $('docTitle').onchange = flush;
 $('applyNode').onclick = finishNodeEdit;
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
+$('addAbove').onclick = () => add(true, true);
+$('moveHandle').addEventListener('pointerdown', event => {
+  if (selected && !editingNode) {
+    startNodeDrag(event, selected);
+    event.preventDefault();
+  }
+});
 $('toggleHeading').onclick = () => {
   if (edit(pos => {
     if (!pos) return false;
@@ -601,6 +775,8 @@ function handleNodeKey(event) {
   if (composingNode || event.isComposing || event.keyCode === 229 || event.altKey || event.repeat) return;
   if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault(); add(false);
+  } else if (event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault(); add(true, true);
   } else if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey || !matchMedia('(hover: hover) and (pointer: fine)').matches) {
@@ -654,6 +830,9 @@ document.addEventListener('keydown', event => {
       $('remove').click();
     }
     return;
+  }
+  if (event.key === 'Escape' && nodeDrag) {
+    event.preventDefault(); finishNodeDrag({pointerId:nodeDrag.pointerId}, true); return;
   }
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();

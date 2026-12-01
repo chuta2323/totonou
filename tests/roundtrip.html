@@ -73,6 +73,13 @@ function run() {
     leaf.format = Tree.toggleFormat([root],leaf.id);
     if (leaf.format !== 'list' || Tree.toText([root],true) !== '# root\n- leaf\n') throw Error('Toggle list');
     tests += 5;
+    const moveA = n('A',[n('child')]), moveB = n('B'), moveC = n('C'), movable = [moveA,moveB,moveC];
+    if (!Tree.move(movable,moveC.id,moveA.id,'before') || movable[0] !== moveC) throw Error('Move before');
+    if (!Tree.move(movable,moveC.id,moveB.id,'after') || movable[2] !== moveC) throw Error('Move after');
+    if (!Tree.move(movable,moveA.id,moveB.id,'child') || moveB.children[0] !== moveA || moveA.children.length !== 1) throw Error('Move subtree');
+    if (Tree.move(movable,moveB.id,moveA.id,'child') || Tree.move(movable,moveB.id,moveB.id,'after')) throw Error('Cycle');
+    if (Tree.move(movable,moveB.id,moveC.id,'before')) throw Error('No-op');
+    tests += 5;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

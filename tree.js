@@ -58,6 +58,38 @@ const Tree = (() => {
     }
     return null;
   }
+  /** @brief 循環や無変更を除外し、部分木の移動先を計算する。
+   * @param [in] roots 項目配列
+   * @param [in] id 移動する項目
+   * @param [in] targetId 移動先の項目
+   * @param [in] position before/after/child
+   * @return 移動計画、またはnull */
+  function movePlan(roots, id, targetId, position) {
+    if (!id || !targetId || id === targetId || !['before', 'after', 'child'].includes(position)) return null;
+    const source = find(roots, id), target = find(roots, targetId);
+    if (!source || !target || find(source.item.children, targetId)) return null;
+    const siblings = position === 'child' ? target.item.children : target.siblings;
+    let index = position === 'child' ? siblings.length : target.index + (position === 'after' ? 1 : 0);
+    if (siblings === source.siblings && source.index < index) {
+      index--;
+    }
+    if (siblings === source.siblings && source.index === index) return null;
+    return {source, siblings, index};
+  }
+  /** @brief 子孫ごと項目を移動する。呼出側が階層上限と履歴を管理する。
+   * @param [in,out] roots 項目配列
+   * @param [in] id 移動する項目
+   * @param [in] targetId 移動先
+   * @param [in] position before/after/child
+   * @retval true 移動した
+   * @retval false 移動できない、または無変更 */
+  function move(roots, id, targetId, position) {
+    const plan = movePlan(roots, id, targetId, position);
+    if (!plan) return false;
+    plan.source.siblings.splice(plan.source.index, 1);
+    plan.siblings.splice(plan.index, 0, plan.source.item);
+    return true;
+  }
   /** @brief 階層として扱えないブロック開始記号を識別する。
    * @param [in] text 項目の文字列
    * @retval true 非対応ブロックの開始
@@ -508,6 +540,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, layout, edgePath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

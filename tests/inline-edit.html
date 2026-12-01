@@ -86,6 +86,27 @@ document.getElementById('app').addEventListener('load', () => {
     check(node.classList.contains('heading'), 'Toggle back to heading');
     d.getElementById('tab-markdown').click();
     check(source.value === '# A\n- B\n## C\n', 'Both directions');
+    source.value = '- A\n  - A1\n- B\n- C\n';
+    d.getElementById('tab-map').click();
+    const findNode = text => Array.from(d.querySelectorAll('.map-node[data-node-id]')).find(n => n.title === text);
+    const key = (target, name, extra = {}) => target.dispatchEvent(new w.KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...extra}));
+    findNode('A').click();
+    key(findNode('A'),'ArrowRight');
+    check(findNode('A1').classList.contains('selected'), 'Navigate child');
+    key(findNode('A1'),'ArrowLeft');
+    check(findNode('A').classList.contains('selected'), 'Navigate parent');
+    key(findNode('A'),'ArrowDown');
+    check(findNode('B').classList.contains('selected'), 'Navigate down');
+    key(findNode('B'),'ArrowDown');
+    key(findNode('C'),'ArrowUp',{altKey:true});
+    check(findNode('C').classList.contains('selected'), 'Move sibling');
+    key(findNode('C'),'Enter',{shiftKey:true});
+    const added = d.querySelector('.map-node.inline-node-editor');
+    check(added?.isContentEditable, 'Add above');
+    added.textContent = 'Above';
+    key(added,'Enter',{ctrlKey:true});
+    d.getElementById('tab-markdown').click();
+    check(source.value === '- A\n  - A1\n- Above\n- C\n- B\n', 'Order and subtree preserved');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
