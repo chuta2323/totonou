@@ -190,6 +190,11 @@ function run() {
     if (Tree.nodeFormat(combinedNode,false)!=='task' || Tree.toMarkdown(combined)!=='# 書式\n3. [x] 併用\n') throw Error('Combination retained');
     if (!Tree.setNodeFormat(combined.roots,combinedNode.id,'task') || combinedNode.text!=='[x] 併用' || combinedNode.format!=='list' || combinedNode.number!==undefined) throw Error('Combination choice');
     tests+=2;
+    const collisionDoc = Tree.parse('# 同名\n## 同名-1\n## 同名\n## 同名\n## 同名-1\n- [戻る](#同名)\n', 'markdown');
+    const names = [...Tree.anchors(collisionDoc.roots, null, collisionDoc.title).values()];
+    if (names.join(',') !== '同名,同名-1,同名-2,同名-3,同名-1-1') throw Error('Heading suffix collision');
+    if (Tree.toSvg(collisionDoc, Tree.layout(collisionDoc)) !== Tree.toSvg(collisionDoc)) throw Error('Cached layout SVG mismatch');
+    tests += 2;
     return {modelChecks:tests+5};
   
 }

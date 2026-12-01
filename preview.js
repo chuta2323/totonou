@@ -139,7 +139,7 @@ const Preview = (() => {
       target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
       return false;
     }
-    const stack = [], headingIds = new Set();
+    const stack = [], nextAnchor = Tree.createHeadingAnchor();
     let count = 0, images = 0, imageTotal = 0;
     const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
     const hasTitle = /^ {0,3}#[ \t]+\S/.test(lines.find(line => line.trim()) || '');
@@ -177,7 +177,7 @@ const Preview = (() => {
           appendInline(element, heading ? heading[2] : raw.trim());
         }
         if (heading) {
-          element.dataset.headingAnchor = Tree.headingAnchor(heading[2],headingIds);
+          element.dataset.headingAnchor = nextAnchor(heading[2]);
         }
         fragment.append(element);
         continue;

@@ -270,6 +270,7 @@ const Tree = (() => {
    * @param [in] parent 親項目
    * @return 位置情報、またはnull */
   function find(roots, id, parent = null) {
+    if (!id || id === DOCUMENT_ROOT_ID) return null;
     for (let index = 0; index < roots.length; index++) {
       const item = roots[index];
       if (item.id === id) return {item, parent, siblings: roots, index};
@@ -820,16 +821,27 @@ const Tree = (() => {
   /** @brief 見出しから文書内リンク用のアンカーを生成する。
    * @param [in] text 見出しのMarkdown
    * @param [in,out] used 使用済みアンカー
+   * @param [in,out] suffixes 見出しごとの連番。連続生成時に探索を再開する位置を保持する。
    * @return 重複を避けたアンカー */
-  function headingAnchor(text, used) {
+  function headingAnchor(text, used, suffixes = null) {
     const plain = inlineRuns(text).map(run => run.text).join('').trim().replace(/[ \t]+#+$/, '');
     const base = plain.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\- \t]/gu,'').replace(/[ \t]/g,'-');
-    let anchor = base, suffix = 0;
-    while (used.has(anchor)) {
-      anchor = base+'-'+(++suffix);
+    let anchor = base;
+    if (used.has(base)) {
+      let suffix = suffixes?.get(base) ?? 0;
+      do {
+        anchor = base + '-' + (++suffix);
+      } while (used.has(anchor));
+      suffixes?.set(base, suffix);
     }
     used.add(anchor);
     return anchor;
+  }
+  /** @brief 1文書内の見出しに、順番に重複のないアンカーを割り当てる。
+   * @return 見出し文字列からアンカーを生成する関数 */
+  function createHeadingAnchor() {
+    const used = new Set(), suffixes = new Map();
+    return text => headingAnchor(text, used, suffixes);
   }
   /** @brief 文書内の全項目を表示順で取得する。
    * @param [in] roots 項目配列
@@ -844,13 +856,13 @@ const Tree = (() => {
    * @param [in] sourceLevels 原文の見出しレベル（任意）
    * @return IDとアンカーの対応 */
   function anchors(roots, override = null, title, sourceLevels = null) {
-    const levels = sourceLevels ?? headingPlan(roots, override), used = new Set(), result = new Map();
+    const levels = sourceLevels ?? headingPlan(roots, override), nextAnchor = createHeadingAnchor(), result = new Map();
     if (title !== undefined) {
-      result.set(DOCUMENT_ROOT_ID, headingAnchor(title, used));
+      result.set(DOCUMENT_ROOT_ID, nextAnchor(title));
     }
     for (const item of itemsInOrder(roots)) {
       if (levels.get(item.id)) {
-        result.set(item.id,headingAnchor(item.text,used));
+        result.set(item.id,nextAnchor(item.text));
       }
     }
     return result;
@@ -1095,8 +1107,8 @@ const Tree = (() => {
       const links = localLinks(item);
       if (!links.length) continue;
       if (!byAnchor) {
-        const used = new Set();
-        byAnchor = new Map(nodes.filter(node => node.heading).map(node => [headingAnchor(node.text, used), node]));
+        const nextAnchor = createHeadingAnchor();
+        byAnchor = new Map(nodes.filter(node => node.heading).map(node => [nextAnchor(node.text), node]));
       }
       const targets = new Set(links.map(run => byAnchor.get(fragmentId(run.url))));
       for (const target of targets) {
@@ -1125,9 +1137,10 @@ const Tree = (() => {
   }
   /** @brief マップを独立したSVG画像として出力する。
    * @param [in] doc ドキュメント
+   * @param [in] map 現在の文書の配置。省略時は計算する。
    * @return SVG文字列 */
-  function toSvg(doc) {
-    const {nodes, edges, crossLinks, width, height} = layout(doc);
+  function toSvg(doc, map = layout(doc)) {
+    const {nodes, edges, crossLinks, width, height} = map;
     const paths = edges.length ? `<path d="${edges.map(edgePath).join(' ')}" fill="none" stroke="#A49B8B" stroke-width="2"/>` : '';
     const crosses = crossLinks.length ? `<path d="${crossLinks.map(crossPath).join(' ')}" fill="none" stroke="#A84337" stroke-width="2" stroke-dasharray="6 4"/>` : '';
     const boxes = nodes.map(n => {
@@ -1149,6 +1162,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
