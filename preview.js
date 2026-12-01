@@ -130,12 +130,14 @@ const Preview = (() => {
   }
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
    * @param [in,out] target プレビュー領域
-   * @param [in] source 編集中のソース */
+   * @param [in] source 編集中のソース
+   * @retval true 全文の描画に成功
+   * @retval false 表示上限または形式エラー */
   function render(target, source) {
     const fragment = document.createDocumentFragment();
     if (source.length > MAX_SOURCE_LENGTH) {
       target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
-      return;
+      return false;
     }
     const stack = [], headingIds = new Set();
     let count = 0, images = 0, imageTotal = 0;
@@ -149,7 +151,7 @@ const Preview = (() => {
       try {
         table = Tree.readBlock(lines,index);
       } catch {
-        target.textContent = 'ブロックの形式を確認してください。'; return;
+        target.textContent = 'ブロックの形式を確認してください。'; return false;
       }
       if (table) {
         index = table.end - 1;
@@ -162,7 +164,7 @@ const Preview = (() => {
       }
       if (++count > maxLines || (raw.length > MAX_LINE_LENGTH && !image && !table) || images > Tree.MAX_IMAGES || imageTotal > Tree.MAX_IMAGE_TOTAL) {
         target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
-        return;
+        return false;
       }
       const heading = raw.match(/^ {0,3}(#{1,6})\s+(.+?)\s*$/);
       const item = raw.match(/^([ \t]*)([-+*]|\d{1,9}[.)])\s+(.+?)\s*$/);
@@ -208,6 +210,7 @@ const Preview = (() => {
       frame.last = li;
     }
     target.replaceChildren(fragment);
+    return true;
   }
   return {render, appendRuns, appendTable};
 })();

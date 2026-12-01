@@ -562,12 +562,18 @@ document.getElementById('app').addEventListener('load', () => {
     check(w.eval('inlineTouchEditor===null && inlineRetry===null'),'View switch releases touch selection state');
     d.getElementById('exportBtn').click();
     const exportSelect=d.getElementById('exportFormat');
-    for (const format of ['png','pdf']) {
-      exportSelect.value=format; exportSelect.dispatchEvent(new w.Event('change'));
-      check(d.getElementById('copyExport').hidden && !d.getElementById('downloadExport').disabled,'Binary export '+format);
-    }
+    check(Array.from(exportSelect.options,o=>o.value).join(',')==='opml,png,svg,json','Mindmap export formats');
+    check(exportSelect.value==='opml' && d.getElementById('printExport').hidden,'Mindmap default and no print');
+    exportSelect.value='png'; exportSelect.dispatchEvent(new w.Event('change'));
+    check(d.getElementById('copyExport').hidden && !d.getElementById('downloadExport').disabled,'PNG export');
     exportSelect.value='svg'; exportSelect.dispatchEvent(new w.Event('change'));
     check(!d.getElementById('copyExport').hidden,'SVG copy remains');
+    d.getElementById('exportDialog').close();
+    d.getElementById('tab-markdown').click();
+    d.getElementById('exportBtn').click();
+    check(Array.from(exportSelect.options,o=>o.value).join(',')==='markdown,json','Markdown export formats');
+    check(exportSelect.value==='markdown' && !d.getElementById('printExport').hidden,'Markdown default and print');
+    check(d.getElementById('printDocument').querySelector('h1')?.textContent==='Format','Full document rendered for printing');
     d.getElementById('exportDialog').close();
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
