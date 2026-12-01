@@ -247,5 +247,66 @@ const MarkdownEdit = (() => {
     const end = lines.slice(0, destination).reduce((sum, value) => sum + value.length + 1, 0) + inserted.length;
     return {source:lines.join('\n'), start:end, end};
   }
-  return {apply, changedRange, compactImages, expandImages, insertImage, literalBlockLines};
+  /** @brief 安全に装飾可能な単一行内の選択範囲を取得する。
+   * @param [in] source 編集ソース
+   * @param [in] start 選択開始
+   * @param [in] end 選択終了
+   * @param [in] markdown Markdown文書全体か
+   * @return 原文・本文・既存装飾の範囲、またはnull */
+  function inlineSelection(source, start, end, markdown = false) {
+    if (start >= end || /[\r\n]/.test(source.slice(start,end))) return null;
+    const lineStart = source.lastIndexOf('\n', start-1)+1;
+    const next = source.indexOf('\n',end);
+    const lineEnd = next === -1 ? source.length : next;
+    let bodyStart = lineStart;
+    if (markdown) {
+      const line = source.slice(lineStart,lineEnd);
+      const lineNo = source.slice(0,lineStart).split('\n').length-1;
+      if (literalBlockLines(source.split('\n')).has(lineNo) || /^\s*(?:[-+*]|\d+[.)])?\s*\|/.test(line)) return null;
+      const prefix = line.match(/^[ \t]*(?:(?:#{1,6}|[-+*]|\d{1,9}[.)]|>)[ \t]+)?(?:\[[ xX]\][ \t]+)?/)[0];
+      bodyStart += prefix.length;
+      if (start < bodyStart || !line.slice(prefix.length).trim()) return null;
+      if (/^(?:!\[|[-*_]{3,}\s*$)/.test(line.slice(prefix.length))) return null;
+    }
+    const body = source.slice(bodyStart,lineEnd);
+    const s = start-bodyStart, e = end-bodyStart;
+    const run = Tree.inlineRuns(body,true).find(run => run.start <= s && run.end >= e);
+    if (!run || run.kind === 'link') return null;
+    if (run.kind === 'text') {
+      if (body.slice(run.start,run.end) !== run.text || /[\x60*~_\\\[\]]/.test(body.slice(s,e))) return null;
+      if (/[\x60*~_\\]/.test(body[s-1]??'') || /[\x60*~_]/.test(body[e]??'')) return null;
+      const value = body.slice(s,e), text = value.trim();
+      if (!text) return null;
+      const from = start+value.indexOf(text);
+      return {source,from,to:from+text.length,text,kind:'text'};
+    }
+    const raw = body.slice(run.start,run.end);
+    const offset = raw.indexOf(run.text);
+    if (!((s===run.start && e===run.end) || (s===run.start+offset && e===run.start+offset+run.text.length))) return null;
+    return {source,from:bodyStart+run.start,to:bodyStart+run.end,text:run.text,kind:run.kind};
+  }
+  /** @brief 選択文字の装飾を切り替える。太字・斜体の併用に対応する。
+   * @param [in] selection 装飾可能な選択範囲
+   * @param [in] command bold/italic/strike/code
+   * @return 編集結果、またはnull */
+  function formatInline(selection, command) {
+    if (!selection || !['bold','italic','strike','code'].includes(command)) return null;
+    const {source,from,to,text,kind} = selection;
+    let next = kind === command ? 'text' : command;
+    if (kind === 'boldItalic' && ['bold','italic'].includes(command)) {
+      next = command === 'bold' ? 'italic' : 'bold';
+    } else if ((kind === 'bold' && command === 'italic') || (kind === 'italic' && command === 'bold')) {
+      next = 'boldItalic';
+    } else if (kind !== 'text' && kind !== command) {
+      return null;
+    }
+    const marker = {text:'',bold:'**',italic:'*',boldItalic:'***',strike:'~~',code:'\x60'}[next];
+    const replacement = marker+text+marker;
+    const parsed = Tree.inlineRuns(replacement);
+    if (parsed.length !== 1 || parsed[0].kind !== next || parsed[0].text !== text) return null;
+    // 隣接する既存装飾と記号が連結する変更は行わない。
+    if (marker && (source[from-1]===marker[0] || source[to]===marker[0])) return null;
+    return {source:source.slice(0,from)+replacement+source.slice(to),start:from+marker.length,end:from+marker.length+text.length};
+  }
+  return {apply, changedRange, compactImages, expandImages, insertImage, literalBlockLines, inlineSelection, formatInline};
 })();

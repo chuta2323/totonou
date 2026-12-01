@@ -13,6 +13,9 @@ let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
 let editingTask = null;
+let inlineTarget = null;
+let markdownComposing = false;
+let inlineFrame = null;
 let originalDisplayNodes = [];
 let composingNode = false;
 const DOUBLE_TAP_MS = 350;
@@ -79,6 +82,7 @@ function notify(message, error = false) {
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
+  closeInlinePanel();
   detachNodeEditor();
   if (redraw) {
     linkSource = null;
@@ -385,12 +389,14 @@ function bindNodeInteraction(element, id) {
   element.addEventListener('compositionstart', () => {
     if (editingLabel === element) {
       composingNode = true;
+      closeInlinePanel();
     }
   });
   element.addEventListener('compositionend', () => {
     if (editingLabel === element) {
       composingNode = false;
       refreshStatus();
+      scheduleInlinePanel();
     }
   });
   element.addEventListener('beforeinput', event => {
@@ -1294,7 +1300,7 @@ $('remove').onclick = () => {
 };
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
 $('zoomIn').onclick = () => { zoom = Math.min(2, zoom * 1.25); applyZoom(); }; $('zoomOut').onclick = () => { zoom = Math.max(.05, zoom / 1.25); applyZoom(); }; $('fit').onclick = fit;
-$('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); scheduleMarkdownHeight(); };
+$('markdownText').oninput = () => { $('mdStatus').textContent = '編集中'; refreshStatus(); schedulePreview(); scheduleMarkdownHeight(); scheduleInlinePanel(); };
 $('markdownText').addEventListener('keydown', handleMarkdownKey);
 $('markdownText').addEventListener('copy', event => copyMarkdownSelection(event));
 $('markdownText').addEventListener('cut', event => copyMarkdownSelection(event, true));
@@ -1356,6 +1362,150 @@ function applyMarkdownCommand(command, result = null) {
   }
   editor.setSelectionRange(result.start, result.end);
 }
+/** @brief 装飾パネルを閉じ、古い選択範囲を破棄する。 */
+function closeInlinePanel() {
+  inlineTarget = null;
+  $('inlinePanel').hidden = true;
+}
+/** @brief 編集欄から本文の選択位置を取得する。
+ * @return 編集欄、原文、選択位置、またはnull */
+function inlineEditSelection() {
+  if (composingNode || markdownComposing || document.querySelector('dialog[open]')) return null;
+  const editor = view === 'markdown' ? $('markdownText') : editingLabel;
+  if (!editor || document.activeElement !== editor) return null;
+  if (view === 'markdown') {
+    if (editor.selectionStart === editor.selectionEnd) return null;
+    return {editor,source:editor.value,start:editor.selectionStart,end:editor.selectionEnd};
+  }
+  if (selected === DOCUMENT_ROOT_ID) return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(editor);
+  prefix.setEnd(range.startContainer,range.startOffset);
+  const start = prefix.toString().length;
+  return {editor,source:editor.textContent,start,end:start+range.toString().length};
+}
+/** @brief 文字装飾パネルを表示領域に配置する。 */
+function positionInlinePanel() {
+  const panel = $('inlinePanel');
+  if (panel.hidden || !inlineTarget) return;
+  const visual = window.visualViewport;
+  const left = visual?.offsetLeft ?? 0, top = visual?.offsetTop ?? 0;
+  const width = visual?.width ?? innerWidth, height = visual?.height ?? innerHeight;
+  const rect = inlineTarget.editor.getBoundingClientRect();
+  const compact = !KEYBOARD_POINTER.matches;
+  const selectionRect = !compact && view === 'map' && window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : rect;
+  const x = compact ? left+width/2 : (selectionRect.left+selectionRect.right)/2;
+  const y = compact ? top+height-panel.offsetHeight-12 : selectionRect.top-panel.offsetHeight-8;
+  panel.style.left = Math.max(left+8,Math.min(left+width-panel.offsetWidth-8,x-panel.offsetWidth/2))+'px';
+  panel.style.top = Math.max(top+8,Math.min(top+height-panel.offsetHeight-8,y))+'px';
+}
+/** @brief 選択時のみ利用可能な装飾を表示する。 */
+function syncInlinePanel() {
+  const target = inlineEditSelection();
+  const range = target && MarkdownEdit.inlineSelection(target.source,target.start,target.end,view==='markdown');
+  if (!range) {
+    closeInlinePanel();
+    return;
+  }
+  const buttons = $('inlinePanel').querySelectorAll('[data-inline-format]');
+  let available = false;
+  for (const button of buttons) {
+    const kind = button.dataset.inlineFormat;
+    button.disabled = !MarkdownEdit.formatInline(range,kind);
+    const active = range.kind === kind || (range.kind === 'boldItalic' && ['bold','italic'].includes(kind));
+    button.setAttribute('aria-pressed',String(active));
+    available ||= !button.disabled;
+  }
+  if (!available) {
+    closeInlinePanel();
+    return;
+  }
+  inlineTarget = {...target,range};
+  $('inlinePanel').hidden = false;
+  positionInlinePanel();
+}
+/** @brief 選択イベントを描画フレーム単位にまとめる。 */
+function scheduleInlinePanel() {
+  if (inlineFrame !== null) return;
+  inlineFrame = requestAnimationFrame(() => {
+    inlineFrame = null;
+    syncInlinePanel();
+  });
+}
+/** @brief ノードのプレーンテキスト内の選択範囲を設定する。
+ * @param [in] editor 編集要素
+ * @param [in] start 開始位置
+ * @param [in] end 終了位置
+ * @retval true 選択成功
+ * @retval false 選択範囲が存在しない */
+function selectInlineOffsets(editor,start,end) {
+  const walker = document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+  let offset = 0, first = null, last = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = node.textContent.length;
+    if (!first && start <= offset+length) {
+      first = [node,start-offset];
+    }
+    if (end <= offset+length) {
+      last = [node,end-offset];
+      break;
+    }
+    offset += length;
+  }
+  if (!first || !last) return false;
+  const range = document.createRange();
+  range.setStart(...first); range.setEnd(...last);
+  const selection = window.getSelection();
+  selection.removeAllRanges(); selection.addRange(range);
+  return true;
+}
+/** @brief 選択した文字列に装飾を適用する。
+ * @param [in] command 装飾コマンド */
+function applyInlineFormat(command) {
+  const target = inlineTarget;
+  if (!target || composingNode || markdownComposing) return;
+  const editor = target.editor;
+  const markdown = view === 'markdown';
+  if (editor !== (markdown ? $('markdownText') : editingLabel) || target.source !== (markdown ? editor.value : editor.textContent)) {
+    closeInlinePanel();
+    return;
+  }
+  const result = MarkdownEdit.formatInline(target.range,command);
+  if (!result) return;
+  if (markdown) {
+    applyMarkdownCommand(command,result);
+  } else {
+    const change = MarkdownEdit.changedRange(target.source,result.source);
+    editor.focus({preventScroll:true});
+    if (!selectInlineOffsets(editor,change.start,change.end) || !document.execCommand(change.text ? 'insertText' : 'delete',false,change.text) || editor.textContent !== result.source) {
+      editor.textContent = result.source;
+    }
+    selectInlineOffsets(editor,result.start,result.end);
+    refreshStatus();
+  }
+  syncInlinePanel();
+}
+const inlinePanel = $('inlinePanel');
+inlinePanel.addEventListener('pointerdown',event=>event.preventDefault());
+inlinePanel.addEventListener('mousedown',event=>event.preventDefault());
+for (const button of inlinePanel.querySelectorAll('[data-inline-format]')) {
+  button.onclick = () => applyInlineFormat(button.dataset.inlineFormat);
+}
+document.addEventListener('selectionchange',scheduleInlinePanel);
+document.addEventListener('pointerup',scheduleInlinePanel);
+document.addEventListener('keyup',scheduleInlinePanel);
+document.addEventListener('focusin',scheduleInlinePanel);
+$('markdownText').addEventListener('select',scheduleInlinePanel);
+$('markdownText').addEventListener('compositionstart',()=>{ markdownComposing=true; closeInlinePanel(); });
+$('markdownText').addEventListener('compositionend',()=>{ markdownComposing=false; scheduleInlinePanel(); });
+window.addEventListener('scroll',positionInlinePanel,true);
+window.addEventListener('resize',positionInlinePanel);
+window.visualViewport?.addEventListener('resize',positionInlinePanel);
+window.visualViewport?.addEventListener('scroll',positionInlinePanel);
 /** @brief Markdown編集中の階層・行操作。
  * @param [in] event キーボードイベント */
 function handleMarkdownKey(event) {
@@ -1440,6 +1590,7 @@ function scheduleMarkdownHeight() {
 /** @brief ノードの編集状態を解除し、通常表示に戻す。 */
 function detachNodeEditor() {
   if (!editingLabel) return;
+  closeInlinePanel();
   editingLabel.removeAttribute('contenteditable');
   editingLabel.removeAttribute('aria-multiline');
   editingLabel.removeAttribute('enterkeyhint');
@@ -1683,7 +1834,7 @@ document.addEventListener('focusin', event => {
 });
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #inlinePanel, #emptyAdd, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
   flush();
 });
 document.addEventListener('pointerdown', event => {

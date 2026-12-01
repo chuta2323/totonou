@@ -778,14 +778,18 @@ const Tree = (() => {
   }
   /** @brief 両モード共通のインラインMarkdownを装飾付き文字列へ分解する。
    * @param [in] source Markdown文字列
+   * @param [in] withRanges 原文の範囲を付与するか
    * @return 装飾付き文字列の配列 */
-  function inlineRuns(source) {
+  function inlineRuns(source, withRanges = false) {
     const pattern = /\\([!-/:-@\[-\x60{-~])|\x60([^\x60]+)\x60|\*\*\*([^*]+)\*\*\*|___([^_]+)___|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_|!?\[([^\]]+)\]\(([^()\s]+)\)/g;
     const runs = [];
     let end = 0;
     for (const match of source.matchAll(pattern)) {
       if (match.index > end) {
         runs.push({kind:'text', text:source.slice(end, match.index)});
+        if (withRanges) {
+          Object.assign(runs[runs.length-1], {start:end, end:match.index});
+        }
       }
       const [raw, escaped, code, both, bothAlt, bold, boldAlt, strike, italic, italicAlt, label, url] = match;
       if (escaped !== undefined) {
@@ -801,9 +805,15 @@ const Tree = (() => {
         runs.push({kind, text:code ?? both ?? bothAlt ?? bold ?? boldAlt ?? strike ?? italic ?? italicAlt});
       }
       end = match.index + raw.length;
+      if (withRanges) {
+        Object.assign(runs[runs.length-1], {start:match.index, end});
+      }
     }
     if (end < source.length) {
       runs.push({kind:'text', text:source.slice(end)});
+      if (withRanges) {
+        Object.assign(runs[runs.length-1], {start:end, end:source.length});
+      }
     }
     return runs;
   }

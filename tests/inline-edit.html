@@ -534,6 +534,28 @@ document.getElementById('app').addEventListener('load', () => {
     key(blankEditor(),'Escape');
     d.getElementById('tab-markdown').click();
     check(source.value==='# Tasks\n- [x] 完了更新\n- [ ] 未完了更新\n- [ ] 次のタスク\n3. [x] 番号更新\n## [ ] 見出し文字\n','Task text and formats roundtrip');
+    source.value='# Format\n- 文字列\n';
+    d.getElementById('tab-map').click();
+    edit(findNode('文字列'));
+    const formatPanel=d.getElementById('inlinePanel');
+    const boldButton=formatPanel.querySelector('[data-inline-format=bold]');
+    w.eval('syncInlinePanel()');
+    check(!formatPanel.hidden,'Selection shows inline panel');
+    boldButton.click();
+    check(blankEditor().textContent==='**文字列**' && boldButton.getAttribute('aria-pressed')==='true','Mindmap bold');
+    boldButton.click();
+    check(blankEditor().textContent==='文字列','Mindmap bold off');
+    key(blankEditor(),'Enter',{ctrlKey:true});
+    check(formatPanel.hidden,'Panel hides on commit');
+    d.getElementById('tab-markdown').click();
+    source.focus(); const formatStart=source.value.indexOf('文字列');
+    source.setSelectionRange(formatStart,formatStart+3);
+    w.eval('syncInlinePanel()');
+    check(!formatPanel.hidden,'Markdown selection shows panel');
+    formatPanel.querySelector('[data-inline-format=italic]').click();
+    check(source.value.includes('*文字列*'),'Markdown italic');
+    d.getElementById('tab-map').click();
+    check(formatPanel.hidden,'Panel hides on view switch');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
