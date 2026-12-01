@@ -110,7 +110,6 @@ function render(redraw = true) {
   for (const control of document.querySelectorAll('[data-node-action]')) {
     control.hidden = view === 'markdown';
   }
-  $('emptyAdd').hidden = view === 'markdown' || doc.roots.length !== 0 || selected === DOCUMENT_ROOT_ID;
   for (const tab of document.querySelectorAll('[data-view]')) {
     tab.setAttribute('aria-selected', String(tab.dataset.view === view));
     $(`${tab.dataset.view}Panel`).hidden = tab.dataset.view !== view;
@@ -1254,7 +1253,6 @@ $('blockDialog').addEventListener('submit',event=>{
   if (event.submitter?.value==='cancel') return;
   event.preventDefault(); saveBlockEditor();
 });
-$('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
 /** @brief リンク先の選択状態を解除する。 */
@@ -1300,11 +1298,7 @@ $('remove').onclick = () => {
     pos.siblings.splice(pos.index, 1);
     editingNode = false;
   })) {
-    if (selectedElement) {
-      revealSelectedNode();
-    } else {
-      $('emptyAdd').focus({preventScroll:true});
-    }
+    revealSelectedNode();
   }
 };
 $('undo').onclick = () => history(true); $('redo').onclick = () => history(false);
@@ -2102,7 +2096,7 @@ document.addEventListener('focusin', event => {
 });
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #inlinePanel, #emptyAdd, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #inlinePanel, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
   flush();
 });
 document.addEventListener('pointerdown', event => {

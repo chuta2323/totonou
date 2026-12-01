@@ -24,6 +24,9 @@ document.getElementById('app').addEventListener('load', () => {
     const center = () => d.querySelector('.map-node.root');
     const title = d.getElementById('docTitle');
     check(center().textContent === '無題' && !d.querySelector('.map-node:not(.root)'), 'New document has only title');
+    check(!d.getElementById('emptyAdd'), 'No redundant first item button');
+    center().click();
+    check(!d.getElementById('addChild').disabled && !d.getElementById('contextPanel').hidden,'Center offers first child');
     title.value = '設計';
     title.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(center().textContent === '設計', 'Title to center');
