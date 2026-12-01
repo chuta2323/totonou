@@ -39,7 +39,7 @@ document.getElementById('app').addEventListener('load', () => {
     center().dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     check(title.value === '計画' && center().textContent === '計画', 'Title cancel');
     center().click();
-    check(d.getElementById('remove').disabled && d.getElementById('addSibling').disabled && d.getElementById('moveHandle').disabled, 'Center protected');
+    check(d.getElementById('remove').disabled && d.getElementById('addSibling').disabled && !d.getElementById('moveHandle'), 'Center protected');
     d.getElementById('tab-markdown').click();
     check(d.getElementById('markdownText').value === '', 'Title not duplicated into Markdown');
     d.getElementById('tab-map').click();
@@ -330,6 +330,17 @@ document.getElementById('app').addEventListener('load', () => {
     pointer(viewport,'pointerup',-65,-75);
     viewport.click();
     check(!viewport.classList.contains('viewport-dragging') && d.querySelector('.map-node.selected')?.dataset.nodeId===priorSelection, 'Pan preserves selection');
+    viewport.scrollTop = 0;
+    pointer(findNode('Pan 0'),'pointerdown');
+    pointer(viewport,'pointermove',0,-60);
+    check(viewport.classList.contains('viewport-dragging') && !d.body.classList.contains('node-dragging') && viewport.scrollTop>0, 'Unselected node pans');
+    pointer(viewport,'pointerup',0,-60);
+    findNode('Pan 0').click();
+    check(d.querySelector('.map-node.selected')?.dataset.nodeId===priorSelection, 'Pan from unselected node does not select it');
+    check(w.getComputedStyle(findNode('Pan A')).touchAction==='none' && w.getComputedStyle(findNode('Pan 0')).touchAction!=='none', 'Only selected body node has direct touch drag');
+    key(findNode('Pan A'),'F2');
+    check(w.getComputedStyle(blankEditor()).touchAction!=='none','Editing preserves text interaction');
+    key(blankEditor(),'Escape');
     const left=viewport.scrollLeft, top=viewport.scrollTop;
     pointer(viewport,'pointerdown',0,0,{pointerType:'touch'});
     pointer(viewport,'pointermove',-30,-30,{pointerType:'touch'});
@@ -343,6 +354,33 @@ document.getElementById('app').addEventListener('load', () => {
     check(!d.querySelector('.map-node.selected'), 'Ordinary click clears selection');
     d.getElementById('tab-markdown').click();
     check(source.value===panSource, 'Pan preserves Markdown source');
+    source.value = '- 移動元\n  - 子孫\n- 移動先\n';
+    d.getElementById('tab-map').click();
+    findNode('移動元').click();
+    const originalHitTest = d.elementFromPoint;
+    try {
+      for (const pointerType of ['mouse','touch']) {
+        const target = findNode('移動先');
+        const rect = target.getBoundingClientRect();
+        d.elementFromPoint = () => target;
+        const moving = findNode('移動元');
+        const origin = moving.getBoundingClientRect();
+        pointer(moving,'pointerdown',origin.left+origin.width/2-panX,origin.top+origin.height/2-panY,{pointerType});
+        pointer(viewport,'pointermove',rect.left+rect.width/2-panX,rect.top+rect.height/2-panY,{pointerType});
+        check(d.body.classList.contains('node-dragging') && !viewport.classList.contains('viewport-dragging'),'Selected node drag '+pointerType);
+        pointer(viewport,'pointerup',rect.left+rect.width/2-panX,rect.top+rect.height/2-panY,{pointerType});
+        // 実際のドラッグ直後にブラウザが生成し得るクリックを消費する。
+        viewport.click();
+        d.getElementById('tab-markdown').click();
+        check(source.value==='- 移動先\n  - 移動元\n    - 子孫\n','Subtree moved '+pointerType);
+        d.getElementById('undo').click();
+        d.getElementById('tab-map').click();
+        findNode('移動元').click();
+      }
+    } finally {
+      d.elementFromPoint = originalHitTest;
+    }
+    d.getElementById('tab-markdown').click();
     source.value = '- 接続元\n- 不可\n- 接続先\n';
     d.getElementById('tab-map').click();
     findNode('接続元').click();

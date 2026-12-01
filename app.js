@@ -90,7 +90,6 @@ function render(redraw = true) {
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
   $('addAbove').disabled = !pos;
-  $('moveHandle').disabled = !pos;
   $('remove').disabled = !pos;
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
@@ -310,9 +309,7 @@ function bindNodeInteraction(element, id) {
   let pointerType = '';
   element.addEventListener('pointerdown', event => {
     pointerType = event.pointerType;
-    if (event.pointerType === 'mouse') {
-      startNodeDrag(event, id);
-    }
+    startNodeDrag(event, id);
   });
   element.onclick = event => {
     if (linkSource) {
@@ -473,11 +470,11 @@ function revealSelectedNode() {
   focusSelectedNode();
   positionContext();
 }
-/** @brief ポインターで部分木を移動する準備をする。
+/** @brief ドラッグ開始時に選択済みの本文ノードだけを移動対象とする。
  * @param [in] event ポインターイベント
  * @param [in] id 移動する項目 */
 function startNodeDrag(event, id) {
-  if (view !== 'map' || editingNode || linkSource || !id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag) return;
+  if (view !== 'map' || editingNode || linkSource || !id || selected !== id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag) return;
   nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
 }
 /** @brief ドラッグの移動先を表示する。
@@ -492,6 +489,7 @@ function updateNodeDrag(event) {
       return;
     }
     drag.active = true;
+    lastTap = null;
     document.body.classList.add('node-dragging');
     $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.add('drag-source');
   }
@@ -539,10 +537,10 @@ function finishNodeDrag(event, cancelled = false) {
     positionContext();
   }
 }
-/** @brief マウスで余白をつかみ、表示範囲を移動する準備をする。
+/** @brief マウスで余白または未選択ノードをつかみ、表示範囲を移動する準備をする。
  * @param [in] event ポインターイベント */
 function startViewportDrag(event) {
-  if (view !== 'map' || event.pointerType !== 'mouse' || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag || event.target.closest('[data-node-id]')) return;
+  if (view !== 'map' || event.pointerType !== 'mouse' || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag || event.target.closest('.inline-node-editor, input, button, textarea, select')) return;
   const viewport = $('viewport'), rect = viewport.getBoundingClientRect();
   const x = event.clientX - rect.left - viewport.clientLeft, y = event.clientY - rect.top - viewport.clientTop;
   if (x < 0 || y < 0 || x >= viewport.clientWidth || y >= viewport.clientHeight) return;
@@ -562,6 +560,7 @@ function updateViewportDrag(event) {
   if (!drag.active) {
     if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
     drag.active = true;
+    lastTap = null;
     $('viewport').classList.add('viewport-dragging');
   }
   event.preventDefault();
@@ -854,7 +853,7 @@ function syncImageAction() {
   const button = $('addImage');
   const inContext = view === 'map' && Boolean(selectedElement);
   const parent = inContext ? $('contextActions') : $('toolbar');
-  const before = inContext ? $('moveHandle') : $('undo');
+  const before = inContext ? $('crossLink') : $('undo');
   if (button.parentElement !== parent) {
     parent.insertBefore(button, before);
   }
@@ -1228,12 +1227,6 @@ $('blockDialog').addEventListener('submit',event=>{
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
-$('moveHandle').addEventListener('pointerdown', event => {
-  if (selected && !editingNode) {
-    startNodeDrag(event, selected);
-    event.preventDefault();
-  }
-});
 /** @brief リンク先の選択状態を解除する。 */
 function cancelCrossLink() {
   if (!linkSource) return;
