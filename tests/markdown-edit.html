@@ -42,6 +42,18 @@ function run() {
   }
   if (Tree.parse(MarkdownEdit.insertImage('- A',2,table).source,'markdown').roots[1].text !== table) throw Error('Insert table');
   checks++;
+  const code = '- A\n- \x60\x60\x60js\n    x();\n  ![x](totonou-image:999)\n  \x60\x60\x60\n- B';
+  if (MarkdownEdit.expandImages(code,new Map())!==code) throw Error('Literal code image');
+  checks++;
+  const moved = MarkdownEdit.apply(code,code.indexOf('\x60'),code.indexOf('\x60'),'indent');
+  if (Tree.parse(moved.source,'markdown').roots[0].children[0].text!==Tree.parse(code,'markdown').roots[1].text) throw Error('Code indentation');
+  checks++;
+  const task = '- [x] 完了';
+  if (MarkdownEdit.apply(task,task.length,task.length,'enter').source!==task+'\n- [ ] ') throw Error('Task continuation');
+  checks++;
+  const numbered = '1. A\n- B';
+  if (MarkdownEdit.apply(numbered,numbered.length,numbered.length,'indent').source!=='1. A\n   - B') throw Error('Ordered indentation');
+  checks++;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }

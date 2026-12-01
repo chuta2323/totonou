@@ -106,6 +106,90 @@ const Tree = (() => {
     if (!info) throw Error('表の列数・区切り・セルの長さが正しくありません。');
     return {end, indent:first[1].length, text:tableText(info.rows,info.align), ...info};
   }
+  const MAX_BLOCK_LENGTH = 20_000, MAX_BLOCK_LINES = 100;
+  /** @brief コード・引用・注記・水平線の記法を検証する。
+   * @param [in] text 項目の内容
+   * @return ブロック情報、またはnull */
+  function blockInfo(text) {
+    if (typeof text !== 'string' || !/^[\x60~>_*-]/.test(text) || text.length > MAX_BLOCK_LENGTH || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(text)) return null;
+    const lines = text.split('\n');
+    if (lines.length > MAX_BLOCK_LINES) return null;
+    const fence = lines[0].match(/^(\x60{3,}|~{3,})[ \t]*([A-Za-z0-9_+#.-]*)[ \t]*$/);
+    if (fence && lines.length >= 2) {
+      const close = new RegExp('^'+fence[1][0]+'{'+fence[1].length+',}[ \\t]*$');
+      if (close.test(lines.at(-1)) && !lines.slice(1,-1).some(line=>close.test(line))) return {kind:'codeBlock',language:fence[2],body:lines.slice(1,-1).join('\n')};
+    }
+    if (lines.every(line=>/^>(?:[ \t]|$)/.test(line))) {
+      const body = lines.map(line=>line.replace(/^>[ \t]?/,''));
+      if (/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.test(body[0])) return null;
+      return {kind:'quote',body:body.join('\n')};
+    }
+    if (lines.length === 1 && /^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$/.test(text)) return {kind:'rule',body:''};
+    return null;
+  }
+  /** @brief 旧版の通常文字と区別してブロックを取得する。
+   * @param [in] item ノード
+   * @return ブロック情報、またはnull */
+  function nodeBlock(item) {
+    return item.block === true ? blockInfo(item.text) : null;
+  }
+  /** @brief Markdownブロックのノードを作成する。
+   * @param [in] text ブロックの記法
+   * @param [in] children 子項目
+   * @param [in] format 箇条書き形式
+   * @return ブロックノード */
+  function blockNode(text,children=[],format='list') {
+    if (!blockInfo(text)) throw Error('ブロックの形式が正しくありません。');
+    const item = node(blockInfo(text).kind === 'rule' ? '***' : text,children,format);
+    item.block = true;
+    return item;
+  }
+  /** @brief タスク記法を取得する。
+   * @param [in] text 項目名
+   * @return チェック状態と本文、またはnull */
+  function taskInfo(text) {
+    const match = text.match(/^\[([ xX])\][ \t]+(.+)$/);
+    return match ? {checked:match[1].toLowerCase()==='x',body:match[2]} : null;
+  }
+  /** @brief 表・コード・引用などの連続行を読み取る。
+   * @param [in] lines ソース行
+   * @param [in] start 開始行
+   * @param [in] markdown Markdown形式か
+   * @return ブロック情報、またはnull */
+  function readBlock(lines,start,markdown=true) {
+    const table = readTable(lines,start,markdown);
+    if (table) return {...table,kind:'table'};
+    const line = (lines[start]??'').replace(/^[ \t]+/,p=>p.replace(/\t/g,'  '));
+    const match = line.match(markdown?/^( *)(?:(?:[-+*]|\d+[.)])[ \t]+)?(.*)$/:/^( *)(.*)$/);
+    if (!match) return null;
+    const head = match[2].startsWith('>') ? match[2] : match[2].trimEnd(), prefix = line.length-match[2].length;
+    if (!/^[`~>_*-]/.test(head)) return null;
+    const fence = head.match(/^(\x60{3,}|~{3,})[ \t]*([A-Za-z0-9_+#.-]*)[ \t]*$/);
+    const quote = /^>(?:[ \t]|$)/.test(head);
+    let end=start+1, parts=[head], length=head.length;
+    if (fence || quote) {
+      let closed = quote;
+      const close = fence ? new RegExp('^'+fence[1][0]+'{'+fence[1].length+',}[ \\t]*$') : null;
+      while (end<lines.length) {
+        const raw=lines[end];
+        if (!raw.startsWith(' '.repeat(prefix)) && (quote || raw.trim())) break;
+        const body=raw.slice(prefix);
+        if (quote && !/^>(?:[ \t]|$)/.test(body)) break;
+        parts.push(body); end++; length+=body.length+1;
+        if (parts.length>MAX_BLOCK_LINES || length>MAX_BLOCK_LENGTH) throw Error('ブロックのサイズ上限を超えています。');
+        if (!quote && close.test(body)) {
+          closed=true; break;
+        }
+      }
+      if (!closed) throw Error('コードの終了記号がありません。');
+    }
+    const text=parts.join('\n'), info=blockInfo(text);
+    if (!info) {
+      if (fence || quote) throw Error('ブロックの形式が正しくありません。');
+      return null;
+    }
+    return {...info,text,end,indent:match[1].length};
+  }
   /** @brief 表のセルをノード内の短い表示にする。
    * @param [in] cell セル
    * @return 表示文字列 */
@@ -132,8 +216,9 @@ const Tree = (() => {
     function visit(item, depth) {
       if (++count > MAX_NODES || depth > MAX_DEPTH) throw Error('項目数または階層の上限を超えています。');
       if (!item || typeof item.text !== 'string' || !Array.isArray(item.children)) throw Error('項目の形式が正しくありません。');
-      const image = imageInfo(item.text), table = tableInfo(item.text);
-      if (table) {
+      const image = imageInfo(item.text), table = tableInfo(item.text), block = item.block === true || item.text.includes('\n') ? blockInfo(item.text) : null;
+      if (item.block !== undefined && (item.block !== true || !block)) throw Error('ブロック指定が正しくありません。');
+      if (table || block) {
         tableTotal += item.text.length;
         if (tableTotal > 1_500_000) throw Error('表の合計サイズが上限を超えています。');
       }
@@ -141,20 +226,41 @@ const Tree = (() => {
         imageTotal += image.src.length;
         if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
       }
-      if (!table && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text))) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
-      if (item.format !== undefined && !['heading', 'list'].includes(item.format)) throw Error('項目の書式が正しくありません。');
+      if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text))) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
+      if (item.format !== undefined && !['heading', 'list', 'ordered'].includes(item.format)) throw Error('項目の書式が正しくありません。');
+      if (item.number !== undefined && (!Number.isSafeInteger(item.number) || item.number < 0 || item.number > 999999999 || item.format !== 'ordered')) throw Error('番号付きリストの番号が不正です。');
       if (copy) {
-        return node(table ? tableText(table.rows,table.align) : item.text.trim(), item.children.map(child => visit(child, depth + 1)), table ? 'list' : item.format);
+        const children = item.children.map(child => visit(child, depth + 1));
+        const format = (table || block) && item.format !== 'ordered' ? 'list' : item.format;
+        const result = block ? blockNode(item.text,children,format) : node(table ? tableText(table.rows,table.align) : item.text.trim(),children,format);
+        if (item.number !== undefined) {
+          result.number = item.number;
+        }
+        return result;
       }
       if (table) {
-        item.text = tableText(table.rows,table.align); item.format = 'list';
+        item.text = tableText(table.rows,table.align);
+      }
+      if (block) {
+        item.block = true;
+        if (block.kind === 'rule') {
+          item.text = '***';
+        }
+      }
+      if ((table || block) && item.format !== 'ordered') {
+        item.format = 'list';
       }
       for (const child of item.children) visit(child, depth + 1);
       return item;
     }
     if (!Array.isArray(roots)) throw Error('項目配列がありません。');
-    if (copy) return roots.map(item => visit(item, 1));
+    if (copy) {
+      const result = roots.map(item => visit(item,1));
+      orderedNumbers(result);
+      return result;
+    }
     for (const item of roots) visit(item, 1);
+    orderedNumbers(roots);
     return roots;
   }
   /** @brief 階層を検索し操作に必要な位置情報を返す。
@@ -237,15 +343,20 @@ const Tree = (() => {
       if (!raw.trim()) continue;
       if (++count > MAX_NODES) throw Error('項目数の上限を超えています。');
       const line = raw.replace(/^[ \t]+/, prefix => prefix.replace(/\t/g, '  '));
-      const table = readTable(lines,index,markdown);
+      const table = markdown ? readBlock(lines,index,true) : readTable(lines,index,false);
       if (table) {
-        const marked = markdown && /^ *(?:[-+*]|\d+[.)])\s+\|/.test(line);
+        const marked = markdown && /^ *(?:[-+*]|\d+[.)])\s+/.test(line);
         if (markdown && !marked) {
           list = [];
         }
         while (list.length && list.at(-1).indent >= table.indent) list.pop();
         if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
-        const item = node(table.text, [], 'list');
+        const order = markdown && line.match(/^ *(\d{1,9})[.)]\s+/);
+        const format = order ? 'ordered' : 'list';
+        const item = table.rows ? node(table.text,[],format) : blockNode(table.text,[],format);
+        if (order) {
+          item.number = Number(order[1]);
+        }
         (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
         list.push({indent:table.indent, item});
         index = table.end - 1;
@@ -262,7 +373,7 @@ const Tree = (() => {
         continue;
       }
       if (markdown && /^\s*(?:(?:[-+*]|\d+[.)])\s+)?(?:```|~~~|>|\||<(?:[a-zA-Z!/])|(?:[-*_]\s*){3,}$|:?-{3,}:?\s*\|)/.test(line)) {
-        throw Error('コード・引用・HTML・区切り線、または不正な表は変換できません。記法を確認してください。');
+        throw Error('HTMLまたは不正なブロックは変換できません。記法を確認してください。');
       }
       const indent = line.match(/^ */)[0].length;
       const body = line.trim();
@@ -275,7 +386,11 @@ const Tree = (() => {
       }
       while (list.length && list.at(-1).indent >= indent) list.pop();
       if (list.length + headings.length >= MAX_DEPTH) throw Error('階層が深すぎます。');
-      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim(), [], markdown ? 'list' : undefined);
+      const item = node((markdown ? unescapeMarkdown(marker ? marker[1] : body) : body).trim(), [], markdown ? (/^\d+[.)]\s+/.test(body) ? 'ordered' : 'list') : undefined);
+      if (item.format === 'ordered') {
+        if (!/^\d{1,9}[.)]\s/.test(body)) throw Error('番号は9桁までです。');
+        item.number = Number(body.match(/^\d{1,9}/)[0]);
+      }
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
     }
@@ -287,7 +402,7 @@ const Tree = (() => {
    * @return IDごとの見出しレベル（0は箇条書き） */
   function headingPlan(roots, override = null) {
     const levels = new Map();
-    const formatOf = item => tableInfo(item.text) ? 'list' : (override?.id === item.id ? override.format : item.format);
+    const formatOf = item => tableInfo(item.text) || item.block || (override?.id === item.id ? override.format : item.format) === 'ordered' ? 'list' : (override?.id === item.id ? override.format : item.format);
     /** @brief 兄弟の箇条書き接頭部と見出し接尾部を決める。
      * @param [in] items 兄弟項目
      * @param [in] depth 階層
@@ -338,36 +453,35 @@ const Tree = (() => {
   function toText(roots, markdown) {
     const lines = [];
     const levels = markdown ? headingPlan(roots) : null;
+    const numbers = markdown ? orderedNumbers(roots) : null;
     /** @brief 項目を順番に出力する。
      * @param [in] items 項目配列
      * @param [in] depth 実際の階層（ルートは1）
      * @param [in] listDepth 箇条書きの深さ。-1は見出しを使用可能 */
     function visit(items, depth, listDepth) {
       for (const item of items) {
-        const table = tableInfo(item.text);
-        if (table) {
-          const indent = markdown ? Math.max(0,listDepth) : depth - 1;
-          const prefix = '  '.repeat(indent);
-          const rows = tableText(table.rows,table.align).split('\n');
-          lines.push(prefix + (markdown ? '- ' : '') + rows[0]);
+        const table = tableInfo(item.text), block = nodeBlock(item);
+        if (markdown && levels.get(item.id)) {
+          lines.push('#'.repeat(levels.get(item.id))+' '+item.text);
+          visit(item.children,depth+1,-1);
+          continue;
+        }
+        const indent = markdown ? Math.max(0,listDepth) : (depth-1)*2;
+        const prefix = ' '.repeat(indent);
+        const marker = markdown ? (item.format==='ordered' ? String(numbers.get(item.id))+'. ' : '- ') : '';
+        if (table || block) {
+          const rows=(table?tableText(table.rows,table.align):item.text).split('\n');
+          lines.push(prefix+marker+rows[0]);
           for (const row of rows.slice(1)) {
-            lines.push(prefix + (markdown ? '  ' : '') + row);
+            lines.push(prefix+' '.repeat(marker.length)+row);
           }
           if (!markdown) {
             lines.push('');
           }
-          visit(item.children, depth + 1, markdown ? indent + 1 : -1);
-        } else if (!markdown) {
-          lines.push('  '.repeat(depth - 1) + item.text);
-          visit(item.children, depth + 1, -1);
-        } else if (levels.get(item.id)) {
-          lines.push('#'.repeat(levels.get(item.id)) + ' ' + item.text);
-          visit(item.children, depth + 1, -1);
         } else {
-          const indent = Math.max(0, listDepth);
-          lines.push('  '.repeat(indent) + '- ' + escapeMarkdown(item.text));
-          visit(item.children, depth + 1, indent + 1);
+          lines.push(prefix+marker+(markdown?escapeMarkdown(item.text):item.text));
         }
+        visit(item.children,depth+1,markdown?indent+marker.length:-1);
       }
     }
     visit(roots, 1, -1);
@@ -494,8 +608,11 @@ const Tree = (() => {
         const pairs = result.roots.map((item, i) => [item, parsed[i]]);
         while (pairs.length) {
           const [item, sourceItem] = pairs.pop();
-          if (item.format === undefined) {
+          if (item.format === undefined || (item.format === 'list' && sourceItem.format === 'ordered' && item.number === undefined)) {
             item.format = sourceItem.format;
+            if (sourceItem.number !== undefined) {
+              item.number = sourceItem.number;
+            }
           }
           item.children.forEach((child, i) => pairs.push([child, sourceItem.children[i]]));
         }
@@ -503,6 +620,9 @@ const Tree = (() => {
         const sourceLevels = headingPlan(parsed);
         const actual = [...levels.values()].map(Boolean);
         const expected = [...sourceLevels.values()].map(Boolean);
+        const actualNumbers = [...orderedNumbers(result.roots).values()];
+        const expectedNumbers = [...orderedNumbers(parsed).values()];
+        if (JSON.stringify(actualNumbers) !== JSON.stringify(expectedNumbers)) throw Error('Markdown原文と番号付きリストが一致しません。');
         if (actual.some((value, i) => value !== expected[i])) throw Error('Markdown原文と書式が一致しません。');
         result.markdownSource = data.markdownSource;
       }
@@ -510,7 +630,7 @@ const Tree = (() => {
       let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource'].includes(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
-        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format'].includes(key));
+        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format','block','number'].includes(key));
         stack.push(...item.children);
       }
       if (ignored) {
@@ -536,7 +656,7 @@ const Tree = (() => {
    * @param [in] roots 項目配列
    * @return 階層のキー */
   function rootsKey(roots) {
-    return JSON.stringify(roots, (key, value) => ['id', 'format'].includes(key) ? undefined : value);
+    return JSON.stringify(roots, (key, value) => ['id', 'format','number'].includes(key) ? undefined : value);
   }
   /** @brief 原文が保持されていればそのまま出力する。
    * @param [in] doc ドキュメント
@@ -624,7 +744,7 @@ const Tree = (() => {
    * @param [in] item 項目
    * @return リンク配列 */
   function localLinks(item) {
-    if (imageInfo(item.text) || tableInfo(item.text)) return [];
+    if (imageInfo(item.text) || tableInfo(item.text) || item.block) return [];
     return inlineRuns(item.text).filter(run => run.kind === 'link' && fragmentId(run.url) !== null);
   }
   /** @brief 文字列内のリンクを後ろから置換する。
@@ -665,7 +785,7 @@ const Tree = (() => {
    * @retval false 不正な接続先 */
   function toggleCrossLink(roots, from, to) {
     const item = find(roots,from)?.item, anchor = anchors(roots).get(to);
-    if (!item || from === to || !anchor || imageInfo(item.text) || tableInfo(item.text)) return false;
+    if (!item || from === to || !anchor || imageInfo(item.text) || tableInfo(item.text) || item.block) return false;
     const links = localLinks(item).filter(run=>fragmentId(run.url)===anchor);
     if (links.length) {
       const text = rewriteLinks(item.text,links,run=>run.text === '参照' ? '' : run.text).trim();
@@ -687,13 +807,34 @@ const Tree = (() => {
     const angle=Math.atan2(y2-y1,x2-x1), size=9;
     return 'M '+x1+' '+y1+' L '+x2+' '+y2+' M '+(x2-size*Math.cos(angle-.5))+' '+(y2-size*Math.sin(angle-.5))+' L '+x2+' '+y2+' L '+(x2-size*Math.cos(angle+.5))+' '+(y2-size*Math.sin(angle+.5));
   }
+  /** @brief 番号付きリストは最初の番号を起点に自動連番とする。
+   * @param [in] roots 項目配列
+   * @return 表示番号の対応表 */
+  function orderedNumbers(roots) {
+    const numbers = new Map();
+    function visit(items) {
+      let ordinal = null;
+      for (const item of items) {
+        if (item.format === 'ordered') {
+          ordinal = ordinal === null ? (item.number ?? 1) : ordinal+1;
+          if (ordinal > 999999999) throw Error('番号付きリストが上限を超えています。');
+          numbers.set(item.id,ordinal);
+        } else {
+          ordinal = null;
+        }
+        visit(item.children);
+      }
+    }
+    visit(roots);
+    return numbers;
+  }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
    * @return ノード、接続線、サイズ */
   function layout(doc) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [], widths = [];
-    const levels = headingPlan(doc.roots);
+    const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
     const root = doc.roots.length === 1 ? doc.roots[0] : {id: null, text: doc.title, children: doc.roots};
     /** @brief 装飾を保持して表示文字列を折り返す。
      * @param [in] runs 装飾付き文字列
@@ -702,6 +843,9 @@ const Tree = (() => {
       const lines = [[]];
       let width = 0;
       for (const run of runs) {
+        if (run.kind === 'task') {
+          lines.at(-1).push(run); width += 3; continue;
+        }
         let segment = '';
         for (const char of run.text) {
           const w = char.codePointAt(0) > 255 ? 2 : 1;
@@ -726,15 +870,20 @@ const Tree = (() => {
      * @param [in] item 項目
      * @return 配置用部分木 */
     function measure(item, depth = 0) {
-      const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null;
-      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : WIDTH;
+      const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null, block = item.id ? nodeBlock(item) : null, task = item.id && !levels.get(item.id) ? taskInfo(item.text) : null, ordinal = numbers.get(item.id);
+      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : WIDTH;
       widths[depth] = Math.max(widths[depth] ?? WIDTH, w);
-      const styledLines = image || table ? [[]] : linesOf(item.id ? inlineRuns(item.text) : [{kind:'text', text:item.text}]);
+      const prefix = ordinal !== undefined ? [{kind:'text',text:ordinal+'. '}] : [];
+      if (task) {
+        prefix.push({kind:'task',text:task.checked?'☑ ':'☐ '});
+      }
+      const blockLines = block ? (block.kind === 'rule' ? ['────────────'] : [...(block.kind==='codeBlock'&&block.language?[block.language]:[]),...block.body.split('\n')]) : [];
+      const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : linesOf(item.id ? [...prefix,...inlineRuns(task?.body ?? item.text)] : [{kind:'text', text:item.text}]);
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
       const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
       const kids = item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, image, table, lines, styledLines, w, h, depth, kids, childrenH, span: Math.max(h, childrenH)};
+      return {item, image, table, block, task, ordinal, lines, styledLines, w, h, depth, kids, childrenH, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -744,7 +893,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
+      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: levels.get(entry.item.id) || 0};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -783,7 +932,7 @@ const Tree = (() => {
    * @param [in] run 装飾付き文字列
    * @return SVG文字列 */
   function svgInline(run) {
-    const attrs = {text:'', bold:' font-weight="bold"', italic:' font-style="italic"', boldItalic:' font-weight="bold" font-style="italic"', strike:' text-decoration="line-through"', code:' font-family="Noto Sans Mono, Noto Sans Mono CJK JP, monospace"', link:' text-decoration="underline"'}[run.kind];
+    const attrs = {text:'', task:'', bold:' font-weight="bold"', italic:' font-style="italic"', boldItalic:' font-weight="bold" font-style="italic"', strike:' text-decoration="line-through"', code:' font-family="Noto Sans Mono, Noto Sans Mono CJK JP, monospace"', link:' text-decoration="underline"'}[run.kind];
     return '<tspan' + attrs + '>' + xml(run.text) + '</tspan>';
   }
   /** @brief マップを独立したSVG画像として出力する。
@@ -812,6 +961,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, anchors, fragmentId, localLinks, reconcileLinks, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

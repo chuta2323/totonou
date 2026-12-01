@@ -88,6 +88,46 @@ const Preview = (() => {
     }
     table.append(head,body); parent.append(table);
   }
+  /** @brief 特殊ブロックを安全なDOMで表示する。
+   * @param [in,out] parent 出力先
+   * @param [in] block ブロック情報 */
+  function appendBlock(parent,block) {
+    if (block.kind === 'table') {
+      appendTable(parent,block);
+    } else if (block.kind === 'rule') {
+      parent.append(document.createElement('hr'));
+    } else if (block.kind === 'codeBlock') {
+      const pre = document.createElement('pre'), code = document.createElement('code');
+      if (block.language) {
+        const lang = document.createElement('div');
+        lang.className = 'code-language'; lang.textContent = block.language; parent.append(lang);
+      }
+      code.textContent = block.body; pre.append(code); parent.append(pre);
+    } else if (block.kind === 'quote') {
+      const quote = document.createElement('blockquote');
+      for (const [index,line] of block.body.split('\n').entries()) {
+        if (index) {
+          quote.append(document.createTextNode('\n'));
+        }
+        appendRuns(quote,Tree.inlineRuns(line));
+      }
+      parent.append(quote);
+    }
+  }
+  /** @brief タスク項目を読み取り専用のチェック状態で表示する。
+   * @param [in,out] parent 出力先
+   * @param [in] label 項目文字列 */
+  function appendListLabel(parent,label) {
+    const task = Tree.taskInfo(label);
+    if (task) {
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox'; checkbox.checked = task.checked; checkbox.disabled = true;
+      parent.append(checkbox,document.createTextNode(' '));
+      appendInline(parent,task.body);
+    } else {
+      appendInline(parent,label);
+    }
+  }
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
    * @param [in,out] target プレビュー領域
    * @param [in] source 編集中のソース */
@@ -105,9 +145,9 @@ const Preview = (() => {
       if (!raw.trim()) continue;
       let table;
       try {
-        table = Tree.readTable(lines,index);
+        table = Tree.readBlock(lines,index);
       } catch {
-        target.textContent = '表の形式を確認してください。'; return;
+        target.textContent = 'ブロックの形式を確認してください。'; return;
       }
       if (table) {
         index = table.end - 1;
@@ -128,7 +168,7 @@ const Preview = (() => {
         stack.length = 0;
         const element = document.createElement(table ? 'div' : heading ? 'h' + heading[1].length : 'p');
         if (table) {
-          appendTable(element,table);
+          appendBlock(element,table);
         } else {
           appendInline(element, heading ? heading[2] : raw.trim());
         }
@@ -158,9 +198,9 @@ const Preview = (() => {
       }
       const li = document.createElement('li');
       if (table) {
-        appendTable(li,table);
+        appendBlock(li,table);
       } else {
-        appendInline(li,item[3]);
+        appendListLabel(li,item[3]);
       }
       frame.list.append(li);
       frame.last = li;

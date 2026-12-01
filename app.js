@@ -25,6 +25,7 @@ let imageRefs = new Map();
 let imageBusy = false;
 let imagePickerTarget = null;
 let tableDraft = null;
+let blockDraft = null;
 const PREVIEW_DELAY_MS = 180;
 let markdownHeightFrame = null;
 let previewTimer = null;
@@ -136,9 +137,9 @@ function flush() {
   try { title = Tree.validateTitle($('docTitle').value); }
   catch (err) { notify(err.message, true); return false; }
   const pos = Tree.find(doc.roots, selected);
-  const label = (editingLabel?.textContent ?? selectedText).trim();
+  const label = editingLabel ? editingLabel.textContent.trim() : selectedText;
   if (view !== 'markdown' && pos) {
-    try { Tree.normalize([{text: label, children: []}], false); }
+    try { Tree.normalize([{text: label, children: [], ...(pos.item.block ? {block:true} : {})}], false); }
     catch (err) {
       notify(err.message, true);
       if (editingNode) {
@@ -487,6 +488,10 @@ function renderMap() {
   for (const n of layout.nodes) {
     const el = document.createElement('div'); el.className = `map-node${n.root ? ' root' : ''}${n.heading ? ' heading' : ''}${n.id === selected && n.id ? ' selected' : ''}${n.id ? '' : ' virtual'}`;
     Object.assign(el.style, {left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, whiteSpace: 'pre-wrap'}); el.title = n.table ? '表（ダブルクリックで編集）' : n.image ? (n.image.alt || '画像') : n.text;
+    if (n.block) {
+      el.classList.add('special-node',n.block.kind);
+      el.title = 'ダブルクリックで編集';
+    }
     if (n.table) {
       el.classList.add('table-node'); Preview.appendTable(el,n.table,true);
     }
@@ -499,7 +504,28 @@ function renderMap() {
       if (i) {
         el.append(document.createTextNode('\n'));
       }
-      Preview.appendRuns(el, line, false);
+      for (const run of line) {
+        if (run.kind === 'task') {
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox'; checkbox.checked = n.task.checked;
+          checkbox.setAttribute('aria-label','完了状態');
+          checkbox.addEventListener('pointerdown',event=>event.stopPropagation());
+          checkbox.addEventListener('click',event=>event.stopPropagation());
+          checkbox.addEventListener('keydown',event=>event.stopPropagation());
+          checkbox.addEventListener('change',()=>{
+            if (linkSource || !selectNode(n.id) || !edit(pos=>{
+              const task = pos && Tree.taskInfo(pos.item.text);
+              if (!task) return false;
+              pos.item.text = (checkbox.checked?'[x] ':'[ ] ')+task.body;
+            })) {
+              checkbox.checked = n.task.checked;
+            }
+          });
+          el.append(checkbox,document.createTextNode(' '));
+        } else {
+          Preview.appendRuns(el,[run],false);
+        }
+      }
     }
     if (n.id) { el.dataset.nodeId = n.id; if (n.id === selected) { selectedElement = el; } bindNodeInteraction(el, n.id); }
     fragment.append(el);
@@ -529,7 +555,8 @@ function switchView(next) { if (next === view || !flush()) return; view = next; 
  * @param [in] above 選択項目の上に追加するか */
 function add(sibling, above = false) {
   const added = edit(pos => {
-    const item = Tree.node('新しい項目');
+    const task = sibling && pos && !Tree.headingPlan(doc.roots).get(pos.item.id) && Tree.taskInfo(pos.item.text);
+    const item = Tree.node(task ? '[ ] 新しい項目' : '新しい項目',[],sibling && pos?.item.format==='ordered'?'ordered':task?'list':undefined);
     if (pos && sibling) {
       pos.siblings.splice(pos.index + (above ? 0 : 1), 0, item);
     } else if (pos) {
@@ -675,6 +702,11 @@ function syncImageAction() {
     parent.insertBefore(table,before);
   }
   table.hidden = button.hidden;
+  const block = $('blockAction');
+  if (block.parentElement !== parent) {
+    parent.insertBefore(block,before);
+  }
+  block.hidden = button.hidden;
 }
 /** @brief 画像メニューをトリガーの近くかつ表示領域内に配置する。 */
 function positionImageMenu() {
@@ -813,7 +845,8 @@ function copyMarkdownSelection(event, cut = false) {
   const start = editor.selectionStart, end = editor.selectionEnd;
   const text = editor.value.slice(start,end);
   try {
-    const expanded = MarkdownEdit.expandImages(text, imageRefs, true);
+    const protectedLines = MarkdownEdit.literalBlockLines(editor.value.split('\n'));
+    const expanded = MarkdownEdit.expandImages(text, imageRefs, true, offset=>protectedLines.has(editor.value.slice(0,start+offset).split('\n').length-1));
     if (text === expanded || !event.clipboardData) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', expanded);
@@ -932,6 +965,103 @@ $('tableDialog').addEventListener('submit', event => {
   if (event.submitter?.value === 'cancel') return;
   event.preventDefault(); saveTableEditor();
 });
+/** @brief 特殊項目の編集画面を開く。
+ * @param [in] existing 既存ブロックの再編集か */
+function openBlockEditor(existing = false) {
+  if (view === 'map' && !flush()) return;
+  closeImageMenu();
+  const item = Tree.find(doc.roots,selected)?.item;
+  const block = existing && item ? Tree.nodeBlock(item) : null;
+  if (existing && !block) return;
+  blockDraft = {target:imageTarget(), editId:existing ? selected : null};
+  const kind = $('blockKind');
+  kind.replaceChildren();
+  const options = existing ? [[block.kind,'現在の書式']] : [
+    ['task','チェック項目を追加'],['ordered','番号付き項目を追加'],
+    ['codeBlock','コードブロックを追加'],['quote','引用を追加'],['rule','水平線を追加']
+  ];
+  if (!existing && view==='map' && item && !item.block && !Tree.imageInfo(item.text) && !Tree.tableInfo(item.text)) {
+    options.unshift(['toggleTask',Tree.taskInfo(item.text)?'選択項目のチェック書式を解除':'選択項目をチェック項目に変更'],['toggleOrdered',item.format==='ordered'?'選択項目を箇条書きに変更':'選択項目を番号付きに変更']);
+  }
+  for (const [value,label] of options) {
+    const opt=document.createElement('option'); opt.value=value; opt.textContent=label; kind.append(opt);
+  }
+  kind.value=options[0][0]; $('blockLanguage').value=block?.language??'';
+  $('blockBody').value=block?.body??''; $('blockError').textContent='';
+  syncBlockEditor(); $('blockDialog').showModal();
+}
+/** @brief 項目種別に必要な入力だけ表示する。 */
+function syncBlockEditor() {
+  const kind=$('blockKind').value;
+  $('blockLanguageLabel').hidden=kind!=='codeBlock';
+  $('blockBodyLabel').hidden=['rule','toggleTask','toggleOrdered'].includes(kind);
+}
+/** @brief 特殊項目を検証して反映する。 */
+function saveBlockEditor() {
+  if (!blockDraft || !sameImageTarget(blockDraft.target)) {
+    $('blockError').textContent='挿入先が変わりました。開き直してください。'; return;
+  }
+  const kind=$('blockKind').value, body=$('blockBody').value.replace(/\r\n?/g,'\n'), language=$('blockLanguage').value.trim();
+  try {
+    if (kind==='toggleTask' || kind==='toggleOrdered') {
+      const success=edit(pos=>{
+        if (!pos) return false;
+        if (kind==='toggleTask') {
+          const task=Tree.taskInfo(pos.item.text);
+          pos.item.text=task ? task.body : '[ ] '+pos.item.text;
+          if (!task) {
+            pos.item.format='list'; delete pos.item.number;
+          }
+        } else {
+          pos.item.format=pos.item.format==='ordered'?'list':'ordered'; delete pos.item.number;
+        }
+      });
+      if (!success) throw Error('書式を変更できませんでした。');
+      $('blockDialog').close(); revealSelectedNode(); return;
+    }
+    let label, special=false;
+    if (kind==='codeBlock') {
+      if (!/^[A-Za-z0-9_+#.-]*$/.test(language)) throw Error('言語名の記号を確認してください。');
+      const fence='\x60'.repeat(Math.max(3,...Array.from(body.matchAll(/\x60+/g),match=>match[0].length+1)));
+      label=fence+language+'\n'+body+'\n'+fence; special=true;
+    } else if (kind==='quote') {
+      label=body.split('\n').map(line=>'> '+line).join('\n'); special=true;
+    } else if (kind==='rule') {
+      label='***'; special=true;
+    } else {
+      if (!body.trim() || body.includes('\n')) throw Error('項目は1行で入力してください。');
+      label=(kind==='task'?'[ ] ':'')+body.trim();
+    }
+    if (special && !Tree.blockInfo(label)) throw Error('ブロックの内容・サイズを確認してください。');
+    if (view==='markdown') {
+      const editor=$('markdownText');
+      const result=MarkdownEdit.insertImage(editor.value,editor.selectionStart,label,kind==='ordered'?'1.':null);
+      Tree.parse(MarkdownEdit.expandImages(result.source,imageRefs),'markdown');
+      $('blockDialog').close(); applyMarkdownCommand('block',result);
+    } else {
+      const success=edit(pos=>{
+        if (blockDraft.editId) {
+          if (!pos || pos.item.id!==blockDraft.editId) return false;
+          pos.item.text=label; pos.item.block=true;
+        } else {
+          const item=special?Tree.blockNode(label):Tree.node(label,[],kind==='ordered'?'ordered':'list');
+          (pos?.item.children??doc.roots).push(item); selected=item.id;
+        }
+      });
+      if (!success) throw Error('項目を反映できませんでした。');
+      $('blockDialog').close(); revealSelectedNode();
+    }
+  } catch (error) {
+    $('blockError').textContent=error.message;
+  }
+}
+$('blockAction').onclick=()=>openBlockEditor();
+$('blockKind').onchange=syncBlockEditor;
+$('saveBlock').onclick=saveBlockEditor;
+$('blockDialog').addEventListener('submit',event=>{
+  if (event.submitter?.value==='cancel') return;
+  event.preventDefault(); saveBlockEditor();
+});
 $('emptyAdd').onclick = () => add(false);
 $('addChild').onclick = () => add(false); $('addSibling').onclick = () => add(true);
 $('addAbove').onclick = () => add(true, true);
@@ -975,6 +1105,9 @@ $('toggleHeading').onclick = () => {
     const format = Tree.toggleFormat(doc.roots, pos.item.id);
     if (!format) return false;
     pos.item.format = format;
+    if (format !== 'ordered') {
+      delete pos.item.number;
+    }
   })) {
     focusSelectedNode();
   }
@@ -1034,7 +1167,10 @@ $('fileInput').onchange = async () => {
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
 $('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => { if (!flush()) return; $('exportFormat').dispatchEvent(new Event('change')); $('exportDialog').showModal(); };
-$('exportFormat').onchange = () => { const format = $('exportFormat').value; $('exportNote').textContent = {markdown:'見出し（最大3階層）と箇条書き。文書名はファイル名として保存します。', outline:'インデント付きテキスト。文書名はファイル名として保存します。', opml:'対応するアウトライナーで再利用できます。', mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。', json:'タイトルと階層を保持するtotonouの編集用形式です。', svg:'画像として保存します。再編集用にはJSONを保存してください。'}[format]; };
+$('exportFormat').onchange = () => { const format = $('exportFormat').value;
+  const restricted = ['outline','opml','mindmap'].includes(format) && doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); });
+  $('copyExport').disabled=restricted; $('downloadExport').disabled=restricted;
+  if (restricted) { $('exportNote').textContent='新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。'; return; } $('exportNote').textContent = {markdown:'見出し（最大3階層）と箇条書き。文書名はファイル名として保存します。', outline:'インデント付きテキスト。文書名はファイル名として保存します。', opml:'対応するアウトライナーで再利用できます。', mindmap:'FreeMindのテキスト・階層。複数のルートには仮の中心ノードを追加します。', json:'タイトルと階層を保持するtotonouの編集用形式です。', svg:'画像として保存します。再編集用にはJSONを保存してください。'}[format]; };
 $('copyExport').onclick = () => copy(exportData($('exportFormat').value)[0]);
 $('downloadExport').onclick = () => { const format = $('exportFormat').value; const [content, extension, mime] = exportData(format); const url = URL.createObjectURL(new Blob([content], {type:`${mime};charset=utf-8`})); const link = document.createElement('a'); link.href = url; link.download = `${doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'untitled'}.${extension}`; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); if (format !== 'svg') saved = contentKey; $('exportDialog').close(); refreshStatus(); notify('エクスポートを開始しました。'); };
 window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
@@ -1174,7 +1310,7 @@ function syncContext() {
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
-  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text)) || !Array.from(Tree.anchors(doc.roots)).some(([id,anchor])=>id!==selected && anchor);
+  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text) || item.block) || !Array.from(Tree.anchors(doc.roots)).some(([id,anchor])=>id!==selected && anchor);
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
   $('mapWorld').classList.toggle('link-selecting',Boolean(linkSource));
   const heading = Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
@@ -1216,6 +1352,9 @@ function positionContext() {
  * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
 function beginNodeEdit(selectAll = true) {
   if (!selectedElement || view === 'markdown') return;
+  if (Tree.find(doc.roots,selected)?.item.block) {
+    openBlockEditor(true); return;
+  }
   if (Tree.tableInfo(selectedText)) {
     openTableEditor(true); return;
   }

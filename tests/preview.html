@@ -45,6 +45,12 @@ function run() {
   Preview.render(target,'- [参照](#対策-1)\n# 対策\n# 対策');
   check(target.querySelectorAll('h1')[1]?.dataset.headingAnchor === '対策-1','Heading anchor');
   check(target.querySelector('a')?.getAttribute('href') === '#対策-1','Internal link');
+  Preview.render(target,'- [x] task\n- \x60\x60\x60js\n  <script>text</'+'script>\n  \x60\x60\x60\n- > quote\n- ***');
+  check(target.querySelector('input[type=checkbox]')?.checked,'Task checkbox');
+  check(target.querySelector('pre code')?.textContent==='<script>text</'+'script>','Literal fenced code');
+  check(!target.querySelector('script'),'No code execution');
+  check(target.querySelector('blockquote')?.textContent==='quote','Quote');
+  check(target.querySelector('hr'),'Rule');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

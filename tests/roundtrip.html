@@ -29,7 +29,7 @@ function run() {
       const d=cases[0], middle=Tree.parse(exportA(d),a,d.title+'.txt'), result=Tree.parse(exportB(middle),b,d.title+'.txt');
       if(d.title!==result.title || Tree.rootsKey(d.roots)!==Tree.rootsKey(result.roots))throw Error('Pair '+a+' '+b);tests++;
     }
-    for(const raw of ['```js\nx\n```','> quote','| a | b |','a | b\n---|---','<div>foo</div>','---','- ```','- > quote','    indented code']) {
+    for(const raw of ['| a | b |','a | b\n---|---','<div>foo</div>','- ```','> [!NOTE]\n> body','    indented code']) {
       let rejected=false;try{Tree.parse(raw,'markdown')}catch{rejected=true}if(!rejected)throw Error('Accepted unsupported '+raw);tests++;
     }
     for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\nline']) {
@@ -109,6 +109,18 @@ function run() {
     const back = Tree.parse(Tree.toMarkdown(linked),'markdown');
     if (Tree.layout(back).crossLinks.length !== 1) throw Error('Link roundtrip');
     tests += 4;
+    const extensions = Tree.parse('3. 準備\n   - [x] 確認\n   - \x60\x60\x60js\n       const x=1;\n     \x60\x60\x60\n4. 実行\n- > 引用\n  > 続き\n- ***\n','markdown');
+    const restoredExtensions = Tree.parse(Tree.toText(extensions.roots,true),'markdown');
+    if (Tree.rootsKey(restoredExtensions.roots)!==Tree.rootsKey(extensions.roots) || [...Tree.orderedNumbers(restoredExtensions.roots).values()].join()!=='3,4') throw Error('Extended roundtrip');
+    if (Tree.toMarkdown(Tree.parse(Tree.toJson(extensions),'json'))!==Tree.toMarkdown(extensions)) throw Error('Extended JSON');
+    if (!Tree.layout(extensions).nodes.some(n=>n.task?.checked) || !Tree.layout(extensions).nodes.some(n=>n.block?.kind==='codeBlock')) throw Error('Extended layout');
+    for (const literal of ['---','> quote','~~~','++underline++','x^2^','$10 and $20']) {
+      const legacy = {title:'legacy',roots:[n(literal)]};
+      const restored=Tree.parse(Tree.toText(legacy.roots,true),'markdown');
+      if (restored.roots[0].text!==literal || restored.roots[0].block) throw Error('Literal changed: '+literal);
+      tests++;
+    }
+    tests += 3;
     const styledDoc = {title:'rich',roots:[Tree.node('**bold** *italic* ~~strike~~ ***both*** \\*literal\\* [link](https://example.com)')]};
     const styled = Tree.layout(styledDoc).nodes[0];
     if (styled.lines.join('') !== 'bold italic strike both *literal* link') throw Error('Formatted text');

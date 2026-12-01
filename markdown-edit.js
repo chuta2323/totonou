@@ -24,24 +24,25 @@ const MarkdownEdit = (() => {
     for (const table of blocks) {
       if (!info[table.start]) continue;
       for (let i = table.start + 1; i < table.end; i++) {
-        info[i] = {depth:lines[i].match(/^[ \t]*/)[0].replace(/\t/g,'  ').length, body:lines[i].trim(), marker:''};
+        const depth = info[table.start].depth+info[table.start].marker.length+1;
+        info[i] = {depth, body:lines[i].slice(depth), marker:'', continuation:true};
       }
     }
     const current = info[first];
     const currentTable = blocks.find(value => first >= value.start && first < value.end);
     if (currentTable && (first !== currentTable.start || command === 'enter')) return null;
     if (blocks.some(table => table.start < first && first < table.end)) return null;
-    if (!current) return null;
+    if (!current || (literalBlockLines(lines).has(first) && !currentTable)) return null;
     const same = () => ({source,start,end});
     const prefix = lines.slice(0, first).reduce((n,line) => n + line.length + 1,0);
     if (command === 'enter') {
       if (first !== last) return null;
-      if (!current.body.trim()) {
+      if (!current.body.trim() || /^\[[ xX]\]\s*$/.test(current.body)) {
         const replacement = ' '.repeat(Math.max(0,current.depth-INDENT)) + (current.depth ? current.marker + ' ' : '');
         return {source:source.slice(0,prefix)+replacement+source.slice(prefix+lines[first].length),start:prefix+replacement.length,end:prefix+replacement.length};
       }
       const marker = /^\d/.test(current.marker) ? String(Number.parseInt(current.marker,10)+1)+current.marker.at(-1) : current.marker;
-      const insert = '\n'+' '.repeat(current.depth)+marker+' ';
+      const insert = '\n'+' '.repeat(current.depth)+marker+' '+(Tree.taskInfo(current.body)?'[ ] ':'');
       const next = start+insert.length;
       return {source:source.slice(0,start)+insert+source.slice(end),start:next,end:next};
     }
@@ -59,7 +60,7 @@ const MarkdownEdit = (() => {
     let delta=0, destination=first;
     if (command === 'indent') {
       if (!previous || previous.depth !== current.depth) return same();
-      delta=info[prev+1]?.depth > current.depth ? info[prev+1].depth-current.depth : INDENT;
+      delta=info[prev+1]?.depth > current.depth ? info[prev+1].depth-current.depth : previous.marker.length+1;
     } else if (command === 'outdent') {
       let parent=first-1;
       while (parent >= 0 && info[parent] && info[parent].depth >= current.depth) {
@@ -85,7 +86,7 @@ const MarkdownEdit = (() => {
     } else {
       return null;
     }
-    const block=lines.splice(first,stop-first).map((line,i) => delta ? ' '.repeat(Math.max(0,info[first+i].depth+delta))+line.trimStart() : line);
+    const block=lines.splice(first,stop-first).map((line,i) => delta ? ' '.repeat(Math.max(0,info[first+i].depth+delta))+(info[first+i].continuation ? info[first+i].body : line.trimStart()) : line);
     lines.splice(destination,0,...block);
     const newPrefix=lines.slice(0,destination).reduce((n,line)=>n+line.length+1,0);
     const offset=Math.max(0,start-prefix+delta);
@@ -130,7 +131,9 @@ const MarkdownEdit = (() => {
     const next = new Map(refs);
     const known = new Map(Array.from(next, ([id, src]) => [src, id]));
     let total = Array.from(next.values()).reduce((sum, src) => sum + src.length, 0);
-    const compact = source.split('\n').map(line => {
+    const lines = source.split('\n'), protectedLines = literalBlockLines(lines);
+    const compact = lines.map((line,index) => {
+      if (protectedLines.has(index)) return line;
       const match = line.match(IMAGE_LINE);
       if (!match) return line;
       const info = imageInfo(match[2]);
@@ -151,7 +154,7 @@ const MarkdownEdit = (() => {
    * @param [in] refs 画像参照
    * @param [in] partial 選択範囲のコピー用の復元か
    * @return 画像データを含むMarkdown */
-  function expandImages(source, refs, partial = false) {
+  function expandImages(source, refs, partial = false, protectedSelection = null) {
     let length = source.length;
     const expand = (match, prefix, id, suffix) => {
       const value = refs.get(id);
@@ -162,9 +165,11 @@ const MarkdownEdit = (() => {
       return replacement;
     };
     if (partial) {
-      return source.replace(/(!\[[^\]\r\n]{0,100}\]\()totonou-image:([1-9]\d*)\)/g, (match, prefix, id) => expand(match,prefix,id,')'));
+      return source.replace(/(!\[[^\]\r\n]{0,100}\]\()totonou-image:([1-9]\d*)\)/g, (match, prefix, id, offset) => protectedSelection?.(offset) ? match : expand(match,prefix,id,')'));
     }
-    return source.split('\n').map(line => {
+    const lines = source.split('\n'), protectedLines = literalBlockLines(lines);
+    return lines.map((line,index) => {
+      if (protectedLines.has(index)) return line;
       const match = line.match(REF_LINE);
       if (match && refs.has(match[4])) {
         return expand(line, match[1] + '![' + match[3] + '](', match[4], ')' + match[5]);
@@ -173,16 +178,35 @@ const MarkdownEdit = (() => {
       return line;
     }).join('\n');
   }
-  /** @brief 完成した表の行範囲を取得する。
+  /** @brief コードの内容を画像置換対象から除く。未閉鎖コードも保護する。
+   * @param [in] lines ソース行
+   * @return 保護対象の行番号 */
+  function literalBlockLines(lines) {
+    const protectedLines = new Set();
+    for (let i=0;i<lines.length;i++) {
+      const match=lines[i].match(/^([ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)?)(\x60{3,}|~{3,})/);
+      if (!match) continue;
+      const prefix=match[1].replace(/^[ \t]+/,p=>p.replace(/\t/g,'  ')).length;
+      const close=new RegExp('^'+match[2][0]+'{'+match[2].length+',}[ \\t]*$');
+      protectedLines.add(i);
+      for (let j=i+1;j<lines.length;j++) {
+        protectedLines.add(j);
+        i=j;
+        if (lines[j].startsWith(' '.repeat(prefix)) && close.test(lines[j].slice(prefix))) break;
+      }
+    }
+    return protectedLines;
+  }
+  /** @brief 完成した表・特殊ブロックの行範囲を取得する。
    * @param [in] lines ソース行
    * @return 表の範囲 */
   function tableBlocks(lines) {
     const blocks = [];
     for (let i = 0; i < lines.length; i++) {
       try {
-        const table = Tree.readTable(lines,i);
+        const table = Tree.readBlock(lines,i);
         if (table) {
-          blocks.push({start:i,end:table.end}); i = table.end-1;
+          blocks.push({start:i,end:table.end,kind:table.kind}); i = table.end-1;
         }
       } catch {
         // 不完全な表は変換確定時に検証する。
@@ -195,7 +219,7 @@ const MarkdownEdit = (() => {
    * @param [in] cursor カーソル位置
    * @param [in] label 画像参照
    * @return 編集結果 */
-  function insertImage(source, cursor, label) {
+  function insertImage(source, cursor, label, markerOverride = null) {
     const lines = source.split('\n');
     let first = source.slice(0, cursor).split('\n').length - 1;
     const blocks = tableBlocks(lines);
@@ -212,7 +236,7 @@ const MarkdownEdit = (() => {
     }
     const marker = current?.marker ?? '-';
     const nextMarker = current?.body.trim() && /^\d/.test(marker) ? String(Number.parseInt(marker,10)+1)+marker.at(-1) : marker;
-    const prefix = ' '.repeat(current?.depth ?? 0) + nextMarker + ' ';
+    const prefix = ' '.repeat(current?.depth ?? 0) + (markerOverride ?? nextMarker) + ' ';
     const inserted = prefix + label.replace(/\n/g,'\n'+' '.repeat(prefix.length));
     if (!line.trim() || (current && !current.body.trim())) {
       destination = first;
@@ -223,5 +247,5 @@ const MarkdownEdit = (() => {
     const end = lines.slice(0, destination).reduce((sum, value) => sum + value.length + 1, 0) + inserted.length;
     return {source:lines.join('\n'), start:end, end};
   }
-  return {apply, changedRange, compactImages, expandImages, insertImage};
+  return {apply, changedRange, compactImages, expandImages, insertImage, literalBlockLines};
 })();
