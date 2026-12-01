@@ -4,7 +4,7 @@
 <script>
 /** @file @brief ノードの同一DOM要素を直接編集することを実ブラウザで検証する。 */
 'use strict';
-document.getElementById('app').addEventListener('load', () => {
+document.getElementById('app').addEventListener('load', async () => {
   const frame = document.getElementById('app');
   const d = frame.contentDocument, w = frame.contentWindow;
   let checks = 0;
@@ -608,7 +608,19 @@ document.getElementById('app').addEventListener('load', () => {
     frame.style.width='390px'; frame.style.height='844px';
     check(w.getComputedStyle(d.getElementById('markdownWorkspace')).gridTemplateColumns.split(' ').length===1,'Mobile Markdown remains single column');
     d.getElementById('tab-map').click();
-    check(Math.abs(d.getElementById('viewport').clientHeight-w.innerHeight*.53)<=2,'Mobile map height unchanged');
+    check(Math.abs(d.getElementById('viewport').getBoundingClientRect().height-w.innerHeight*.53)<=2,'Mobile map height unchanged');
+    center().click();
+    const canvas = d.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const file = new w.File([blob], 'root-photo.png', {type:'image/png'});
+    await w.insertLocalImage(() => file);
+    const photo = () => d.querySelector('.image-node img[alt="root-photo"]');
+    check(photo(), 'Insert local image under selected document root');
+    d.getElementById('undo').click();
+    check(!photo(), 'Undo root image insertion');
+    d.getElementById('redo').click();
+    check(photo(), 'Redo root image insertion');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

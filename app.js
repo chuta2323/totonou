@@ -97,9 +97,12 @@ function render(redraw = true) {
   if (redraw) {
     linkSource = null;
   }
-  if (selected && selected !== DOCUMENT_ROOT_ID && !Tree.find(doc.roots, selected)) { selected = null; editingNode = false; }
-  $('docTitle').value = doc.title;
   const pos = Tree.find(doc.roots, selected);
+  if (selected && selected !== DOCUMENT_ROOT_ID && !pos) {
+    selected = null;
+    editingNode = false;
+  }
+  $('docTitle').value = doc.title;
   selectedText = selected === DOCUMENT_ROOT_ID ? doc.title : pos?.item.text ?? '';
   $('addChild').disabled = false;
   $('addSibling').disabled = !pos;
@@ -328,8 +331,8 @@ function edit(action, provisional = false, reconcile = true) {
   const previous = snapshot();
   try {
     if (action(Tree.find(doc.roots, selected)) === false) return false;
-    Tree.normalize(doc.roots, false);
     if (reconcile) {
+      Tree.normalize(doc.roots, false);
       Tree.reconcileLinks(previous.doc.roots, doc.roots, previous.doc.title, doc.title);
     }
     Tree.normalize(doc.roots,false);
@@ -801,7 +804,7 @@ function exportData(format) {
   switch (format) {
     case 'opml': return [Tree.toOpml(doc), 'opml', 'text/xml'];
     case 'json': return [Tree.toJson(doc), 'json', 'application/json'];
-    case 'svg': return [Tree.toSvg(doc), 'svg', 'image/svg+xml'];
+    case 'svg': return [Tree.toSvg(doc, layout), 'svg', 'image/svg+xml'];
     case 'markdown': return [Tree.toMarkdown(doc), 'md', 'text/markdown'];
     default: throw Error('出力形式が正しくありません。');
   }
@@ -856,9 +859,7 @@ async function prepareImage(file) {
 async function insertLocalImage(getFile) {
   if (imageBusy || composingNode) return;
   if (view === 'map' && !flush()) return;
-  const original = doc, originalView = view, parentId = selected;
-  const editor = $('markdownText'), source = editor.value;
-  const start = editor.selectionStart, end = editor.selectionEnd;
+  const target = imageTarget();
   imageBusy = true;
   $('addImage').disabled = true;
   closeImageMenu();
@@ -866,22 +867,19 @@ async function insertLocalImage(getFile) {
     const file = await getFile();
     if (!file) throw Error('クリップボードに対応する画像がありません。');
     const label = await prepareImage(file);
-    if (doc !== original || view !== originalView || (view === 'map' && (selected !== parentId || editingNode)) ||
-        (view === 'markdown' && (editor.value !== source || editor.selectionStart !== start || editor.selectionEnd !== end))) {
+    if (!sameImageTarget(target)) {
       throw Error('挿入先が変更されました。画像を貼り付け直してください。');
     }
     if (view === 'markdown') {
       const compact = MarkdownEdit.compactImages(label, imageRefs, Tree.imageInfo);
-      const result = MarkdownEdit.insertImage(source, start, compact.source);
+      const result = MarkdownEdit.insertImage(target.source, target.start, compact.source);
       Tree.parse(MarkdownEdit.expandImages(result.source, compact.refs), 'markdown');
       imageRefs = compact.refs;
       applyMarkdownCommand('image', result);
       notify('');
-    } else if (edit(() => {
-      const parent = parentId ? Tree.find(doc.roots,parentId)?.item : null;
-      if (parentId && !parent) return false;
+    } else if (edit(pos => {
       const item = Tree.node(label, [], 'list');
-      (parent?.children ?? doc.roots).push(item);
+      (pos?.item.children ?? doc.roots).push(item);
       selected = item.id;
     })) {
       revealSelectedNode();
@@ -1360,7 +1358,7 @@ function syncExportFormat() {
   $('downloadExport').disabled = restricted || exportBusy;
   $('downloadExport').textContent = exportBusy ? '生成中…' : '保存';
   $('exportNote').textContent = restricted ? '新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。' : {
-    markdown:'見出しと箇条書き。文書名はファイル名として保存します。',
+    markdown:'見出しと箇条書き。文書名は先頭の見出しとファイル名に使用します。',
     opml:'対応するアウトライナーで再利用できます。',
     json:'タイトルと階層を保持するtotonouの編集用形式です。',
     svg:'マインドマップ全体をベクター画像で保存します。',
@@ -1387,7 +1385,7 @@ async function downloadDocument() {
     if (format === 'png') {
       exportBusy = true;
       syncExportFormat();
-      const svg = Tree.toSvg(doc);
+      const svg = Tree.toSvg(doc, layout);
       blob = await ImageExport.create(svg);
       extension = format;
     } else {
@@ -1454,7 +1452,7 @@ function preparePrintDocument(target) {
     return Array.from(target.querySelectorAll('img')).filter(image=>!image.complete || !image.naturalWidth).map(image=>image.decode());
   }
   // 既存のSVG出力を再利用し、ズームや選択に依存せず全体を印刷する。
-  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc),'image/svg+xml');
+  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc, layout),'image/svg+xml');
   if (parsed.querySelector('parsererror')) throw Error('マップを印刷用に変換できません。');
   const svg = document.importNode(parsed.documentElement,true);
   const size = mapPrintSize(Number(svg.getAttribute('width')),Number(svg.getAttribute('height')));
@@ -1892,8 +1890,9 @@ function syncContext() {
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
-  const targets = item ? Tree.crossLinkTargets(doc.roots, doc.title) : new Set();
-  link.disabled = !item || Boolean(Tree.imageInfo(item.text) || Tree.tableInfo(item.text) || item.block) || !Array.from(targets).some(id=>id!==selected);
+  const changeable = Tree.isTextNode(item);
+  const targets = changeable ? Tree.crossLinkTargets(doc.roots, doc.title) : new Set();
+  link.disabled = targets.size === 0 || (targets.size === 1 && targets.has(selected));
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
   const world = $('mapWorld');
   world.classList.toggle('link-selecting',Boolean(linkSource));
@@ -1903,9 +1902,8 @@ function syncContext() {
     }
   }
   const heading = selected === DOCUMENT_ROOT_ID || Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
-  const changeable = Tree.isTextNode(item);
   const format = selected === DOCUMENT_ROOT_ID ? 'heading' : changeable ? Tree.nodeFormat(item, heading) : null;
-  const canHead = changeable && (heading || Tree.toggleFormat(doc.roots, selected) === 'heading');
+  const canHead = changeable && (heading || targets.has(selected));
   for (const button of document.querySelectorAll('[data-node-format]')) {
     const kind = button.dataset.nodeFormat;
     button.disabled = !changeable || (kind === 'heading' && !canHead);
