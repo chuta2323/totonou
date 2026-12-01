@@ -127,6 +127,22 @@ document.getElementById('app').addEventListener('load', () => {
     check(d.querySelector('.image-node img')?.alt === 'renamed', 'Image reference preserved across mode switch');
     d.getElementById('tab-markdown').click();
     check(source.value.includes('![renamed](totonou-image:1)'), 'Compact after roundtrip');
+    const imageButton = d.getElementById('addImage'), imageMenu = d.getElementById('imageMenu');
+    check(imageButton.parentElement.id === 'toolbar' && !imageButton.hidden, 'Markdown image action');
+    check(!d.getElementById('pasteImage'), 'No redundant image button');
+    imageButton.click();
+    check(!imageMenu.hidden && imageButton.getAttribute('aria-expanded') === 'true', 'Image menu open');
+    check(['cameraImage','photoImage','clipboardImage'].every(id => imageMenu.contains(d.getElementById(id))), 'Three sources');
+    key(d.getElementById('cameraImage'),'Escape');
+    check(imageMenu.hidden && imageButton.getAttribute('aria-expanded') === 'false', 'Escape closes image menu');
+    d.getElementById('tab-map').click();
+    check(imageButton.hidden, 'No global image action in populated Mindmap');
+    d.querySelector('.image-node').click();
+    check(imageButton.parentElement.id === 'contextActions' && !imageButton.hidden, 'Mindmap contextual image action');
+    imageButton.click();
+    check(!imageMenu.hidden, 'Context image menu open');
+    d.getElementById('tab-markdown').click();
+    check(imageMenu.hidden && imageButton.parentElement.id === 'toolbar', 'Mode switch closes menu');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

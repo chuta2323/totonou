@@ -23,6 +23,7 @@ let selectedText = '';
 let mdBase = '';
 let imageRefs = new Map();
 let imageBusy = false;
+let imagePickerTarget = null;
 const PREVIEW_DELAY_MS = 180;
 let markdownHeightFrame = null;
 let previewTimer = null;
@@ -575,7 +576,8 @@ async function insertLocalImage(getFile) {
   const editor = $('markdownText'), source = editor.value;
   const start = editor.selectionStart, end = editor.selectionEnd;
   imageBusy = true;
-  $('addImage').disabled = true; $('pasteImage').disabled = true;
+  $('addImage').disabled = true;
+  closeImageMenu();
   try {
     const file = await getFile();
     if (!file) throw Error('クリップボードに対応する画像がありません。');
@@ -604,30 +606,126 @@ async function insertLocalImage(getFile) {
     notify(error.message || '画像を読み込めません。', true);
   } finally {
     imageBusy = false;
-    $('addImage').disabled = false; $('pasteImage').disabled = false;
+    $('addImage').disabled = false;
     $('imageInput').value = '';
   }
 }
+/** @brief 画像メニューを閉じる。
+ * @param [in] restoreFocus トリガーへフォーカスを戻すか */
+function closeImageMenu(restoreFocus = false) {
+  const menu = $('imageMenu');
+  if (menu.hidden) return;
+  menu.hidden = true;
+  const button = $('addImage');
+  button.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && !button.hidden && !button.disabled) {
+    button.focus({preventScroll:true});
+  }
+}
+/** @brief 現在のモードに応じて単一の画像ボタンを配置する。 */
+function syncImageAction() {
+  closeImageMenu();
+  const button = $('addImage');
+  const inContext = view === 'map' && Boolean(selectedElement);
+  const parent = inContext ? $('contextActions') : $('toolbar');
+  const before = inContext ? $('moveHandle') : $('undo');
+  if (button.parentElement !== parent) {
+    parent.insertBefore(button, before);
+  }
+  button.hidden = view === 'map' && !inContext && doc.roots.length !== 0;
+  button.disabled = imageBusy;
+}
+/** @brief 画像メニューをトリガーの近くかつ表示領域内に配置する。 */
+function positionImageMenu() {
+  const menu = $('imageMenu'), button = $('addImage');
+  if (menu.hidden) return;
+  if (button.hidden || (view === 'map' && selectedElement && ($('contextPanel').hidden || $('contextPanel').style.visibility === 'hidden'))) {
+    closeImageMenu();
+    return;
+  }
+  const rect = button.getBoundingClientRect(), visual = window.visualViewport;
+  const left = (visual?.offsetLeft ?? 0) + 8, top = (visual?.offsetTop ?? 0) + 8;
+  const right = left - 16 + (visual?.width ?? innerWidth), bottom = top - 16 + (visual?.height ?? innerHeight);
+  if (rect.bottom < top || rect.top > bottom || rect.right < left || rect.left > right) {
+    closeImageMenu();
+    return;
+  }
+  const width = menu.offsetWidth, height = menu.offsetHeight;
+  const y = rect.bottom + 6 + height <= bottom ? rect.bottom + 6 : rect.top - height - 6;
+  menu.style.left = Math.max(left, Math.min(right - width, rect.left + (rect.width - width) / 2)) + 'px';
+  menu.style.top = Math.max(top, Math.min(bottom - height, y)) + 'px';
+}
+/** @brief 現在の画像挿入先を記録する。
+ * @return ドキュメントと選択位置 */
+function imageTarget() {
+  const editor = $('markdownText');
+  return {doc, view, selected, source:editor.value, start:editor.selectionStart, end:editor.selectionEnd};
+}
+/** @brief 画像選択中に挿入先が変更されていないか判定する。
+ * @param [in] target 選択開始時の挿入先
+ * @retval true 同じ挿入先
+ * @retval false 変更された */
+function sameImageTarget(target) {
+  if (!target || target.doc !== doc || target.view !== view) return false;
+  if (view === 'map') return selected === target.selected && !editingNode;
+  const editor = $('markdownText');
+  return editor.value === target.source && editor.selectionStart === target.start && editor.selectionEnd === target.end;
+}
+/** @brief 写真選択または端末のカメラを起動する。
+ * @param [in] camera カメラ撮影を要求するか */
+function chooseImage(camera) {
+  if (imageBusy || (view === 'map' && !flush())) return;
+  closeImageMenu();
+  imagePickerTarget = imageTarget();
+  const input = $('imageInput');
+  input.value = '';
+  if (camera) {
+    input.setAttribute('capture', 'environment');
+  } else {
+    input.removeAttribute('capture');
+  }
+  input.click();
+}
 $('addImage').onclick = () => {
   if (imageBusy || (view === 'map' && !flush())) return;
-  $('imageInput').value = '';
-  $('imageInput').click();
+  const menu = $('imageMenu');
+  if (!menu.hidden) {
+    closeImageMenu(true);
+    return;
+  }
+  menu.hidden = false;
+  $('addImage').setAttribute('aria-expanded', 'true');
+  positionImageMenu();
+  if (!menu.hidden) {
+    $('cameraImage').focus({preventScroll:true});
+  }
 };
+$('cameraImage').onclick = () => chooseImage(true);
+$('photoImage').onclick = () => chooseImage(false);
+$('imageInput').addEventListener('cancel', () => { imagePickerTarget = null; });
 $('imageInput').onchange = () => {
-  const file = $('imageInput').files[0];
-  if (file) {
-    insertLocalImage(() => file);
+  const input = $('imageInput'), file = input.files[0], target = imagePickerTarget;
+  imagePickerTarget = null;
+  if (!file) return;
+  if (!sameImageTarget(target)) {
+    input.value = '';
+    notify('挿入先が変更されました。画像を選び直してください。', true);
+    return;
   }
+  insertLocalImage(() => file);
 };
-$('pasteImage').onclick = () => insertLocalImage(async () => {
-  if (!navigator.clipboard?.read) throw Error('このブラウザでは画像の直接読取に対応していません。Ctrl / Cmd + V またはファイル選択を使用してください。');
-  const items = await navigator.clipboard.read();
-  for (const item of items) {
-    const type = ['image/png','image/jpeg','image/webp'].find(value => item.types.includes(value));
-    if (type) return item.getType(type);
-  }
-  return null;
-});
+$('clipboardImage').onclick = () => {
+  closeImageMenu();
+  return insertLocalImage(async () => {
+    if (!navigator.clipboard?.read) throw Error('このブラウザでは画像の直接読取に対応していません。Ctrl / Cmd + V または写真選択を使用してください。');
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = ['image/png','image/jpeg','image/webp'].find(value => item.types.includes(value));
+      if (type) return item.getType(type);
+    }
+    return null;
+  });
+};
 /** @brief 編集欄またはマップに実画像を貼り付ける。通常の文字貼り付けは維持する。
  * @param [in] event クリップボードイベント */
 function handleImagePaste(event) {
@@ -904,6 +1002,7 @@ function syncContext() {
   toggle.title = toggle.disabled ? '親子関係を維持できないため見出しに変更できません' : heading ? '箇条書きに変更' : '見出しに変更';
   $('applyNode').hidden = !editingNode || !touch;
   document.body.classList.toggle('context-open', visible);
+  syncImageAction();
   if (visible) { positionContext(); }
 }
 /** @brief PCでは選択項目の近く、タッチ端末では画面下部へ操作パネルを配置する。 */
@@ -992,16 +1091,28 @@ for (const id of ['viewport']) {
 }
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #emptyAdd, #imageMenu, #addImage')) return;
   flush();
+});
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('#imageMenu, #addImage')) {
+    closeImageMenu();
+  }
 });
 window.addEventListener('scroll', positionContext, true);
 window.addEventListener('resize', positionContext);
 window.visualViewport?.addEventListener('resize', positionContext);
 window.visualViewport?.addEventListener('scroll', positionContext);
+window.addEventListener('scroll', positionImageMenu, true);
+window.addEventListener('resize', positionImageMenu);
+window.visualViewport?.addEventListener('resize', positionImageMenu);
+window.visualViewport?.addEventListener('scroll', positionImageMenu);
 for (const id of ['zoomIn', 'zoomOut', 'fit']) { $(id).addEventListener('click', () => requestAnimationFrame(positionContext)); }
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || composingNode || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')) return;
+  if (event.key === 'Escape' && !$('imageMenu').hidden) {
+    event.preventDefault(); closeImageMenu(true); return;
+  }
   const target = event.target;
   const textInput = target?.isContentEditable || target?.matches?.('input, textarea, select');
   if (!textInput && (event.ctrlKey || event.metaKey) && !event.altKey) {
