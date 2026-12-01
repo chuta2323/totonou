@@ -599,6 +599,16 @@ document.getElementById('app').addEventListener('load', () => {
     d.getElementById('printExport').click();
     check(printCalls===2 && !d.body.classList.contains('print-document'),'Mindmap print and cleanup');
     w.print=originalPrint;
+    frame.style.width='1920px'; frame.style.height='1440px';
+    const wideMain=d.querySelector('main.wrap');
+    check(wideMain.clientWidth>1500 && wideMain.clientWidth>=d.documentElement.clientWidth-2,'Wide desktop uses full width');
+    check(d.getElementById('viewport').clientHeight>760,'Mindmap uses available desktop height');
+    d.getElementById('tab-markdown').click();
+    check(d.getElementById('markdownWorkspace').clientWidth>1500 && d.getElementById('markdownWorkspace').clientHeight>760,'Markdown fills desktop workspace');
+    frame.style.width='390px'; frame.style.height='844px';
+    check(w.getComputedStyle(d.getElementById('markdownWorkspace')).gridTemplateColumns.split(' ').length===1,'Mobile Markdown remains single column');
+    d.getElementById('tab-map').click();
+    check(Math.abs(d.getElementById('viewport').clientHeight-w.innerHeight*.53)<=2,'Mobile map height unchanged');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
