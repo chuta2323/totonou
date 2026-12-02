@@ -124,6 +124,22 @@ function render(redraw = true) {
     lastTap = null;
     contentKey = Tree.toJson(doc);
     selectedElement = null;
+    if (collapsedNodes.size) {
+      const valid = new Set(doc.roots.length ? [DOCUMENT_ROOT_ID] : []);
+      const stack = [...doc.roots];
+      while (stack.length) {
+        const item = stack.pop();
+        if (item.children.length) {
+          valid.add(item.id);
+          stack.push(...item.children);
+        }
+      }
+      for (const id of collapsedNodes) {
+        if (!valid.has(id)) {
+          collapsedNodes.delete(id);
+        }
+      }
+    }
     if (view === 'map') {
       Tree.expandAncestors(doc.roots,selected,collapsedNodes);
       renderMap();
@@ -781,7 +797,7 @@ function renderMap() {
     }
     if (n.note) {
       const mark = document.createElement('button');
-      mark.type = 'button'; mark.className = 'note-mark';
+      mark.type = 'button'; mark.className = 'note-mark'; mark.dataset.noteNodeId = id;
       const noteIcon = document.createElementNS(svg.namespaceURI,'svg');
       noteIcon.setAttribute('viewBox','0 0 24 24'); noteIcon.setAttribute('width','20'); noteIcon.setAttribute('height','20'); noteIcon.setAttribute('aria-hidden','true');
       const notePath = document.createElementNS(svg.namespaceURI,'path');
@@ -789,7 +805,7 @@ function renderMap() {
       notePath.setAttribute('fill','none'); notePath.setAttribute('stroke','currentColor'); notePath.setAttribute('stroke-width','1.7'); notePath.setAttribute('stroke-linejoin','round');
       noteIcon.append(notePath); mark.append(noteIcon);
       mark.title = '注釈を表示・編集'; mark.setAttribute('aria-label', '注釈を表示・編集');
-      Object.assign(mark.style, {left:(n.x+n.w-10)+'px', top:(n.y-10)+'px'});
+      Object.assign(mark.style, {left:(n.x+n.w-10)+'px', top:(n.y-(n.childCount ? 20 : 10))+'px'});
       mark.addEventListener('pointerdown', event => event.stopPropagation());
       mark.addEventListener('keydown', event => event.stopPropagation());
       mark.addEventListener('click', event => {
@@ -880,7 +896,7 @@ function exportData(format) {
   switch (format) {
     case 'opml': return [Tree.toOpml(doc), 'opml', 'text/xml'];
     case 'json': return [Tree.toJson(doc), 'json', 'application/json'];
-    case 'svg': return [Tree.toSvg(doc), 'svg', 'image/svg+xml'];
+    case 'svg': return [Tree.toSvg(doc,collapsedNodes.size ? undefined : layout), 'svg', 'image/svg+xml'];
     case 'markdown': return [Tree.toMarkdown(doc), 'md', 'text/markdown'];
     default: throw Error('出力形式が正しくありません。');
   }
@@ -1467,7 +1483,7 @@ async function downloadDocument() {
     if (format === 'png') {
       exportBusy = true;
       syncExportFormat();
-      const svg = Tree.toSvg(doc);
+      const svg = Tree.toSvg(doc,collapsedNodes.size ? undefined : layout);
       blob = await ImageExport.create(svg);
       extension = format;
     } else {
@@ -1534,7 +1550,7 @@ function preparePrintDocument(target) {
     return Array.from(target.querySelectorAll('img')).filter(image=>!image.complete || !image.naturalWidth).map(image=>image.decode());
   }
   // 既存のSVG出力を再利用し、ズームや選択に依存せず全体を印刷する。
-  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc),'image/svg+xml');
+  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc,collapsedNodes.size ? undefined : layout),'image/svg+xml');
   if (parsed.querySelector('parsererror')) throw Error('マップを印刷用に変換できません。');
   const svg = document.importNode(parsed.documentElement,true);
   const size = mapPrintSize(Number(svg.getAttribute('width')),Number(svg.getAttribute('height')));
@@ -1587,9 +1603,15 @@ document.addEventListener('pointerdown',()=>{
 document.addEventListener('keydown',()=>{
   if (printingDocument || printBusy) resetPrintDocument();
 });
+/** @brief 未保存の文書または未確定ダイアログがあるか判定する。
+ * @retval true 保護すべき入力あり
+ * @retval false 保護すべき入力なし */
+function hasUnprotectedInput() {
+  return dirty() || ['noteDialog','tableDialog','blockDialog','importDialog'].some(id=>$(id).open);
+}
 window.addEventListener('beforeunload', event => {
   const recovered = persistRecovery();
-  if (!recovered && (dirty() || ['noteDialog','tableDialog','blockDialog'].some(id=>$(id).open))) {
+  if ((!recovered && hasUnprotectedInput()) || $('importDialog').open) {
     event.preventDefault(); event.returnValue = '';
   }
 });
