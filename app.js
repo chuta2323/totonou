@@ -2416,6 +2416,14 @@ function applyRecovery(restored) {
   $('docTitle').value = state.title;
   refreshStatus();
 }
+/** @brief 確認画面を閉じたりブラウザが表示を抑止したりしても、前回の作業を保持する。
+ * @param [in] title 復元する文書名
+ * @retval true 前回の作業を復元する
+ * @retval false 明示的に破棄して新規作成する */
+function shouldRestoreDocument(title) {
+  if (confirm('前回の作業「'+title+'」を復元しますか？')) return true;
+  return !confirm('前回の復元データを破棄して新規作成しますか？\nキャンセルすると前回の作業を復元します。');
+}
 /** @brief アプリ起動時に前回作業を読み込む。 */
 function initializeRecovery() {
   if (new URLSearchParams(location.search).has('no-recovery')) {
@@ -2436,7 +2444,7 @@ function initializeRecovery() {
         if (store.write(null)!=='saved') throw Error('復元データを破棄できません。');
       }
       if (restored) {
-        if (confirm('前回の作業「'+restored.doc.title+'」を復元しますか？\nキャンセルすると前回の復元データを破棄します。')) {
+        if (shouldRestoreDocument(restored.doc.title)) {
           applyRecovery(restored);
         } else if (store.write(null)!=='saved') {
           throw Error('復元データを破棄できません。');

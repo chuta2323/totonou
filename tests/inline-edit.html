@@ -674,6 +674,16 @@ document.getElementById('app').addEventListener('load', async () => {
     const markdownDraftRecord=w.captureRecovery(), expectedDraft=source.value;
     w.applyRecovery(w.eval('Recovery.decode('+JSON.stringify(markdownDraftRecord)+')'));
     check(source.value===expectedDraft && source.selectionStart===expectedDraft.length,'Restore uncommitted Markdown and cursor');
+    const originalConfirmRecovery = w.confirm;
+    try {
+      w.confirm = () => false;
+      check(w.shouldRestoreDocument('前回'), 'Dismissed prompts preserve recovery');
+      const choices = [false, true];
+      w.confirm = () => choices.shift();
+      check(!w.shouldRestoreDocument('前回'), 'Explicit discard starts a new document');
+    } finally {
+      w.confirm = originalConfirmRecovery;
+    }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
