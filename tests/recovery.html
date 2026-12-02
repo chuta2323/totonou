@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>Recovery tests</title><pre id="result">Running…</pre>
+<script src="../tree.js"></script><script src="../recovery.js"></script><script>
+/** @file @brief 自動復元のデータ保持と競合防止を検証する。 */
+'use strict';
+let checks=0;
+/** @brief 検証条件を確認する。
+ * @param [in] condition 条件
+ * @param [in] message エラー内容 */
+function check(condition,message) {
+  if (!condition) throw Error(message);
+  checks++;
+}
+try {
+  const doc=Tree.parse('# 文書\n- 親\n  - 子[^n]\n\n[^n]: 注釈\n','markdown');
+  const child=doc.roots[0].children[0];
+  const path=Recovery.pathFor(doc.roots,child.id);
+  check(JSON.stringify(path)==='[0,0]','Node path');
+  const state={version:1,document:JSON.parse(Tree.toJson(doc)),view:'map',path,title:'文書',exported:false,node:'未確定'};
+  const raw=JSON.stringify(state);
+  const restored=Recovery.decode(raw);
+  check(Tree.find(restored.doc.roots,restored.selected).item.note==='注釈','Restored node and note');
+  check(restored.state.node==='未確定','Uncommitted node draft');
+  check(Recovery.idFor(restored.doc.roots,[])===Tree.DOCUMENT_ROOT_ID,'Center path');
+  const draft={...state,view:'markdown',path:null,markdown:'- 未完成 [',refs:[],cursor:[1,3]}; delete draft.node;
+  check(Recovery.decode(JSON.stringify(draft)).state.markdown===draft.markdown,'Invalid Markdown draft retained');
+  const previous={title:'前回',roots:[Tree.node('既存')]};
+  const addition={...state,previous:{document:JSON.parse(Tree.toJson(previous)),path:[0]}};
+  check(Recovery.decode(JSON.stringify(addition)).previous.doc.title==='前回','Provisional history');
+  const records=new Map();
+  let quota=false;
+  const storage={getItem:key=>records.get(key)??null,setItem:(key,value)=>{if(quota)throw Error('quota');records.set(key,value);},removeItem:key=>records.delete(key)};
+  const first=Recovery.open(storage,'app'), second=Recovery.open(storage,'app');
+  check(first.write(raw)==='saved','Save');
+  check(second.write('other')==='conflict','Concurrent tab conflict');
+  check(storage.getItem('app')===raw,'No conflict overwrite');
+  quota=true;
+  check(first.write('new')==='failed' && storage.getItem('app')===raw,'Quota preserves old snapshot');
+  quota=false;
+  check(first.write('new')==='saved','Retry after quota');
+  const third=Recovery.open(storage,'app'); third.external('changed');
+  check(third.write(null)==='conflict','External conflict');
+  check(first.write(null)==='saved' && storage.getItem('app')===null,'Explicit clear');
+  let rejected=false;
+  try{Recovery.decode(JSON.stringify({...state,path:[100]}));}catch{rejected=true;}
+  check(rejected,'Invalid path rejected');
+  document.getElementById('result').textContent='PASS — '+checks+' checks';
+} catch(error) {
+  document.getElementById('result').textContent='FAIL — '+error.message;
+  throw error;
+}
+</script></html>

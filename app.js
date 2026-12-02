@@ -57,6 +57,8 @@ let nodeDrag = null;
 let viewportDrag = null;
 let suppressDragClick = false;
 let linkSource = null;
+let recoveryStore = null, recoveryTimer = null;
+const RECOVERY_DELAY_MS = 500;
 /** @brief 現在のドキュメントを複製する。
  * @return 履歴用データ */
 function snapshot() { return {doc: structuredClone(doc), selected, weight: contentKey.length}; }
@@ -150,6 +152,7 @@ function refreshStatus() {
   $('status').textContent = changed ? '未保存' : '変更なし';
   $('undo').disabled = !past.length && !pending();
   $('redo').disabled = !future.length;
+  scheduleRecovery();
 }
 /** @brief 編集中の本文が空欄か判定する。
  * @param [in] label 編集中の本文
@@ -1153,6 +1156,7 @@ function openTableEditor(existing = false) {
   $('tableError').textContent = '';
   renderTableEditor();
   $('tableDialog').showModal();
+  scheduleRecovery();
 }
 /** @brief 行列数を変更する。縮小したセルの内容は確定まで保持する。 */
 function resizeTableEditor() {
@@ -1162,6 +1166,7 @@ function resizeTableEditor() {
     tableDraft.rows = rows; tableDraft.cols = cols;
   }
   renderTableEditor();
+  scheduleRecovery();
 }
 /** @brief 表を検証し現在の階層へ反映する。 */
 function saveTableEditor() {
@@ -1232,6 +1237,7 @@ function openBlockEditor(existing = false) {
   $('blockBody').value = block?.body ?? '';
   $('blockError').textContent = '';
   $('blockDialog').showModal();
+  scheduleRecovery();
 }
 /** @brief コードまたは既存ブロックを検証して反映する。 */
 function saveBlockEditor() {
@@ -1535,7 +1541,12 @@ document.addEventListener('pointerdown',()=>{
 document.addEventListener('keydown',()=>{
   if (printingDocument || printBusy) resetPrintDocument();
 });
-window.addEventListener('beforeunload', event => { if (dirty() || ($('noteDialog').open && $('noteText').value !== (noteDraft === DOCUMENT_ROOT_ID ? doc.note ?? '' : Tree.find(doc.roots, noteDraft)?.item.note ?? ''))) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => {
+  const recovered = persistRecovery();
+  if (!recovered && (dirty() || ['noteDialog','tableDialog','blockDialog'].some(id=>$(id).open))) {
+    event.preventDefault(); event.returnValue = '';
+  }
+});
 /** @brief Markdownソースに箇条書き操作を適用する。
  * @param [in] command 編集コマンド
  * @param [in] result 計算済みの編集結果（省略時は計算する） */
@@ -1957,6 +1968,7 @@ function openNoteEditor(id) {
   $('noteText').value = item.note ?? '';
   $('noteError').textContent = '';
   $('noteDialog').showModal();
+  scheduleRecovery();
 }
 $('editNote').onclick = () => openNoteEditor(selected);
 $('saveNote').onclick = () => {
@@ -2231,4 +2243,160 @@ document.addEventListener('keydown', event => {
     clearSelection();
   }
 });
+/** @brief 現在の文書と未確定入力を、UIを変更せず復元用に記録する。
+ * @return 保存文字列または空文書の場合はnull */
+function captureRecovery() {
+  const unfinished = pendingAddition && (!editingLabel || emptyNodeInput(editingLabel.textContent));
+  const model = unfinished ? pendingAddition.doc : doc;
+  const modelSelection = unfinished ? pendingAddition.selected : selected;
+  const currentKey = unfinished ? Tree.toJson(model) : contentKey;
+  const state = {version:1,document:JSON.parse(currentKey),view,path:Recovery.pathFor(model.roots,modelSelection),title:$('docTitle').value,exported:currentKey===saved};
+  if (editingLabel && !unfinished && (pendingAddition || editingLabel.textContent !== (editingTask?.body ?? selectedText))) {
+    state.node = editingLabel.textContent;
+    if (pendingAddition) {
+      state.previous = {document:JSON.parse(Tree.toJson(pendingAddition.doc)),path:Recovery.pathFor(pendingAddition.doc.roots,pendingAddition.selected)};
+    }
+  }
+  if (view === 'markdown') {
+    const editor = $('markdownText');
+    if (editor.value !== mdBase) {
+      state.markdown = editor.value; state.refs = Array.from(imageRefs);
+    }
+    state.cursor = [editor.selectionStart,editor.selectionEnd];
+  }
+  if ($('noteDialog').open && noteDraft === selected) {
+    state.dialog = {kind:'note',text:$('noteText').value};
+  } else if ($('tableDialog').open && tableDraft) {
+    state.dialog = {kind:'table',existing:Boolean(tableDraft.editId),rows:tableDraft.rows,cols:tableDraft.cols,cells:tableDraft.cells};
+  } else if ($('blockDialog').open && blockDraft) {
+    state.dialog = {kind:'block',existing:Boolean(blockDraft.editId),language:$('blockLanguage').value,body:$('blockBody').value};
+  }
+  if (model.title === '無題' && !model.roots.length && !model.note && state.title===model.title && state.node===undefined && state.markdown===undefined && !state.dialog) return null;
+  return JSON.stringify(state);
+}
+/** @brief 自動復元の状態を表示する。
+ * @param [in] result 保存結果 */
+function showRecoveryStatus(result) {
+  const status = $('recoveryStatus');
+  status.textContent = {saved:'この端末に自動保存',pending:'自動保存待ち',conflict:'別タブで変更：自動保存停止（JSONで保存してください）',failed:'自動保存できません（JSONで保存してください）',disabled:'自動保存なし'}[result];
+  status.classList.toggle('error-text',result==='failed'||result==='conflict');
+}
+/** @brief 短時間に発生した変更の保存をまとめる。 */
+function scheduleRecovery() {
+  if (!recoveryStore) return;
+  if (recoveryTimer !== null) {
+    clearTimeout(recoveryTimer);
+  }
+  showRecoveryStatus('pending');
+  recoveryTimer = setTimeout(persistRecovery,RECOVERY_DELAY_MS);
+}
+/** @brief 変更を端末内に保存する。
+ * @retval true 保存できた
+ * @retval false 保存不可 */
+function persistRecovery() {
+  if (recoveryTimer !== null) {
+    clearTimeout(recoveryTimer); recoveryTimer = null;
+  }
+  if (!recoveryStore) return false;
+  let result;
+  try {
+    result = recoveryStore.write(captureRecovery());
+  } catch {
+    result = 'failed';
+  }
+  showRecoveryStatus(result);
+  return result === 'saved';
+}
+/** @brief 検証済みの文書と入力状態を復元する。
+ * @param [in] restored 検証済み復元データ */
+function applyRecovery(restored) {
+  const {state} = restored;
+  doc = restored.doc; selected = restored.selected; view = state.view;
+  contentKey = Tree.toJson(doc); saved = state.exported ? contentKey : '';
+  past = []; future = []; pendingAddition = restored.previous; editingNode = state.node !== undefined;
+  render();
+  if (view === 'map') {
+    centerMap();
+    if (editingLabel && state.node !== undefined) {
+      editingLabel.textContent = state.node;
+    }
+    selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
+  } else {
+    const editor = $('markdownText');
+    if (state.markdown !== undefined) {
+      imageRefs = new Map(state.refs);
+      editor.value = state.markdown;
+      editor.oninput();
+    }
+    if (state.cursor) {
+      editor.setSelectionRange(...state.cursor);
+    }
+  }
+  if (state.dialog?.kind === 'note') {
+    openNoteEditor(selected);
+    $('noteText').value = state.dialog.text;
+  } else if (state.dialog?.kind === 'table') {
+    openTableEditor(state.dialog.existing);
+    if (!tableDraft || !$('tableDialog').open) throw Error('表を復元できません。');
+    tableDraft.rows = state.dialog.rows; tableDraft.cols = state.dialog.cols; tableDraft.cells = state.dialog.cells;
+    renderTableEditor();
+  } else if (state.dialog?.kind === 'block') {
+    openBlockEditor(state.dialog.existing);
+    if (!$('blockDialog').open) throw Error('ブロックを復元できません。');
+    $('blockLanguage').value = state.dialog.language; $('blockBody').value = state.dialog.body;
+  }
+  $('docTitle').value = state.title;
+  refreshStatus();
+}
+/** @brief アプリ起動時に前回作業を読み込む。 */
+function initializeRecovery() {
+  if (new URLSearchParams(location.search).has('no-recovery')) {
+    showRecoveryStatus('disabled');
+    return;
+  }
+  const key = 'totonou:recovery:'+new URL('./',location.href).pathname;
+  let store;
+  try {
+    store = Recovery.open(window.localStorage,key);
+    const raw = store.read();
+    if (raw !== null) {
+      let restored;
+      try {
+        restored = Recovery.decode(raw);
+      } catch (error) {
+        if (!confirm('前回の作業を復元できません。復元データを破棄して新規作成しますか？\n'+error.message)) throw error;
+        if (store.write(null)!=='saved') throw Error('復元データを破棄できません。');
+      }
+      if (restored) {
+        if (confirm('前回の作業「'+restored.doc.title+'」を復元しますか？\nキャンセルすると前回の復元データを破棄します。')) {
+          applyRecovery(restored);
+        } else if (store.write(null)!=='saved') {
+          throw Error('復元データを破棄できません。');
+        }
+      }
+    }
+    recoveryStore = store;
+    window.addEventListener('storage',event=>{
+      if (event.key===key || event.key===null) {
+        store.external(event.key===null ? null : event.newValue);
+        persistRecovery();
+      }
+    });
+    persistRecovery();
+  } catch (error) {
+    showRecoveryStatus('failed');
+    notify('自動復元を開始できませんでした。JSONで保存してください。'+error.message,true);
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if (document.visibilityState==='hidden') {
+    persistRecovery();
+  }
+});
+window.addEventListener('pagehide',persistRecovery);
+for (const id of ['noteDialog','tableDialog','blockDialog']) {
+  $(id).addEventListener('input',scheduleRecovery);
+  $(id).addEventListener('close',scheduleRecovery);
+}
 render(); centerMap();
+initializeRecovery();
