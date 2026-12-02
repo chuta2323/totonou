@@ -221,7 +221,7 @@ function flush() {
     }
   }
   let roots = null;
-  let markdownSource;
+  let markdownSource, markdownNote;
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
     try {
       const source = MarkdownEdit.expandImages($('markdownText').value, imageRefs);
@@ -232,7 +232,8 @@ function flush() {
       if (parsed.title !== doc.title) {
         title = parsed.title;
       }
-      if (firstLine.startsWith('# ') && (firstLine.slice(2).trim() || '無題') === parsed.title && body === (doc.markdownSource ?? Tree.toText(doc.roots, true))) {
+      markdownNote = parsed.note;
+      if (!Tree.hasNotes(doc) && !Tree.hasNotes(parsed) && firstLine.startsWith('# ') && (firstLine.slice(2).trim() || '無題') === parsed.title && body === (doc.markdownSource ?? Tree.toText(doc.roots, true))) {
         roots = structuredClone(doc.roots);
         Tree.reconcileLinks(doc.roots, roots, doc.title, title);
         markdownSource = Tree.rootsKey(roots) === Tree.rootsKey(doc.roots) ? doc.markdownSource : undefined;
@@ -297,6 +298,11 @@ function flush() {
     doc.title = title;
     if (roots) {
       doc.roots = roots;
+      if (markdownNote) {
+        doc.note = markdownNote;
+      } else {
+        delete doc.note;
+      }
       if (markdownSource === undefined) {
         delete doc.markdownSource;
       } else {
@@ -745,6 +751,19 @@ function renderMap() {
     }
     bindNodeInteraction(el, id);
     fragment.append(el);
+    if (n.note) {
+      const mark = document.createElement('button');
+      mark.type = 'button'; mark.className = 'note-mark'; mark.textContent = '≡';
+      mark.title = '注釈を表示・編集'; mark.setAttribute('aria-label', '注釈を表示・編集');
+      Object.assign(mark.style, {left:(n.x+n.w-10)+'px', top:(n.y-10)+'px'});
+      mark.addEventListener('pointerdown', event => event.stopPropagation());
+      mark.addEventListener('keydown', event => event.stopPropagation());
+      mark.addEventListener('click', event => {
+        event.stopPropagation();
+        openNoteEditor(id);
+      });
+      fragment.append(mark);
+    }
   }
   world.replaceChildren(fragment);
   applyZoom();
@@ -1337,7 +1356,7 @@ $('fileInput').onchange = async () => {
   }
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
-$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
+$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
   const select = $('exportFormat');
@@ -1351,7 +1370,7 @@ $('exportBtn').onclick = () => {
 /** @brief 出力形式に応じて利用できる操作を設定する。 */
 function syncExportFormat() {
   const format = $('exportFormat').value;
-  const restricted = !EXPORT_FORMATS[view].includes(format) || (format === 'opml' && doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); }));
+  const restricted = !EXPORT_FORMATS[view].includes(format) || (format === 'opml' && (Tree.hasNotes(doc) || doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); })));
   $('exportFormat').disabled = exportBusy;
   $('copyExport').hidden = format === 'png';
   $('copyExport').disabled = restricted || exportBusy;
@@ -1363,7 +1382,7 @@ function syncExportFormat() {
     json:'タイトルと階層を保持するtotonouの編集用形式です。',
     svg:'マインドマップ全体をベクター画像で保存します。',
     png:'マインドマップ全体をPNG画像で保存します。大きなマップは自動縮小します。'
-  }[format] + (VISUAL_EXPORTS.has(format) ? ' 再編集用にはMarkdownまたはJSONを保存してください。' : '');
+  }[format] + (VISUAL_EXPORTS.has(format) ? ' 注釈本文は画像に表示されません。再編集用にはMarkdownまたはJSONを保存してください。' : '');
 }
 $('exportFormat').onchange = syncExportFormat;
 $('copyExport').onclick = () => {
@@ -1505,7 +1524,7 @@ document.addEventListener('pointerdown',()=>{
 document.addEventListener('keydown',()=>{
   if (printingDocument || printBusy) resetPrintDocument();
 });
-window.addEventListener('beforeunload', event => { if (dirty()) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => { if (dirty() || ($('noteDialog').open && $('noteText').value !== (noteDraft === DOCUMENT_ROOT_ID ? doc.note ?? '' : Tree.find(doc.roots, noteDraft)?.item.note ?? ''))) { event.preventDefault(); event.returnValue = ''; } });
 /** @brief Markdownソースに箇条書き操作を適用する。
  * @param [in] command 編集コマンド
  * @param [in] result 計算済みの編集結果（省略時は計算する） */
@@ -1891,6 +1910,8 @@ function syncContext() {
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
   const changeable = Tree.isTextNode(item);
+  $('editNote').disabled = !changeable && selected !== DOCUMENT_ROOT_ID;
+  $('editNote').setAttribute('aria-pressed', String(Boolean(selected === DOCUMENT_ROOT_ID ? doc.note : item?.note)));
   const targets = changeable ? Tree.crossLinkTargets(doc.roots, doc.title) : new Set();
   link.disabled = targets.size === 0 || (targets.size === 1 && targets.has(selected));
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
@@ -1914,6 +1935,43 @@ function syncContext() {
   syncImageAction();
   if (visible) { positionContext(); }
 }
+let noteDraft = null;
+/** @brief 指定ノードの注釈を編集する。
+ * @param [in] id ノードID */
+function openNoteEditor(id) {
+  if (view !== 'map' || linkSource || !id || !flush() || !selectNode(id)) return;
+  const item = id === DOCUMENT_ROOT_ID ? doc : Tree.find(doc.roots, id)?.item;
+  if (id !== DOCUMENT_ROOT_ID && !Tree.isTextNode(item)) return;
+  noteDraft = id;
+  $('noteText').value = item.note ?? '';
+  $('noteError').textContent = '';
+  $('noteDialog').showModal();
+}
+$('editNote').onclick = () => openNoteEditor(selected);
+$('saveNote').onclick = () => {
+  if (!noteDraft || noteDraft !== selected) return;
+  try {
+    const note = Tree.normalizeNote($('noteText').value);
+    const item = noteDraft === DOCUMENT_ROOT_ID ? doc : Tree.find(doc.roots, noteDraft)?.item;
+    if (!item) throw Error('注釈の対象がありません。');
+    if (note !== (item.note ?? '') && !edit(pos => {
+      const target = noteDraft === DOCUMENT_ROOT_ID ? doc : pos?.item;
+      if (!target) return false;
+      if (note) {
+        target.note = note;
+      } else {
+        delete target.note;
+      }
+    })) {
+      throw Error('注釈を保存できません。入力内容を確認してください。');
+    }
+    $('noteDialog').close();
+    focusSelectedNode();
+  } catch (error) {
+    $('noteError').textContent = error.message;
+  }
+};
+$('noteDialog').addEventListener('close', () => { noteDraft = null; });
 /** @brief PCでは選択項目の近く、タッチ端末では画面下部へ操作パネルを配置する。 */
 function positionContext() {
   const panel = $('contextPanel');

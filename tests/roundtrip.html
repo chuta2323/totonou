@@ -195,6 +195,24 @@ function run() {
     if (names.join(',') !== '同名,同名-1,同名-2,同名-3,同名-1-1') throw Error('Heading suffix collision');
     if (Tree.toSvg(collisionDoc, Tree.layout(collisionDoc)) !== Tree.toSvg(collisionDoc)) throw Error('Cached layout SVG mismatch');
     tests += 2;
+    const annotated = Tree.parse('# 文書 [^root]\n## 見出し[^head]\n- [x] 項目 [^item]\n  - 子\n\n[^root]: 中心\n[^head]: 1行目\n    2行目\n    \n    4行目\n[^item]: <script> & メモ\n', 'markdown');
+    if (annotated.title !== '文書' || annotated.note !== '中心' || annotated.roots[0].text !== '見出し' || annotated.roots[0].note !== '1行目\n2行目\n\n4行目' || annotated.roots[0].children[0].note !== '<script> & メモ') throw Error('Footnote parsing');
+    for (const [format, output] of [['markdown',Tree.toMarkdown(annotated)],['json',Tree.toJson(annotated)]]) {
+      const restored = Tree.parse(output,format);
+      if (restored.note !== annotated.note || Tree.rootsKey(restored.roots) !== Tree.rootsKey(annotated.roots)) throw Error('Footnote roundtrip '+format);
+    }
+    const literal = Tree.parse('# 文書\n- 未定義[^totonou-note-1]\n- 項目[^x]\n\n[^x]: メモ\n','markdown');
+    if (Tree.rootsKey(Tree.parse(Tree.toMarkdown(literal),'markdown').roots) !== Tree.rootsKey(literal.roots)) throw Error('Footnote identifier collision');
+    for (const raw of ['# 文書\n\n[^x]: 未参照','- a[^x]\n[^x]: first\n[^x]: duplicate','- a[^x][^y]\n[^x]: one\n[^y]: two']) {
+      let rejected = false;
+      try { Tree.parse(raw,'markdown'); } catch { rejected = true; }
+      if (!rejected) throw Error('Invalid footnote accepted');
+    }
+    if (!Tree.toSvg(annotated).includes('&lt;script&gt; &amp; メモ')) throw Error('Footnote SVG escaping');
+    let blockedOpml = false;
+    try { Tree.toOpml(annotated); } catch { blockedOpml = true; }
+    if (!blockedOpml) throw Error('Lossy OPML export');
+    tests += 9;
     return {modelChecks:tests+5};
   
 }

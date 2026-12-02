@@ -14,6 +14,75 @@ const Tree = (() => {
   const MAX_CELL_LENGTH = 120;
   const TABLE_CELL_WIDTH = 112;
   const TABLE_ROW_HEIGHT = 30;
+  const MAX_NOTE_LENGTH = 4000;
+  const MAX_NOTE_TOTAL = 500_000;
+  /** @brief 注釈を検証し、改行を統一する。
+   * @param [in] value 注釈本文
+   * @return 正規化した本文 */
+  function normalizeNote(value) {
+    if (typeof value !== 'string' || value.length > MAX_NOTE_LENGTH || /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(value)) throw Error('注釈は4000文字以内のテキストで入力してください。');
+    return value.replace(/\r\n?/g, '\n').trim();
+  }
+  /** @brief 文書に注釈があるかを判定する。
+   * @param [in] doc 文書
+   * @retval true 注釈あり
+   * @retval false 注釈なし */
+  function hasNotes(doc) {
+    return Boolean(doc.note || itemsInOrder(doc.roots).some(item => item.note));
+  }
+  /** @brief コードや表の外にある脚注定義を取り出す。
+   * @param [in] source Markdown原文
+   * @return 本文と脚注定義の対応表 */
+  function extractNotes(source) {
+    const notes = new Map();
+    const pattern = /^ {0,3}\[\^([A-Za-z0-9_-]{1,64})\]:[ \t]*(.*)$/;
+    if (!/^ {0,3}\[\^[A-Za-z0-9_-]{1,64}\]:/m.test(source)) return {source, notes};
+    const lines = source.split(/\r?\n/), body = [];
+    for (let i = 0; i < lines.length; i++) {
+      const match = lines[i].match(pattern);
+      if (!match) {
+        const block = readBlock(lines, i, true);
+        if (block) {
+          body.push(...lines.slice(i, block.end));
+          i = block.end - 1;
+        } else {
+          body.push(lines[i]);
+        }
+        continue;
+      }
+      if (notes.has(match[1])) throw Error('脚注の識別子が重複しています。');
+      const parts = [match[2]];
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
+        if (/^(?: {4}|\t)/.test(next)) {
+          parts.push(next.replace(/^(?: {4}|\t)/, ''));
+          i++;
+        } else if (!next.trim() && /^(?: {4}|\t)/.test(lines[i + 2] ?? '')) {
+          parts.push('');
+          i++;
+        } else {
+          break;
+        }
+      }
+      const note = normalizeNote(parts.join('\n'));
+      if (!note) throw Error('空の脚注は変換できません。');
+      notes.set(match[1], note);
+      if (notes.size > MAX_NODES + 1) throw Error('脚注の数が上限を超えています。');
+    }
+    return {source: body.join('\n'), notes};
+  }
+  /** @brief 末尾の脚注参照を分離する。未定義の参照は文字として保持する。
+   * @param [in] text ノード本文
+   * @param [in] notes 脚注定義
+   * @return 本文、参照ID、注釈 */
+  function splitNote(text, notes) {
+    const match = text.match(/(?<!\\)\[\^([A-Za-z0-9_-]{1,64})\][ \t]*$/);
+    if (!match || !notes.has(match[1])) return {text};
+    const label = text.slice(0, match.index).trimEnd();
+    const previous = label.match(/(?<!\\)\[\^([A-Za-z0-9_-]{1,64})\]$/);
+    if (previous && notes.has(previous[1])) throw Error('1つのノードには1つの脚注を指定してください。');
+    return {text:label, id:match[1], note:notes.get(match[1])};
+  }
   let nextId = 0;
   /** @brief 新しい項目を生成する。
    * @param [in] text 項目名
@@ -209,7 +278,7 @@ const Tree = (() => {
    * @param [in] copy 新しいIDのコピーを作成するか
    * @return 正規化済み配列 */
   function normalize(roots, copy = true) {
-    let count = 0, imageTotal = 0, images = 0, tableTotal = 0;
+    let count = 0, imageTotal = 0, images = 0, tableTotal = 0, noteTotal = 0;
     /** @brief 項目と子孫を検証する。
      * @param [in] item 項目
      * @param [in] depth 深さ
@@ -230,6 +299,13 @@ const Tree = (() => {
       if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text))) throw Error('項目は1行・1〜300文字、画像は規定の容量以内で入力してください。');
       if (item.format !== undefined && !['heading', 'list', 'ordered'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (item.number !== undefined && (!Number.isSafeInteger(item.number) || item.number < 0 || item.number > 999999999 || item.format !== 'ordered')) throw Error('番号付きリストの番号が不正です。');
+      let note;
+      if (item.note !== undefined) {
+        note = normalizeNote(item.note);
+        if (note && (image || table || block)) throw Error('画像・表・ブロックには注釈を設定できません。');
+        noteTotal += note.length;
+        if (noteTotal > MAX_NOTE_TOTAL) throw Error('注釈の合計サイズが上限を超えています。');
+      }
       if (copy) {
         const children = item.children.map(child => visit(child, depth + 1));
         const format = (table || block) && item.format !== 'ordered' ? 'list' : item.format;
@@ -237,7 +313,15 @@ const Tree = (() => {
         if (item.number !== undefined) {
           result.number = item.number;
         }
+        if (note) {
+          result.note = note;
+        }
         return result;
+      }
+      if (note) {
+        item.note = note;
+      } else {
+        delete item.note;
       }
       if (table) {
         item.text = tableText(table.rows,table.align);
@@ -334,8 +418,10 @@ const Tree = (() => {
    * @param [in] source テキスト
    * @param [in] markdown Markdownとして解釈するか
    * @param [out] sourceLevels 原文の見出しレベル（任意）
+   * @param [in] notes 脚注定義（任意）
+   * @param [out] used 使用済み脚注ID（任意）
    * @return 項目配列 */
-  function parseText(source, markdown, sourceLevels = null) {
+  function parseText(source, markdown, sourceLevels = null, notes = null, used = null) {
     const roots = [];
     const headings = [];
     let list = [];
@@ -399,6 +485,17 @@ const Tree = (() => {
       }
       (list.at(-1)?.item.children ?? headings.at(-1)?.item.children ?? roots).push(item);
       list.push({indent, item});
+    }
+    if (notes?.size) {
+      for (const item of itemsInOrder(roots)) {
+        if (item.block || tableInfo(item.text)) continue;
+        const entry = splitNote(item.text, notes);
+        if (entry.note) {
+          item.text = entry.text;
+          item.note = entry.note;
+          used.add(entry.id);
+        }
+      }
     }
     return normalize(roots, false);
   }
@@ -501,8 +598,9 @@ const Tree = (() => {
   /** @brief テキストを階層付きで出力する。
    * @param [in] roots 項目配列
    * @param [in] markdown Markdown見出しと箇条書きを使用するか
+   * @param [in] noteRef 注釈参照を生成する関数（任意）
    * @return テキスト */
-  function toText(roots, markdown) {
+  function toText(roots, markdown, noteRef = null) {
     const lines = [];
     const levels = markdown ? headingPlan(roots) : null;
     const numbers = markdown ? orderedNumbers(roots) : null;
@@ -514,7 +612,7 @@ const Tree = (() => {
       for (const item of items) {
         const table = tableInfo(item.text), block = nodeBlock(item);
         if (markdown && levels.get(item.id)) {
-          lines.push('#'.repeat(levels.get(item.id))+' '+item.text);
+          lines.push('#'.repeat(levels.get(item.id))+' '+item.text+(noteRef ? noteRef(item.note) : ''));
           visit(item.children,depth+1,-1);
           continue;
         }
@@ -531,7 +629,7 @@ const Tree = (() => {
             lines.push('');
           }
         } else {
-          lines.push(prefix+marker+(markdown?escapeMarkdown(item.text):item.text));
+          lines.push(prefix+marker+(markdown?escapeMarkdown(item.text):item.text)+(noteRef ? noteRef(item.note) : ''));
         }
         visit(item.children,depth+1,markdown?indent+marker.length:-1);
       }
@@ -576,6 +674,7 @@ const Tree = (() => {
    * @param [in] doc ドキュメント
    * @return XML文字列 */
   function toOpml(doc) {
+    if (hasNotes(doc)) throw Error('注釈を保持するにはMarkdownまたはJSONを使用してください。');
     /** @brief 項目をXMLへ変換する。
      * @param [in] items 項目配列
      * @return XML文字列 */
@@ -655,26 +754,41 @@ const Tree = (() => {
    * @param [in] fallbackTitle H1がない場合の文書名
    * @return ドキュメント */
   function parseMarkdown(source, fallbackTitle) {
+    const extracted = extractNotes(source), notes = extracted.notes, used = new Set();
+    source = extracted.source;
     const first = source.match(/^(?:[ \t]*\r?\n)* {0,3}#(?:[ \t]+([^\r\n]*))?(?:\r?\n|$)/);
-    let title = fallbackTitle, body = source, sourceTitle, roots;
+    const root = first ? splitNote(first[1] || '', notes) : null;
+    let title = fallbackTitle, body = source, sourceTitle, roots, note;
     let levels = new Map();
-    if (first && (first[1]?.trim().length ?? 0) <= 120) {
+    if (first && root.text.trim().length <= 120) {
       const rest = source.slice(first[0].length);
-      roots = parseText(rest, true, levels);
+      roots = parseText(rest, true, levels, notes, used);
       if (![...levels.values()].includes(1)) {
-        title = validateTitle(first[1] || '');
+        title = validateTitle(root.text);
         sourceTitle = title;
         body = rest;
+        if (root.note) {
+          note = root.note;
+          used.add(root.id);
+        }
       } else {
         roots = undefined;
       }
     }
     if (!roots) {
       levels = new Map();
-      roots = parseText(source, true, levels);
+      used.clear();
+      roots = parseText(source, true, levels, notes, used);
     }
+    if (used.size !== notes.size) throw Error('参照のない脚注、またはノード末尾以外の脚注があります。');
     const doc = {title: validateTitle(title), roots};
+    if (note) {
+      doc.note = note;
+    }
     normalizeMarkdownBody(doc, body, levels, sourceTitle);
+    if (notes.size) {
+      delete doc.markdownSource;
+    }
     return doc;
   }
   /** @brief 入力形式を判定し階層へ変換する。
@@ -701,6 +815,12 @@ const Tree = (() => {
       const data = JSON.parse(source);
       if (data?.schemaVersion !== 1 || typeof data.title !== 'string') throw Error('totonou JSON v1ではありません。');
       const result = {title: validateTitle(data.title), roots: normalize(data.roots)};
+      if (data.note !== undefined) {
+        const note = normalizeNote(data.note);
+        if (note) {
+          result.note = note;
+        }
+      }
       if (data.markdownSource !== undefined) {
         if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000) throw Error('Markdown原文が正しくありません。');
         const rawLevels = new Map();
@@ -738,10 +858,10 @@ const Tree = (() => {
         }
       }
       const stack = [...data.roots];
-      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource', 'titleHeading'].includes(key));
+      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource', 'titleHeading', 'note'].includes(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
-        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format','block','number'].includes(key));
+        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format','block','number','note'].includes(key));
         stack.push(...item.children);
       }
       if (ignored) {
@@ -769,13 +889,34 @@ const Tree = (() => {
    * @param [in] doc ドキュメント
    * @return Markdownソース */
   function toMarkdown(doc) {
-    return '# '+doc.title+'\n'+(doc.markdownSource ?? toText(doc.roots, true));
+    if (!hasNotes(doc)) return '# '+doc.title+'\n'+(doc.markdownSource ?? toText(doc.roots, true));
+    const definitions = [], reserved = new Set();
+    for (const text of [doc.title, ...itemsInOrder(doc.roots).map(item => item.text)]) {
+      for (const match of text.matchAll(/\[\^([A-Za-z0-9_-]{1,64})\]/g)) {
+        reserved.add(match[1]);
+      }
+    }
+    let ordinal = 0;
+    /** @brief 一意な脚注参照を生成する。
+     * @param [in] note 注釈本文
+     * @return 脚注参照 */
+    function noteRef(note) {
+      if (!note) return '';
+      let id;
+      do { id = 'totonou-note-'+(++ordinal); } while (reserved.has(id));
+      const lines = note.split('\n');
+      definitions.push('[^'+id+']: '+lines[0]+lines.slice(1).map(line => '\n    '+line).join(''));
+      return ' [^'+id+']';
+    }
+    const title = '# '+doc.title+noteRef(doc.note)+'\n';
+    const body = toText(doc.roots, true, noteRef);
+    return title+body+'\n'+definitions.join('\n\n')+'\n';
   }
   /** @brief 保存用JSONを生成する。
    * @param [in] doc ドキュメント
    * @return JSON文字列 */
   function toJson(doc) {
-    return JSON.stringify({schemaVersion: 1, titleHeading: true, title: doc.title, roots: doc.roots, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
+    return JSON.stringify({schemaVersion: 1, titleHeading: true, title: doc.title, roots: doc.roots, note: doc.note, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
   /** @brief 両モード共通のインラインMarkdownを装飾付き文字列へ分解する。
    * @param [in] source Markdown文字列
@@ -1029,7 +1170,7 @@ const Tree = (() => {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
-    const root = {id: null, text: doc.title, children: doc.roots};
+    const root = {id: null, text: doc.title, children: doc.roots, note:doc.note};
     /** @brief 装飾を保持して表示文字列を折り返す。
      * @param [in] runs 装飾付き文字列
      * @return 装飾付き行配列 */
@@ -1087,7 +1228,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
+      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -1151,7 +1292,8 @@ const Tree = (() => {
       const content = n.table ? tableSvg : n.image
         ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
         : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
-      return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}</g>`;
+      const noteMark = n.note ? `<g><title>${xml(n.note)}</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFFEFA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
+      return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}${noteMark}</g>`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${crosses}${boxes}</svg>`;
   }
@@ -1162,6 +1304,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

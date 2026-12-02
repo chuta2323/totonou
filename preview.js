@@ -128,6 +128,22 @@ const Preview = (() => {
       appendInline(parent,label);
     }
   }
+  /** @brief 脚注参照と注釈本文への移動操作を描画する。
+   * @param [in,out] parent 出力先
+   * @param [in] entry 脚注情報
+   * @param [in] numbers 脚注表示番号 */
+  function appendNoteReference(parent, entry, numbers) {
+    if (!entry.id) return;
+    const sup = document.createElement('sup'), link = document.createElement('a');
+    link.href = '#'; link.textContent = '['+numbers.get(entry.id)+']';
+    link.setAttribute('aria-label', '注釈 '+numbers.get(entry.id));
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      const preview = link.closest('.markdown-preview');
+      Array.from(preview?.querySelectorAll('[data-note-id]') ?? []).find(element => element.dataset.noteId === entry.id)?.scrollIntoView({block:'start'});
+    });
+    sup.append(link); parent.append(sup);
+  }
   /** @brief Markdownの限定サブセットを描画する。未対応ブロックは実行せず文字として表示する。
    * @param [in,out] target プレビュー領域
    * @param [in] source 編集中のソース
@@ -139,6 +155,15 @@ const Preview = (() => {
       target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
       return false;
     }
+    let notes;
+    try {
+      const extracted = Tree.extractNotes(source);
+      source = extracted.source; notes = extracted.notes;
+    } catch (error) {
+      target.textContent = error.message;
+      return false;
+    }
+    const noteNumbers = new Map(Array.from(notes.keys(), (id, index) => [id, index+1]));
     const stack = [], nextAnchor = Tree.createHeadingAnchor();
     let count = 0, images = 0, imageTotal = 0;
     const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -156,7 +181,15 @@ const Preview = (() => {
       if (table) {
         index = table.end - 1;
       }
-      const label = raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
+      const rawLabel = raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
+      let entry;
+      try {
+        entry = table ? {text:rawLabel} : Tree.splitNote(rawLabel, notes);
+      } catch (error) {
+        target.textContent = error.message;
+        return false;
+      }
+      const label = entry.text;
       const image = Tree.imageInfo(label);
       if (image) {
         images++;
@@ -174,10 +207,11 @@ const Preview = (() => {
         if (table) {
           appendBlock(element,table);
         } else {
-          appendInline(element, heading ? heading[2] : raw.trim());
+          appendInline(element, label);
+          appendNoteReference(element, entry, noteNumbers);
         }
         if (heading) {
-          element.dataset.headingAnchor = nextAnchor(heading[2]);
+          element.dataset.headingAnchor = nextAnchor(label);
         }
         fragment.append(element);
         continue;
@@ -204,10 +238,22 @@ const Preview = (() => {
       if (table) {
         appendBlock(li,table);
       } else {
-        appendListLabel(li,item[3]);
+        appendListLabel(li,label);
+        appendNoteReference(li, entry, noteNumbers);
       }
       frame.list.append(li);
       frame.last = li;
+    }
+    if (notes.size) {
+      const section = document.createElement('section'), heading = document.createElement('h2'), list = document.createElement('ol');
+      section.className = 'footnotes';
+      heading.textContent = '注釈';
+      for (const [id, note] of notes) {
+        const li = document.createElement('li');
+        li.dataset.noteId = id; li.textContent = note;
+        list.append(li);
+      }
+      section.append(heading,list); fragment.append(section);
     }
     target.replaceChildren(fragment);
     return true;
