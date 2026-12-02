@@ -366,6 +366,28 @@ const Tree = (() => {
     }
     return null;
   }
+  /** @brief 対象までの祖先を展開する。
+   * @param [in] roots 項目配列
+   * @param [in] id 表示する項目ID
+   * @param [in,out] collapsed 折りたたみ状態
+   * @retval true 祖先を展開した
+   * @retval false 展開不要 */
+  function expandAncestors(roots,id,collapsed) {
+    if (!collapsed.size || !id || id === DOCUMENT_ROOT_ID) return false;
+    let changed = false;
+    let pos = find(roots,id);
+    if (!pos) return false;
+    if (collapsed.delete(DOCUMENT_ROOT_ID)) {
+      changed = true;
+    }
+    while (pos.parent) {
+      if (collapsed.delete(pos.parent.id)) {
+        changed = true;
+      }
+      pos = find(roots,pos.parent.id);
+    }
+    return changed;
+  }
   /** @brief 循環や無変更を除外し、部分木の移動先を計算する。
    * @param [in] roots 項目配列
    * @param [in] id 移動する項目
@@ -1168,12 +1190,25 @@ const Tree = (() => {
   }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
+   * @param [in] collapsed 折りたたむ項目IDの集合（表示専用）
    * @return ノード、接続線、サイズ */
-  function layout(doc) {
+  function layout(doc, collapsed = null) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
     const root = {id: null, text: doc.title, children: doc.roots, note:doc.note};
+    const descendantCounts = new Map();
+    /** @brief 折りたたんだ子孫の数を計算する。
+     * @param [in] item 項目
+     * @return 子孫数 */
+    function countDescendants(item) {
+      const count = item.children.reduce((sum, child) => sum+1+countDescendants(child),0);
+      descendantCounts.set(item.id,count);
+      return count;
+    }
+    if (collapsed?.size) {
+      countDescendants(root);
+    }
     /** @brief 装飾を保持して表示文字列を折り返す。
      * @param [in] runs 装飾付き文字列
      * @return 装飾付き行配列 */
@@ -1219,9 +1254,10 @@ const Tree = (() => {
       const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : linesOf(item.id ? [...prefix,...inlineRuns(task?.body ?? item.text)] : [{kind:'text', text:item.text}]);
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
       const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
-      const kids = item.children.map(child => measure(child,depth+1));
+      const isCollapsed = Boolean(collapsed?.has(item.id ?? DOCUMENT_ROOT_ID) && item.children.length);
+      const kids = isCollapsed ? [] : item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, image, table, block, task, ordinal, lines, styledLines, w, h, depth, kids, childrenH, span: Math.max(h, childrenH)};
+      return {item, image, table, block, task, ordinal, lines, styledLines, w, h, depth, kids, childrenH, isCollapsed, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -1231,7 +1267,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
+      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, childCount:entry.item.children.length, hiddenCount:entry.isCollapsed ? descendantCounts.get(entry.item.id) : 0, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -1243,7 +1279,7 @@ const Tree = (() => {
       }
     }
     place(center, PAD, PAD + totalH / 2, null);
-    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w), 0) + PAD;
+    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 36 : 0)), 0) + PAD;
     const crossLinks = [];
     let byAnchor;
     for (const item of nodes) {
@@ -1251,8 +1287,8 @@ const Tree = (() => {
       const links = localLinks(item);
       if (!links.length) continue;
       if (!byAnchor) {
-        const nextAnchor = createHeadingAnchor();
-        byAnchor = new Map(nodes.filter(node => node.heading).map(node => [nextAnchor(node.text), node]));
+        const allAnchors = anchors(doc.roots,null,doc.title,levels);
+        byAnchor = new Map(nodes.filter(node => node.heading).map(node => [allAnchors.get(node.id ?? DOCUMENT_ROOT_ID),node]));
       }
       const targets = new Set(links.map(run => byAnchor.get(fragmentId(run.url))));
       for (const target of targets) {
@@ -1307,6 +1343,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

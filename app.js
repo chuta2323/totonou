@@ -52,6 +52,7 @@ let previewSource = null;
 let importName = '';
 let importRequest = 0;
 let layout = null;
+const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
 let nodeDrag = null;
 let viewportDrag = null;
@@ -123,7 +124,10 @@ function render(redraw = true) {
     lastTap = null;
     contentKey = Tree.toJson(doc);
     selectedElement = null;
-    if (view === 'map') renderMap();
+    if (view === 'map') {
+      Tree.expandAncestors(doc.roots,selected,collapsedNodes);
+      renderMap();
+    }
     if (view === 'markdown') {
       const compact = MarkdownEdit.compactImages(Tree.toMarkdown(doc), new Map(), Tree.imageInfo);
       imageRefs = compact.refs;
@@ -368,7 +372,9 @@ function edit(action, provisional = false, reconcile = true) {
 function selectNode(id) {
   if (selected === id) return true;
   if (!flush()) return false;
-  editingNode = false; selected = id; render(false); return true;
+  editingNode = false; selected = id;
+  render(Tree.expandAncestors(doc.roots,id,collapsedNodes));
+  return true;
 }
 /** @brief 項目に選択・ダブルクリック・ダブルタップ・キー操作を設定する。
  * @param [in,out] element 操作対象のノード
@@ -692,7 +698,7 @@ function applyZoom() {
 }
 /** @brief マップを描画する。 */
 function renderMap() {
-  layout = Tree.layout(doc); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
+  layout = Tree.layout(doc,collapsedNodes); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
   world.style.width = `${layout.width}px`; world.style.height = `${layout.height}px`;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
   if (layout.edges.length) {
@@ -759,6 +765,20 @@ function renderMap() {
     }
     bindNodeInteraction(el, id);
     fragment.append(el);
+    if (n.childCount) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.className = 'branch-toggle'; toggle.dataset.branchId = id;
+      toggle.textContent = n.hiddenCount ? '+'+n.hiddenCount : '−';
+      toggle.title = n.hiddenCount ? n.hiddenCount+'項目を展開' : '子項目を折りたたむ';
+      toggle.setAttribute('aria-label',toggle.title); toggle.setAttribute('aria-expanded',String(!n.hiddenCount));
+      Object.assign(toggle.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2-14)+'px'});
+      toggle.addEventListener('pointerdown',event=>event.stopPropagation());
+      toggle.addEventListener('keydown',event=>event.stopPropagation());
+      toggle.addEventListener('click',event=>{
+        event.stopPropagation(); toggleBranch(id);
+      });
+      fragment.append(toggle);
+    }
     if (n.note) {
       const mark = document.createElement('button');
       mark.type = 'button'; mark.className = 'note-mark';
@@ -781,6 +801,29 @@ function renderMap() {
   }
   world.replaceChildren(fragment);
   applyZoom();
+}
+/** @brief 選択ノードを維持しながら枝の表示状態を切り替える。
+ * @param [in] id 親ノードID */
+function toggleBranch(id) {
+  if (view !== 'map' || linkSource || nodeDrag || !flush()) return;
+  const children = id === DOCUMENT_ROOT_ID ? doc.roots : Tree.find(doc.roots,id)?.item.children;
+  if (!children?.length) return;
+  if (collapsedNodes.has(id)) {
+    collapsedNodes.delete(id);
+  } else {
+    const selectedPath = Recovery.pathFor(doc.roots,selected);
+    const branchPath = Recovery.pathFor(doc.roots,id);
+    if (selectedPath && branchPath && selectedPath.length>branchPath.length && branchPath.every((value,i)=>selectedPath[i]===value)) {
+      selected = id;
+    }
+    collapsedNodes.add(id);
+  }
+  editingNode = false;
+  render();
+  const toggle = Array.from($('mapWorld').querySelectorAll('[data-branch-id]')).find(element=>element.dataset.branchId===id);
+  toggle?.scrollIntoView({block:'nearest',inline:'nearest'});
+  toggle?.focus({preventScroll:true});
+  positionContext();
 }
 /** @brief マップ全体が画面に収まる倍率を設定する。 */
 function fit() {
@@ -837,7 +880,7 @@ function exportData(format) {
   switch (format) {
     case 'opml': return [Tree.toOpml(doc), 'opml', 'text/xml'];
     case 'json': return [Tree.toJson(doc), 'json', 'application/json'];
-    case 'svg': return [Tree.toSvg(doc, layout), 'svg', 'image/svg+xml'];
+    case 'svg': return [Tree.toSvg(doc), 'svg', 'image/svg+xml'];
     case 'markdown': return [Tree.toMarkdown(doc), 'md', 'text/markdown'];
     default: throw Error('出力形式が正しくありません。');
   }
@@ -1314,6 +1357,9 @@ $('crossLink').onclick = () => {
     cancelCrossLink(); return;
   }
   if (!selected || !flush()) return;
+  if (collapsedNodes.size) {
+    collapsedNodes.clear(); render();
+  }
   linkSource = selected; syncContext();
   notify('接続先を選択（必要なら見出し化、再選択で解除、Escで取消）');
 };
@@ -1348,7 +1394,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; collapsedNodes.clear(); selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1373,7 +1419,7 @@ $('fileInput').onchange = async () => {
   }
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
-$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
+$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; collapsedNodes.clear(); if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
   const select = $('exportFormat');
@@ -1421,7 +1467,7 @@ async function downloadDocument() {
     if (format === 'png') {
       exportBusy = true;
       syncExportFormat();
-      const svg = Tree.toSvg(doc, layout);
+      const svg = Tree.toSvg(doc);
       blob = await ImageExport.create(svg);
       extension = format;
     } else {
@@ -1488,7 +1534,7 @@ function preparePrintDocument(target) {
     return Array.from(target.querySelectorAll('img')).filter(image=>!image.complete || !image.naturalWidth).map(image=>image.decode());
   }
   // 既存のSVG出力を再利用し、ズームや選択に依存せず全体を印刷する。
-  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc, layout),'image/svg+xml');
+  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc),'image/svg+xml');
   if (parsed.querySelector('parsererror')) throw Error('マップを印刷用に変換できません。');
   const svg = document.importNode(parsed.documentElement,true);
   const size = mapPrintSize(Number(svg.getAttribute('width')),Number(svg.getAttribute('height')));

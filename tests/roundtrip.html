@@ -217,6 +217,22 @@ function run() {
     try { Tree.toOpml(annotated); } catch { blockedOpml = true; }
     if (!blockedOpml) throw Error('Lossy OPML export');
     tests += 9;
+    {
+      const folded = Tree.parse('# 文書\n## 同名\n- A\n## 同名\n- B\n## 末尾\n- C [リンク](#同名-1)\n','markdown');
+      const hidden = folded.roots[0], target = folded.roots[1], source = folded.roots[2].children[0];
+      const beforeFold = Tree.toJson(folded);
+      const folds = new Set([hidden.id]);
+      const partial = Tree.layout(folded,folds);
+      if (partial.nodes.some(n=>n.id===hidden.children[0].id) || partial.nodes.find(n=>n.id===hidden.id).hiddenCount!==1) throw Error('Collapsed subtree');
+      if (!partial.crossLinks.some(edge=>edge.from.id===source.id && edge.to.id===target.id)) throw Error('Collapsed link target');
+      if (Tree.toJson(folded)!==beforeFold || !Tree.toSvg(folded).includes('>A<')) throw Error('Collapse affects export');
+      const nested = {title:'root',roots:[Tree.node('parent',[Tree.node('child',[Tree.node('leaf')])])]};
+      const parent = nested.roots[0], child = parent.children[0], leaf = child.children[0];
+      const nestedFolds = new Set([Tree.DOCUMENT_ROOT_ID,parent.id,child.id]);
+      if (Tree.layout(nested,nestedFolds).nodes.length!==1 || Tree.layout(nested,nestedFolds).nodes[0].hiddenCount!==3) throw Error('Root collapsed count');
+      if (!Tree.expandAncestors(nested.roots,leaf.id,nestedFolds) || nestedFolds.size || Tree.layout(nested,nestedFolds).nodes.length!==4) throw Error('Expand ancestors');
+      tests += 5;
+    }
     return {modelChecks:tests+5};
   
 }
