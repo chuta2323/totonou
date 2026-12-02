@@ -203,8 +203,8 @@ function flush() {
       }
       return true;
     }
-    // 入力済みの子孫は消さず、親ノードの名前を元に戻す。
-    removeEmpty = pos.item.children.length === 0;
+    // 入力済みの子孫や注釈は消さず、ノードの名前を元に戻す。
+    removeEmpty = pos.item.children.length === 0 && !pos.item.note;
     if (!removeEmpty) {
       label = pos.item.text;
     }

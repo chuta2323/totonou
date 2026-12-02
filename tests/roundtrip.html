@@ -38,7 +38,10 @@ function run() {
     if(!Tree.parse('<opml><body><outline text="abc" _note="loss"/></body></opml>','opml').warning)throw Error('No OPML warning');
     if(!Tree.parse('<map><node TEXT="abc" COLOR="#fff"/></map>','mindmap').warning)throw Error('No MM warning');
     const md = '# Heading\n- **ちゃっぴー**\n\n- _em_\n'; const rich = Tree.parse(md,'markdown'); if (Tree.toMarkdown(rich)!==md || rich.title!=='Heading' || rich.roots[0].text!=='**ちゃっぴー**' || Tree.toMarkdown(Tree.parse(Tree.toJson(rich),'json'))!==md) throw Error('Markdown source retention');
-    if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'lost'}]}),'json').warning)throw Error('No JSON warning');
+    if(!Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],unknown:'lost'}]}),'json').warning)throw Error('No JSON warning');
+    const noteJson = Tree.parse(JSON.stringify({schemaVersion:1,title:'x',roots:[{text:'x',children:[],note:'retained'}]}),'json');
+    if(noteJson.warning || noteJson.roots[0].note!=='retained') throw Error('JSON note retention');
+    tests++;
     const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
     const n = Tree.node;
     const headingCases = [
@@ -208,7 +211,8 @@ function run() {
       try { Tree.parse(raw,'markdown'); } catch { rejected = true; }
       if (!rejected) throw Error('Invalid footnote accepted');
     }
-    if (!Tree.toSvg(annotated).includes('&lt;script&gt; &amp; メモ')) throw Error('Footnote SVG escaping');
+    const noteSvg = Tree.toSvg(annotated);
+    if (!noteSvg.includes('注釈あり') || noteSvg.includes('メモ') || noteSvg.includes('&lt;script&gt;')) throw Error('Footnote text must not leak into SVG');
     let blockedOpml = false;
     try { Tree.toOpml(annotated); } catch { blockedOpml = true; }
     if (!blockedOpml) throw Error('Lossy OPML export');

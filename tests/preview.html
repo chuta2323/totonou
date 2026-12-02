@@ -55,6 +55,11 @@ function run() {
   check(!target.querySelector('script'),'No code execution');
   check(target.querySelector('blockquote')?.textContent==='quote','Quote');
   check(target.querySelector('hr'),'Rule');
+  Preview.render(target,'# 文書[^a]\n- 項目[^b]\n\n[^a]: 中心\n[^b]: <script> & メモ\n    2行目');
+  check(target.querySelectorAll('sup a').length===2,'Footnote references');
+  check(target.querySelector('h1')?.dataset.headingAnchor==='文書','Footnote excluded from heading anchor');
+  check(target.querySelectorAll('.footnotes li')[1]?.textContent==='<script> & メモ\n2行目','Multiline note as literal text');
+  check(!target.querySelector('script'),'Footnote safety');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

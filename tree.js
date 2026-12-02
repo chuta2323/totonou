@@ -1295,7 +1295,7 @@ const Tree = (() => {
       const content = n.table ? tableSvg : n.image
         ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
         : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
-      const noteMark = n.note ? `<g><title>${xml(n.note)}</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFFEFA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
+      const noteMark = n.note ? `<g><title>注釈あり</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFFEFA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
       return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}${noteMark}</g>`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${crosses}${boxes}</svg>`;
