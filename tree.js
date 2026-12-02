@@ -38,6 +38,7 @@ const Tree = (() => {
     const pattern = /^ {0,3}\[\^([A-Za-z0-9_-]{1,64})\]:[ \t]*(.*)$/;
     if (!/^ {0,3}\[\^[A-Za-z0-9_-]{1,64}\]:/m.test(source)) return {source, notes};
     const lines = source.split(/\r?\n/), body = [];
+    let noteTotal = 0;
     for (let i = 0; i < lines.length; i++) {
       const match = lines[i].match(pattern);
       if (!match) {
@@ -66,6 +67,8 @@ const Tree = (() => {
       }
       const note = normalizeNote(parts.join('\n'));
       if (!note) throw Error('空の脚注は変換できません。');
+      noteTotal += note.length;
+      if (noteTotal > MAX_NOTE_TOTAL + MAX_NOTE_LENGTH) throw Error('注釈の合計サイズが上限を超えています。');
       notes.set(match[1], note);
       if (notes.size > MAX_NODES + 1) throw Error('脚注の数が上限を超えています。');
     }
@@ -916,7 +919,7 @@ const Tree = (() => {
    * @param [in] doc ドキュメント
    * @return JSON文字列 */
   function toJson(doc) {
-    return JSON.stringify({schemaVersion: 1, titleHeading: true, title: doc.title, roots: doc.roots, note: doc.note, markdownSource: doc.markdownSource}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
+    return JSON.stringify({schemaVersion: 1, titleHeading: true, title: doc.title, roots: doc.roots, note: doc.note, markdownSource: doc.markdownSource !== undefined && !hasNotes(doc) ? doc.markdownSource : undefined}, (key, value) => key === 'id' ? undefined : value, 2) + '\n';
   }
   /** @brief 両モード共通のインラインMarkdownを装飾付き文字列へ分解する。
    * @param [in] source Markdown文字列

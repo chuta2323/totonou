@@ -233,7 +233,12 @@ function flush() {
         title = parsed.title;
       }
       markdownNote = parsed.note;
-      if (!Tree.hasNotes(doc) && !Tree.hasNotes(parsed) && firstLine.startsWith('# ') && (firstLine.slice(2).trim() || '無題') === parsed.title && body === (doc.markdownSource ?? Tree.toText(doc.roots, true))) {
+      const annotated = Tree.hasNotes(doc);
+      const previousSource = annotated ? Tree.toMarkdown(doc) : '';
+      const titleOnly = annotated
+        ? firstLine === Tree.toMarkdown({...doc,title:parsed.title}).split('\n',1)[0] && body === previousSource.slice(previousSource.indexOf('\n')+1) && parsed.note === doc.note
+        : !Tree.hasNotes(parsed) && firstLine.startsWith('# ') && (firstLine.slice(2).trim() || '無題') === parsed.title && body === (doc.markdownSource ?? Tree.toText(doc.roots, true));
+      if (titleOnly) {
         roots = structuredClone(doc.roots);
         Tree.reconcileLinks(doc.roots, roots, doc.title, title);
         markdownSource = Tree.rootsKey(roots) === Tree.rootsKey(doc.roots) ? doc.markdownSource : undefined;
@@ -753,7 +758,13 @@ function renderMap() {
     fragment.append(el);
     if (n.note) {
       const mark = document.createElement('button');
-      mark.type = 'button'; mark.className = 'note-mark'; mark.textContent = '≡';
+      mark.type = 'button'; mark.className = 'note-mark';
+      const noteIcon = document.createElementNS(svg.namespaceURI,'svg');
+      noteIcon.setAttribute('viewBox','0 0 24 24'); noteIcon.setAttribute('width','20'); noteIcon.setAttribute('height','20'); noteIcon.setAttribute('aria-hidden','true');
+      const notePath = document.createElementNS(svg.namespaceURI,'path');
+      notePath.setAttribute('d','M5 3h14v13l-5 5H5zM14 21v-5h5M8 7h8M8 11h8M8 15h3');
+      notePath.setAttribute('fill','none'); notePath.setAttribute('stroke','currentColor'); notePath.setAttribute('stroke-width','1.7'); notePath.setAttribute('stroke-linejoin','round');
+      noteIcon.append(notePath); mark.append(noteIcon);
       mark.title = '注釈を表示・編集'; mark.setAttribute('aria-label', '注釈を表示・編集');
       Object.assign(mark.style, {left:(n.x+n.w-10)+'px', top:(n.y-10)+'px'});
       mark.addEventListener('pointerdown', event => event.stopPropagation());
