@@ -19,7 +19,8 @@ const MarkdownEdit = (() => {
     const lines = source.split('\n');
     const first = source.slice(0, start).split('\n').length - 1;
     const last = source.slice(0, end > start && source[end - 1] === '\n' ? end - 1 : end).split('\n').length - 1;
-    const info = lines.map(item);
+    const noteLines = protectedLineKinds(lines).notes;
+    const info = lines.map((line,i) => noteLines.has(i) ? null : item(line));
     const blocks = tableBlocks(lines);
     for (const table of blocks) {
       if (!info[table.start]) continue;
@@ -178,12 +179,26 @@ const MarkdownEdit = (() => {
       return line;
     }).join('\n');
   }
-  /** @brief コードの内容を画像置換対象から除く。未閉鎖コードも保護する。
+  /** @brief コードと脚注本文を画像置換・装飾の対象から除く。未閉鎖コードも保護する。
    * @param [in] lines ソース行
    * @return 保護対象の行番号 */
   function literalBlockLines(lines) {
-    const protectedLines = new Set();
+    const {code,notes} = protectedLineKinds(lines);
+    return new Set([...code,...notes]);
+  }
+  /** @brief コードと脚注本文を区別して保護範囲を取得する。
+   * @param [in] lines ソース行
+   * @return コード・脚注の行番号集合 */
+  function protectedLineKinds(lines) {
+    const protectedLines = new Set(), notes = new Set();
     for (let i=0;i<lines.length;i++) {
+      if (/^ {0,3}\[\^[A-Za-z0-9_-]{1,64}\]:/.test(lines[i])) {
+        notes.add(i);
+        while (i+1 < lines.length && (/^(?: {4}|\t)/.test(lines[i+1]) || (!lines[i+1].trim() && /^(?: {4}|\t)/.test(lines[i+2] ?? '')))) {
+          notes.add(++i);
+        }
+        continue;
+      }
       const match=lines[i].match(/^([ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)?)(\x60{3,}|~{3,})/);
       if (!match) continue;
       const prefix=match[1].replace(/^[ \t]+/,p=>p.replace(/\t/g,'  ')).length;
@@ -195,14 +210,15 @@ const MarkdownEdit = (() => {
         if (lines[j].startsWith(' '.repeat(prefix)) && close.test(lines[j].slice(prefix))) break;
       }
     }
-    return protectedLines;
+    return {code:protectedLines, notes};
   }
   /** @brief 完成した表・特殊ブロックの行範囲を取得する。
    * @param [in] lines ソース行
    * @return 表の範囲 */
   function tableBlocks(lines) {
-    const blocks = [];
+    const blocks = [], notes = protectedLineKinds(lines).notes;
     for (let i = 0; i < lines.length; i++) {
+      if (notes.has(i)) continue;
       try {
         const table = Tree.readBlock(lines,i);
         if (table) {
@@ -222,6 +238,7 @@ const MarkdownEdit = (() => {
   function insertImage(source, cursor, label, markerOverride = null) {
     const lines = source.split('\n');
     let first = source.slice(0, cursor).split('\n').length - 1;
+    if (protectedLineKinds(lines).notes.has(first)) throw Error('注釈の外に挿入してください。');
     const blocks = tableBlocks(lines);
     const currentTable = blocks.find(value => first >= value.start && first < value.end);
     if (currentTable) {

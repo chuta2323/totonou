@@ -63,6 +63,15 @@ function run() {
     if (MarkdownEdit.inlineSelection(source,start,end,markdown)) throw Error('Unsafe inline selection '+source);
     checks++;
   }
+  const noteSource = '# 文書\n- 項目[^a]\n\n[^a]: メモ\n    - 箇条書き\n    '+label+'\n    ![写真](totonou-image:1)\n';
+  const noteCompact = MarkdownEdit.compactImages(noteSource,new Map(),Tree.imageInfo);
+  if (noteCompact.source!==noteSource || noteCompact.refs.size!==0 || MarkdownEdit.expandImages(noteSource,new Map([['1',data]]))!==noteSource) throw Error('Footnote image protection');
+  const noteCursor = noteSource.indexOf('箇条書き');
+  if (MarkdownEdit.apply(noteSource,noteCursor,noteCursor,'enter') || MarkdownEdit.inlineSelection(noteSource,noteCursor,noteCursor+4,true)) throw Error('Footnote editing protection');
+  let blocked = false;
+  try { MarkdownEdit.insertImage(noteSource,noteCursor,label); } catch { blocked = true; }
+  if (!blocked) throw Error('Footnote insertion protection');
+  checks += 3;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }
