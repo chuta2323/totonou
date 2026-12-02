@@ -58,6 +58,7 @@ let nodeDrag = null;
 let viewportDrag = null;
 let suppressDragClick = false;
 let linkSource = null;
+let linkTargets = null;
 let recoveryStore = null, recoveryTimer = null;
 const RECOVERY_DELAY_MS = 500;
 /** @brief 現在のドキュメントを複製する。
@@ -99,6 +100,7 @@ function render(redraw = true) {
   detachNodeEditor();
   if (redraw) {
     linkSource = null;
+    linkTargets = null;
   }
   const pos = Tree.find(doc.roots, selected);
   if (selected && selected !== DOCUMENT_ROOT_ID && !pos) {
@@ -111,8 +113,6 @@ function render(redraw = true) {
   $('addSibling').disabled = !pos;
   $('addAbove').disabled = !pos;
   $('remove').disabled = !pos;
-  $('undo').disabled = !past.length;
-  $('redo').disabled = !future.length;
   for (const control of document.querySelectorAll('[data-node-action]')) {
     control.hidden = view === 'markdown';
   }
@@ -889,6 +889,11 @@ function history(undo) {
   if (!from.length) return;
   pushHistory(to, snapshot()); const state = from.pop(); doc = state.doc; selected = state.selected; editingNode = false; render(); notify('');
 }
+/** @brief 折りたたんだ枝も含めて文書全体を描画する。
+ * @return SVG文字列 */
+function documentSvg() {
+  return Tree.toSvg(doc, collapsedNodes.size ? undefined : layout);
+}
 /** @brief ファイル形式に応じた出力を生成する。
  * @param [in] format 出力形式
  * @return 内容、拡張子、MIME */
@@ -896,7 +901,7 @@ function exportData(format) {
   switch (format) {
     case 'opml': return [Tree.toOpml(doc), 'opml', 'text/xml'];
     case 'json': return [Tree.toJson(doc), 'json', 'application/json'];
-    case 'svg': return [Tree.toSvg(doc,collapsedNodes.size ? undefined : layout), 'svg', 'image/svg+xml'];
+    case 'svg': return [documentSvg(), 'svg', 'image/svg+xml'];
     case 'markdown': return [Tree.toMarkdown(doc), 'md', 'text/markdown'];
     default: throw Error('出力形式が正しくありません。');
   }
@@ -1483,7 +1488,7 @@ async function downloadDocument() {
     if (format === 'png') {
       exportBusy = true;
       syncExportFormat();
-      const svg = Tree.toSvg(doc,collapsedNodes.size ? undefined : layout);
+      const svg = documentSvg();
       blob = await ImageExport.create(svg);
       extension = format;
     } else {
@@ -1550,7 +1555,7 @@ function preparePrintDocument(target) {
     return Array.from(target.querySelectorAll('img')).filter(image=>!image.complete || !image.naturalWidth).map(image=>image.decode());
   }
   // 既存のSVG出力を再利用し、ズームや選択に依存せず全体を印刷する。
-  const parsed = new DOMParser().parseFromString(Tree.toSvg(doc,collapsedNodes.size ? undefined : layout),'image/svg+xml');
+  const parsed = new DOMParser().parseFromString(documentSvg(),'image/svg+xml');
   if (parsed.querySelector('parsererror')) throw Error('マップを印刷用に変換できません。');
   const svg = document.importNode(parsed.documentElement,true);
   const size = mapPrintSize(Number(svg.getAttribute('width')),Number(svg.getAttribute('height')));
@@ -2002,7 +2007,10 @@ function syncContext() {
   const changeable = Tree.isTextNode(item);
   $('editNote').disabled = !changeable && selected !== DOCUMENT_ROOT_ID;
   $('editNote').setAttribute('aria-pressed', String(Boolean(selected === DOCUMENT_ROOT_ID ? doc.note : item?.note)));
-  const targets = changeable ? Tree.crossLinkTargets(doc.roots, doc.title) : new Set();
+  if (changeable && !linkTargets) {
+    linkTargets = Tree.crossLinkTargets(doc.roots, doc.title);
+  }
+  const targets = changeable ? linkTargets : new Set();
   link.disabled = targets.size === 0 || (targets.size === 1 && targets.has(selected));
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
   const world = $('mapWorld');

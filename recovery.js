@@ -2,28 +2,6 @@
 'use strict';
 const Recovery = (() => {
   const MAX_RECORD_LENGTH = 8_000_000;
-  /** @brief インデックス列でノードを特定する。
-   * @param [in] roots 本文の項目配列
-   * @param [in] id 対象ID
-   * @return 項目の位置（中心は空配列、未選択はnull） */
-  function pathFor(roots, id) {
-    if (!id) return null;
-    if (id === Tree.DOCUMENT_ROOT_ID) return [];
-    /** @brief 親からの位置を探索する。
-     * @param [in] items 項目配列
-     * @param [in] path 親の位置
-     * @return 対象の位置、またはnull */
-    function find(items, path) {
-      for (let i=0;i<items.length;i++) {
-        const next = [...path,i];
-        if (items[i].id === id) return next;
-        const child = find(items[i].children,next);
-        if (child) return child;
-      }
-      return null;
-    }
-    return find(roots,[]);
-  }
   /** @brief 保存した位置から再生成されたIDを取得する。
    * @param [in] roots 本文の項目配列
    * @param [in] path 項目の位置
@@ -125,5 +103,5 @@ const Recovery = (() => {
       }
     };
   }
-  return {pathFor,idFor,decode,open};
+  return {pathFor:Tree.pathFor,idFor,decode,open};
 })();
