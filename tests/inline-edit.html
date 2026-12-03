@@ -704,7 +704,8 @@ document.getElementById('app').addEventListener('load', async () => {
     w.getSelection().removeAllRanges();w.getSelection().addRange(breakRange);
     key(breakEditor,'Enter',{shiftKey:true});
     check(breakEditor.textContent==='改行\n','Shift Enter inserts literal newline');
-    breakEditor.textContent+='追加';
+    check(!!breakEditor.querySelector('br[data-editor-break]'),'Trailing caret support is DOM-only');
+    check(d.execCommand('insertText',false,'追加') && breakEditor.textContent==='改行\n追加','Native typing starts on next line after one Shift Enter');
     key(breakEditor,'F2');
     check(findNode('改行\n追加'),'Hard break commit');
     findNode('接続先').click();
@@ -729,6 +730,11 @@ document.getElementById('app').addEventListener('load', async () => {
     const originalHeight=parseFloat(findNode('A').style.height);
     edit(findNode('A'));
     const growing=blankEditor();
+    const endRange=d.createRange(); endRange.selectNodeContents(growing);endRange.collapse(false);
+    w.getSelection().removeAllRanges();w.getSelection().addRange(endRange);
+    key(growing,'Enter',{shiftKey:true});
+    check(growing.textContent==='A\n' && parseFloat(growing.style.height)>originalHeight,'Single Shift Enter grows node immediately');
+    check(d.execCommand('insertText',false,'B') && growing.textContent==='A\nB','Single Shift Enter then native text insertion');
     growing.textContent='A\n2\n3\n4\n5';
     growing.dispatchEvent(new w.Event('input',{bubbles:true}));
     check(growing===blankEditor() && parseFloat(growing.style.height)>originalHeight && growing.scrollHeight<=growing.clientHeight+1,'Editor grows without clipping or replacement');

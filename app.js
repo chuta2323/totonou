@@ -170,6 +170,9 @@ function render(redraw = true) {
 }
 /** @brief 保存状態と項目数を表示する。 */
 function refreshStatus() {
+  if (editingLabel && !composingNode) {
+    ensureEditorTrailingLine(editingLabel);
+  }
   resizeNodeEditor();
   $('count').textContent = `${nodeCount} 項目`;
   const changed = dirty();
@@ -487,6 +490,7 @@ function bindNodeInteraction(element, id) {
       const expected=editor.textContent.slice(0,start)+text+editor.textContent.slice(end);
       if (!document.execCommand('insertText',false,text) || editor.textContent!==expected) {
         editor.textContent=expected;
+        ensureEditorTrailingLine(editor);
         selectInlineOffsets(editor,start+text.length,start+text.length);
       }
       refreshStatus();
@@ -1911,6 +1915,7 @@ function applyInlineFormat(command) {
     if (!selectInlineOffsets(editor,change.start,change.end) || !document.execCommand(change.text ? 'insertText' : 'delete',false,change.text) || editor.textContent !== result.source) {
       editor.textContent = result.source;
     }
+    ensureEditorTrailingLine(editor);
     selectInlineOffsets(editor,result.start,result.end);
     refreshStatus();
   }
@@ -2099,6 +2104,7 @@ function attachNodeEditor() {
     label.dataset.editingTask = String(editingTask.checked);
   }
   label.textContent = pendingAddition ? '' : editingTask?.body ?? selectedText;
+  ensureEditorTrailingLine(label);
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
   label.setAttribute('aria-multiline', String(canBreakNode()));
@@ -2310,6 +2316,26 @@ function advanceNodeEdit(above = false) {
 function canBreakNode() {
   return Boolean(selected && selected!==DOCUMENT_ROOT_ID && Tree.find(doc.roots,selected)?.item.format!=='heading');
 }
+/** @brief 末尾の改行にブラウザのキャレットを置けるようにする。
+ * @param [in,out] editor 編集中のノード
+ * @note BRは表示専用であり、textContent・保存データには含まれない。 */
+function ensureEditorTrailingLine(editor) {
+  const marker = editor.querySelector('br[data-editor-break]');
+  if (!editor.textContent.endsWith('\n')) {
+    marker?.remove();
+    return;
+  }
+  if (marker && marker!==editor.lastChild) {
+    marker.remove();
+  }
+  if (editor.lastChild?.nodeName==='BR') {
+    editor.lastChild.dataset.editorBreak = '';
+  } else {
+    const br = document.createElement('br');
+    br.dataset.editorBreak = '';
+    editor.append(br);
+  }
+}
 /** @brief プレーンテキスト改行を挿入し、同じノードの編集を継続する。 */
 function insertNodeBreak() {
   if (!editingLabel || composingNode || !canBreakNode()) return;
@@ -2324,10 +2350,10 @@ function insertNodeBreak() {
   const source=editor.textContent;
   const expected=source.slice(0,start)+'\n'+source.slice(end);
   editor.focus({preventScroll:true});
-  if (!document.execCommand('insertText',false,'\n') || editor.textContent!==expected) {
-    editor.textContent=expected;
-    selectInlineOffsets(editor,start+1,start+1);
-  }
+  // insertTextによる改行はブラウザによってDIV/BRになり、textContentで欠落する。
+  editor.textContent = expected;
+  ensureEditorTrailingLine(editor);
+  selectInlineOffsets(editor,start+1,start+1);
   refreshStatus();
 }
 $('nodeLineBreak').addEventListener('pointerdown',event=>event.preventDefault());
@@ -2589,6 +2615,7 @@ function applyRecovery(restored) {
     centerMap();
     if (editingLabel && state.node !== undefined) {
       editingLabel.textContent = state.node;
+      ensureEditorTrailingLine(editingLabel);
     }
     selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
   } else {
