@@ -1067,6 +1067,7 @@ const Tree = (() => {
    * @param [in] doc 文書
    * @return 端点の位置の配列 */
   function serializeArrows(doc) {
+    if (!doc.crossLinks?.length) return [];
     const paths = new Map([[DOCUMENT_ROOT_ID,[]]]);
     function visit(items,path) {
       items.forEach((item,i)=>{
@@ -1135,6 +1136,7 @@ const Tree = (() => {
    * @param [in] after 変更後の本文
    * @return 接続と維持不能な件数 */
   function remapArrows(before,after) {
+    if (!before.crossLinks?.length) return {links:[],lost:0};
     const old=itemsInOrder(before.roots), next=itemsInOrder(after);
     const ids=new Map([[DOCUMENT_ROOT_ID,DOCUMENT_ROOT_ID]]);
     const nextIds=new Set(next.map(item=>item.id));
@@ -1542,10 +1544,10 @@ const Tree = (() => {
       const naturalWidth = Math.ceil(widest + NODE_TEXT_INSET);
       return {lines,w:wrapped ? maxTextWidth : Math.max(MIN_NODE_WIDTH,Math.min(maxTextWidth,naturalWidth))};
     }
-    /** @brief 部分木の高さを計算する。
-     * @param [in] item 項目
-     * @return 配置用部分木 */
-    function measure(item, depth = 0) {
+    /** @brief ノードの本文を表示用の行と寸法に変換する。
+     * @param [in] item 対象項目
+     * @return 描画内容と寸法 */
+    function measureContent(item) {
       const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null, block = item.id ? nodeBlock(item) : null, task = item.id && !levels.get(item.id) ? taskInfo(item.text) : null, ordinal = numbers.get(item.id);
       const prefix = ordinal !== undefined ? [{kind:'text',text:ordinal+'. '}] : [];
       if (task) {
@@ -1553,16 +1555,25 @@ const Tree = (() => {
       }
       const blockLines = block ? (block.kind === 'rule' ? ['────────────'] : [...(block.kind==='codeBlock'&&block.language?[block.language]:[]),...block.body.split('\n')]) : [];
       const textLayout = image || table || block ? null : linesOf(item.id ? [...prefix,...(task?.body ?? item.text).split('\n').flatMap((line,i)=>i ? [{kind:'break'},...inlineRuns(line)] : inlineRuns(line))] : [{kind:'text',text:item.text}],!item.id);
-      const editing = editorSize && editorSize.id === (item.id ?? DOCUMENT_ROOT_ID);
-      const w = editing ? editorSize.w : table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
-      widths[depth] = Math.max(widths[depth] ?? 0,w);
+      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
       const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : textLayout.lines;
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
-      const h = editing ? editorSize.h : table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
+      const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
+      return {image,table,block,task,ordinal,lines,styledLines,w,h};
+    }
+    /** @brief 部分木の高さを計算する。
+     * @param [in] item 項目
+     * @return 配置用部分木 */
+    function measure(item, depth = 0) {
+      const id = item.id ?? DOCUMENT_ROOT_ID;
+      const content = editorSize?.baseNodes?.get(id) ?? measureContent(item);
+      const editing = editorSize && editorSize.id === id;
+      const w = editing ? editorSize.w : content.w, h = editing ? editorSize.h : content.h;
+      widths[depth] = Math.max(widths[depth] ?? 0,w);
       const isCollapsed = Boolean(collapsed?.has(item.id ?? DOCUMENT_ROOT_ID) && item.children.length);
       const kids = isCollapsed ? [] : item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, image, table, block, task, ordinal, lines, styledLines, w, h, depth, kids, childrenH, isCollapsed, span: Math.max(h, childrenH)};
+      return {item, content, w, h, depth, kids, childrenH, isCollapsed, span: Math.max(h, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -1572,7 +1583,7 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, childCount:entry.item.children.length, hiddenCount:entry.isCollapsed ? countDescendants(entry.item) : 0, image: entry.image, table: entry.table, block:entry.block, task:entry.task, ordinal:entry.ordinal, lines: entry.lines, styledLines: entry.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
+      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, childCount:entry.item.children.length, hiddenCount:entry.isCollapsed ? countDescendants(entry.item) : 0, image: entry.content.image, table: entry.content.table, block:entry.content.block, task:entry.content.task, ordinal:entry.content.ordinal, lines: entry.content.lines, styledLines: entry.content.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
@@ -1633,6 +1644,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

@@ -2083,6 +2083,7 @@ function detachNodeEditor() {
     applyMapGeometry(editorBaseLayout);
   }
   editorBaseLayout = null;
+  editorBaseNodes = null;
   originalDisplayNodes = [];
   editingLabel = null;
   $('nodeLineBreak').hidden = true;
@@ -2115,6 +2116,7 @@ function attachNodeEditor() {
   label.addEventListener('selectionchange',retryInlineSelection);
 }
 let editorBaseLayout = null;
+let editorBaseNodes = null;
 /** @brief 既存のDOMを再生成せずにマップの配置を更新する。
  * @param [in] next 新しいマップ配置 */
 function applyMapGeometry(next) {
@@ -2144,20 +2146,32 @@ function applyMapGeometry(next) {
 function resizeNodeEditor() {
   const editor = editingLabel;
   if (!editor || !editorBaseLayout || view!=='map') return;
-  const base = editorBaseLayout.nodes.find(node=>(node.id??DOCUMENT_ROOT_ID)===selected);
+  if (!editorBaseNodes) {
+    editorBaseNodes = new Map(editorBaseLayout.nodes.map(node=>[node.id??DOCUMENT_ROOT_ID,node]));
+  }
+  const base = editorBaseNodes.get(selected);
   if (!base) return;
   const current = layout.nodes.find(node=>(node.id??DOCUMENT_ROOT_ID)===selected);
   if (!current) return;
   const style = getComputedStyle(editor);
+  const draft = editor.textContent;
+  const original = editingTask?.body ?? selectedText;
+  const viewport = $('viewport'), before = editor.getBoundingClientRect();
+  editor.style.width = draft === original ? base.w+'px' : 'max-content';
+  editor.style.minWidth = Tree.MIN_NODE_WIDTH+'px';
+  editor.style.maxWidth = nodeMaxWidth+'px';
   const padding = parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)+parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
   const lineHeight = parseFloat(style.lineHeight) || 20;
   editor.style.height = 'auto';
-  const required = Math.ceil(Math.max(editor.offsetHeight,editor.textContent.split('\n').length*lineHeight+padding));
-  const h = Math.max(base.h,required);
-  editor.style.height = current.h+'px';
-  if (h===current.h) return;
-  const viewport = $('viewport'), before = editor.getBoundingClientRect();
-  applyMapGeometry(layoutDocument(collapsedNodes,{id:selected,w:base.w,h}));
+  const w = editor.offsetWidth;
+  const required = Math.ceil(Math.max(editor.offsetHeight,draft.split('\n').length*lineHeight+padding));
+  const h = Math.max(draft === original ? base.h : 48,required);
+  editor.style.width = w+'px';
+  editor.style.height = h+'px';
+  editor.style.minWidth = '';
+  editor.style.maxWidth = '';
+  if (w===current.w && h===current.h) return;
+  applyMapGeometry(layoutDocument(collapsedNodes,{id:selected,w,h,baseNodes:editorBaseNodes}));
   const after = editor.getBoundingClientRect();
   viewport.scrollLeft += after.left-before.left;
   viewport.scrollTop += after.top-before.top;

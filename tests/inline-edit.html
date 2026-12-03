@@ -739,6 +739,12 @@ document.getElementById('app').addEventListener('load', async () => {
     growing.dispatchEvent(new w.Event('input',{bubbles:true}));
     check(growing===blankEditor() && parseFloat(growing.style.height)>originalHeight && growing.scrollHeight<=growing.clientHeight+1,'Editor grows without clipping or replacement');
     check(parseFloat(findNode('B').style.top)>=parseFloat(growing.style.top)+parseFloat(growing.style.height),'Sibling reflow');
+    growing.textContent='横幅の上限を確認するための長い文字列'.repeat(10);
+    growing.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(parseFloat(growing.style.width)===Number(d.getElementById('nodeMaxWidth').value),'Live editor grows to width limit');
+    growing.textContent='短';
+    growing.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(parseFloat(growing.style.height)===originalHeight && parseFloat(growing.style.width)<Number(d.getElementById('nodeMaxWidth').value),'Live editor shrinks with content');
     key(growing,'Escape');
     check(parseFloat(findNode('A').style.height)===originalHeight,'Cancel restores layout');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

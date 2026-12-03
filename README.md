@@ -1,6 +1,6 @@
 # totonou.
 
-totonou.（トトノウ）は、一つの文書をマインドマップとMarkdownで編集できるWebアプリです。アイデアを枝として広げ、Markdownに切り替えると、その親子関係が見出しや箇条書きになります。文章側で整理した内容もマップに反映されます。
+totonou.（トトノウ）は、一つの文書をマインドマップとMarkdownで編集できるWebアプリです。中心のテーマはMarkdownの見出し1になり、Mindmapで追加した枝は箇条書きになります。文章側で整理した内容もマップに反映されます。
 
 [totonou. を開く](https://chuta2323.github.io/totonou/)
 
@@ -25,6 +25,6 @@ PC・スマートフォンのブラウザで、登録なしで利用できます
 
 ## 自分のWebサーバーで使う
 
-[最新版の配布用ZIP](https://github.com/chuta2323/totonou/releases/latest) を解凍し、フォルダー構成を保ったまま公開ディレクトリに配置します。ビルドは不要です。オフライン利用にはHTTPSまたはlocalhostが必要です。
+[最新のメジャー版の配布用ZIP](https://github.com/chuta2323/totonou/releases/latest) を解凍し、フォルダー構成を保ったまま公開ディレクトリに配置します。ビルドは不要です。オフライン利用にはHTTPSまたはlocalhostが必要です。
 
 [MIT License](LICENSE)
