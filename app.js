@@ -2070,6 +2070,8 @@ function scheduleMarkdownHeight() {
 function detachNodeEditor() {
   if (!editingLabel) return;
   resetInlineTouch();
+  editingLabel.removeEventListener('blur', finishAfterKeyboardDismissal);
+  editingLabel.removeEventListener('compositionend', finishAfterKeyboardDismissal);
   editingLabel.removeEventListener('selectionchange',scheduleInlinePanel);
   editingLabel.removeEventListener('selectionchange',retryInlineSelection);
   editingLabel.removeAttribute('contenteditable');
@@ -2112,6 +2114,8 @@ function attachNodeEditor() {
   label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
   $('nodeLineBreak').hidden = !canBreakNode();
+  label.addEventListener('blur', finishAfterKeyboardDismissal);
+  label.addEventListener('compositionend', finishAfterKeyboardDismissal);
   label.addEventListener('selectionchange',scheduleInlinePanel);
   label.addEventListener('selectionchange',retryInlineSelection);
 }
@@ -2398,6 +2402,18 @@ function handleNodeKey(event) {
 function focusSelectedNode() {
   const button = selectedElement;
   button?.focus({preventScroll:true});
+}
+/** @brief タッチ端末で入力欄からフォーカスが外れたら、変換確定後にノード操作へ戻す。
+ * @param [in] event 入力欄のフォーカス喪失または変換終了 */
+function finishAfterKeyboardDismissal(event) {
+  if (KEYBOARD_POINTER.matches || event.relatedTarget) return;
+  const editor = event.currentTarget;
+  requestAnimationFrame(() => {
+    if (editor !== editingLabel || composingNode || document.hidden) return;
+    if (document.activeElement === document.body || document.activeElement === document.documentElement) {
+      finishNodeEdit();
+    }
+  });
 }
 /** @brief 入力を確定して操作パネルへ戻る。 */
 function finishNodeEdit() {

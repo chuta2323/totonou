@@ -747,6 +747,22 @@ document.getElementById('app').addEventListener('load', async () => {
     check(parseFloat(growing.style.height)===originalHeight && parseFloat(growing.style.width)<Number(d.getElementById('nodeMaxWidth').value),'Live editor shrinks with content');
     key(growing,'Escape');
     check(parseFloat(findNode('A').style.height)===originalHeight,'Cancel restores layout');
+    if (!w.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      edit(findNode('A'));
+      const touchEditor = blankEditor();
+      touchEditor.dispatchEvent(new w.CompositionEvent('compositionstart'));
+      touchEditor.textContent = '入力完了';
+      touchEditor.blur();
+      await new Promise(resolve => w.requestAnimationFrame(resolve));
+      check(blankEditor() === touchEditor,'Keyboard dismissal waits for IME');
+      touchEditor.dispatchEvent(new w.CompositionEvent('compositionend'));
+      await new Promise(resolve => w.requestAnimationFrame(resolve));
+      check(!blankEditor() && findNode('入力完了')?.classList.contains('selected') && !d.getElementById('contextPanel').hidden,'Keyboard dismissal restores selected node toolbar');
+      edit(findNode('入力完了'));
+      blankEditor().blur();
+      await new Promise(resolve => w.requestAnimationFrame(resolve));
+      check(!blankEditor() && !d.getElementById('contextPanel').hidden,'Done without composition restores toolbar');
+    }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;
