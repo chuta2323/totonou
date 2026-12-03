@@ -29,15 +29,37 @@ const MarkdownEdit = (() => {
         info[i] = {depth, body:lines[i].slice(depth), marker:'', continuation:true};
       }
     }
-    const current = info[first];
+    const continuations = new Map();
+    for (let i=0;i<lines.length;i++) {
+      if (!info[i] || blocks.some(block=>i>=block.start&&i<block.end) || noteLines.has(i)) continue;
+      const hard=Tree.readHardBreak(lines,i);
+      if (!hard) continue;
+      for (let j=i+1;j<hard.end;j++) {
+        info[j]={depth:hard.indent,body:lines[j].slice(hard.indent),marker:'',continuation:true};
+        continuations.set(j,i);
+      }
+      i=hard.end-1;
+    }
+    const owner = continuations.get(first) ?? first;
+    const current = info[owner];
     const currentTable = blocks.find(value => first >= value.start && first < value.end);
     if (currentTable && (first !== currentTable.start || command === 'enter')) return null;
     if (blocks.some(table => table.start < first && first < table.end)) return null;
     if (!current || (literalBlockLines(lines).has(first) && !currentTable)) return null;
     const same = () => ({source,start,end});
     const prefix = lines.slice(0, first).reduce((n,line) => n + line.length + 1,0);
+    if (command === 'break') {
+      if (first!==last || currentTable) return null;
+      const insert='  \n'+' '.repeat(current.depth+current.marker.length+1);
+      const before=source.slice(0,start).replace(/[ \t]+$/,'');
+      if (!before.slice(before.lastIndexOf('\n')+1).trim()) return null;
+      const next=before.length+insert.length;
+      return {source:before+insert+source.slice(end),start:next,end:next};
+    }
     if (command === 'enter') {
       if (first !== last) return null;
+      const hard=Tree.readHardBreak(lines,owner);
+      if (hard && first<hard.end-1) return same();
       if (!current.body.trim() || /^\[[ xX]\]\s*$/.test(current.body)) {
         const replacement = ' '.repeat(Math.max(0,current.depth-INDENT)) + (current.depth ? current.marker + ' ' : '');
         return {source:source.slice(0,prefix)+replacement+source.slice(prefix+lines[first].length),start:prefix+replacement.length,end:prefix+replacement.length};
@@ -47,6 +69,7 @@ const MarkdownEdit = (() => {
       const next = start+insert.length;
       return {source:source.slice(0,start)+insert+source.slice(end),start:next,end:next};
     }
+    if (owner!==first) return same();
     // Include descendants, but never consume the next unrelated block.
     let stop = first+1;
     while (stop < lines.length && info[stop] && (info[stop].depth > current.depth || (stop <= last && info[stop].depth === current.depth))) {
@@ -244,11 +267,16 @@ const MarkdownEdit = (() => {
     if (currentTable) {
       first = currentTable.start;
     }
+    for (let i=0;i<=first;i++) {
+      if (Tree.readHardBreak(lines,i)?.end>first) {
+        first=i; break;
+      }
+    }
     const line = lines[first], current = item(line);
-    let destination = currentTable?.end ?? first + 1;
+    let destination = currentTable?.end ?? Tree.readHardBreak(lines,first)?.end ?? first + 1;
     if (current && current.body.trim()) {
       while (destination < lines.length && item(lines[destination])?.depth > current.depth) {
-        destination = blocks.find(value => value.start === destination)?.end ?? destination+1;
+        destination = blocks.find(value => value.start === destination)?.end ?? Tree.readHardBreak(lines,destination)?.end ?? destination+1;
       }
     }
     const marker = current?.marker ?? '-';

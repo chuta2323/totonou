@@ -124,6 +124,7 @@ function render(redraw = true) {
   }
   if (redraw) {
     lastTap = null;
+    Tree.pruneArrows(doc);
     contentKey = Tree.toJson(doc);
     selectedElement = null;
     if (collapsedNodes.size) {
@@ -188,7 +189,7 @@ function emptyNodeInput(label) {
  * @param [in] task 編集開始時のチェック情報、またはnull
  * @return 保存用のノード文字列 */
 function nodeEditText(body, task) {
-  const text = body.trim();
+  const text = body.includes('\n') ? body.split('\n').map(line=>line.trim()).join('\n').trim() : body.trim();
   return task && text ? task.prefix + text : text;
 }
 /** @brief 未確定の新規ノードを取り消し、追加前の状態と履歴を維持する。 */
@@ -236,7 +237,7 @@ function flush() {
     notify('');
   }
   if (view !== 'markdown' && pos && !removeEmpty) {
-    try { Tree.normalize([{text: label, children: [], ...(pos.item.block ? {block:true} : {})}], false); }
+    try { Tree.normalize([{text: label, children: [], format:pos.item.format, ...(pos.item.block ? {block:true} : {})}], false); }
     catch (err) {
       notify(err.message, true);
       if (editingNode) {
@@ -246,7 +247,7 @@ function flush() {
     }
   }
   let roots = null;
-  let markdownSource, markdownNote;
+  let markdownSource, markdownNote, markdownArrows;
   if (view === 'markdown' && $('markdownText').value !== mdBase) {
     try {
       const source = MarkdownEdit.expandImages($('markdownText').value, imageRefs);
@@ -280,6 +281,10 @@ function flush() {
         }
       }
       Tree.normalize(roots,false);
+      Tree.validateHeadings(roots);
+      const mapped = Tree.remapArrows(doc,roots);
+      if (mapped.lost && !confirm(mapped.lost+'件の矢印の接続先を特定できません。該当する矢印を解除して反映しますか？')) return false;
+      markdownArrows = mapped.links;
     }
     catch (err) { notify(err.message, true); return false; }
   }
@@ -295,6 +300,7 @@ function flush() {
       }
       Tree.reconcileLinks(doc.roots, renamedRoots, doc.title, title);
       Tree.normalize(renamedRoots,false);
+      Tree.validateHeadings(renamedRoots);
     } catch (error) {
       if (!removeEmpty) {
         notify(error.message,true); editingLabel?.focus({preventScroll:true}); return false;
@@ -328,6 +334,7 @@ function flush() {
     doc.title = title;
     if (roots) {
       doc.roots = roots;
+      doc.crossLinks = markdownArrows;
       if (markdownNote) {
         doc.note = markdownNote;
       } else {
@@ -372,6 +379,8 @@ function edit(action, provisional = false, reconcile = true) {
       Tree.reconcileLinks(previous.doc.roots, doc.roots, previous.doc.title, doc.title);
     }
     Tree.normalize(doc.roots,false);
+    Tree.validateHeadings(doc.roots);
+    Tree.pruneArrows(doc);
     delete doc.markdownSource;
   } catch (err) {
     doc = previous.doc; selected = previous.selected; notify(err.message, true); render(); return false;
@@ -463,9 +472,23 @@ function bindNodeInteraction(element, id) {
   element.addEventListener('paste', event => {
     if (editingLabel !== element) return;
     event.preventDefault();
-    const text = event.clipboardData?.getData('text/plain').replace(/[\r\n]+/g, ' ') ?? '';
+    const raw = event.clipboardData?.getData('text/plain') ?? '';
+    const text = canBreakNode() ? raw.replace(/\r\n?/g,'\n') : raw.replace(/[\r\n]+/g,' ');
     if (text) {
-      document.execCommand('insertText', false, text);
+      const editor=editingLabel;
+      const selection=window.getSelection();
+      if (!selection?.rangeCount) return;
+      const range=selection.getRangeAt(0);
+      if (!editor.contains(range.startContainer)||!editor.contains(range.endContainer)) return;
+      const prefix=document.createRange();
+      prefix.selectNodeContents(editor); prefix.setEnd(range.startContainer,range.startOffset);
+      const start=prefix.toString().length,end=start+range.toString().length;
+      const expected=editor.textContent.slice(0,start)+text+editor.textContent.slice(end);
+      if (!document.execCommand('insertText',false,text) || editor.textContent!==expected) {
+        editor.textContent=expected;
+        selectInlineOffsets(editor,start+text.length,start+text.length);
+      }
+      refreshStatus();
     }
   });
   element.addEventListener('drop', event => {
@@ -478,7 +501,16 @@ function bindNodeInteraction(element, id) {
       handleNodeKey(event);
       return;
     }
-    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) {
+      if (selected !== id || linkSource || nodeDrag || view !== 'map') return;
+      event.preventDefault();
+      if (!event.repeat && edit(()=>Tree.moveByArrow(doc.roots,id,event.key))) {
+        revealSelectedNode();
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
     if (linkSource && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault(); finishCrossLink(id); return;
     }
@@ -1432,11 +1464,16 @@ function cancelCrossLink() {
 function finishCrossLink(id) {
   const from = linkSource;
   if (!from) return;
-  if (id === from || !Tree.crossLinkAnchor(doc.roots, id, doc.title)) {
-    notify('リンク先は見出し、または階層を維持して見出し化できる別のノードを選択してください。',true); return;
+  if (id === from || !Tree.arrowTargets(doc.roots).has(id)) {
+    notify('接続先には別のノードを選択してください。',true); return;
   }
   linkSource = null;
-  if (edit(()=>Tree.toggleCrossLink(doc.roots, from, id, doc.title), false, false)) {
+  const source = doc.markdownSource;
+  if (edit(()=>Tree.toggleArrow(doc,from,id),false,false)) {
+    if (source !== undefined) {
+      doc.markdownSource = source;
+      render();
+    }
     notify('クロスリンクを更新しました。'); revealSelectedNode();
   } else {
     syncContext();
@@ -1451,7 +1488,7 @@ $('crossLink').onclick = () => {
     collapsedNodes.clear(); render();
   }
   linkSource = selected; syncContext();
-  notify('接続先を選択（必要なら見出し化、再選択で解除、Escで取消）');
+  notify('接続先を選択（再選択で解除、Escで取消）');
 };
 for (const button of document.querySelectorAll('[data-node-format]')) {
   button.onclick = () => {
@@ -1509,7 +1546,7 @@ $('fileInput').onchange = async () => {
   }
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
-$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots}; collapsedNodes.clear(); if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
+$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots, crossLinks: imported.crossLinks ?? []}; collapsedNodes.clear(); if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
   const select = $('exportFormat');
@@ -1523,14 +1560,14 @@ $('exportBtn').onclick = () => {
 /** @brief 出力形式に応じて利用できる操作を設定する。 */
 function syncExportFormat() {
   const format = $('exportFormat').value;
-  const restricted = !EXPORT_FORMATS[view].includes(format) || (format === 'opml' && (Tree.hasNotes(doc) || doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); })));
+  const restricted = !EXPORT_FORMATS[view].includes(format) || (format === 'opml' && (doc.crossLinks?.length || Tree.hasNotes(doc) || doc.roots.some(function containsNewFormat(item) { return item.block || item.format==='ordered' || item.children.some(containsNewFormat); })));
   $('exportFormat').disabled = exportBusy;
   $('copyExport').hidden = format === 'png';
   $('copyExport').disabled = restricted || exportBusy;
   $('downloadExport').disabled = restricted || exportBusy;
   $('downloadExport').textContent = exportBusy ? '生成中…' : '保存';
   $('exportNote').textContent = restricted ? '新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。' : {
-    markdown:'見出しと箇条書き。文書名は先頭の見出しとファイル名に使用します。',
+    markdown:'見出しと箇条書き。矢印は含まれません。全情報の保存にはJSONを使用してください。',
     opml:'対応するアウトライナーで再利用できます。',
     json:'タイトルと階層を保持するtotonouの編集用形式です。',
     svg:'マインドマップ全体をベクター画像で保存します。',
@@ -1575,7 +1612,7 @@ async function downloadDocument() {
     link.remove();
     // モバイルブラウザがダウンロードを開始する余裕を確保する。
     setTimeout(() => URL.revokeObjectURL(url),30000);
-    if (!VISUAL_EXPORTS.has(format)) {
+    if (!VISUAL_EXPORTS.has(format) && (format==='json' || !doc.crossLinks?.length)) {
       saved = contentKey;
     }
     $('exportDialog').close();
@@ -1947,8 +1984,8 @@ function handleMarkdownKey(event) {
   let command;
   if (event.key === 'Tab' && !event.altKey) {
     command = event.shiftKey ? 'outdent' : 'indent';
-  } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
-    command = 'enter';
+  } else if (event.key === 'Enter' && !event.altKey) {
+    command = event.shiftKey ? 'break' : 'enter';
   } else if (event.altKey && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
     command = event.key === 'ArrowUp' ? 'up' : 'down';
   }
@@ -2036,6 +2073,7 @@ function detachNodeEditor() {
   editingLabel.replaceChildren(...originalDisplayNodes);
   originalDisplayNodes = [];
   editingLabel = null;
+  $('nodeLineBreak').hidden = true;
   editingTask = null;
   composingNode = false;
 }
@@ -2055,9 +2093,10 @@ function attachNodeEditor() {
   label.textContent = pendingAddition ? '' : editingTask?.body ?? selectedText;
   label.setAttribute('contenteditable', 'plaintext-only');
   label.setAttribute('role', 'textbox');
-  label.setAttribute('aria-multiline', 'false');
+  label.setAttribute('aria-multiline', String(canBreakNode()));
   label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
+  $('nodeLineBreak').hidden = !canBreakNode();
   label.addEventListener('selectionchange',scheduleInlinePanel);
   label.addEventListener('selectionchange',retryInlineSelection);
 }
@@ -2076,10 +2115,10 @@ function syncContext() {
   const changeable = Tree.isTextNode(item);
   $('editNote').disabled = !changeable && selected !== DOCUMENT_ROOT_ID;
   $('editNote').setAttribute('aria-pressed', String(Boolean(selected === DOCUMENT_ROOT_ID ? doc.note : item?.note)));
-  if (changeable && !linkTargets) {
-    linkTargets = Tree.crossLinkTargets(doc.roots, doc.title);
+  if (!linkTargets) {
+    linkTargets = Tree.arrowTargets(doc.roots);
   }
-  const targets = changeable ? linkTargets : new Set();
+  const targets = selected ? linkTargets : new Set();
   link.disabled = targets.size === 0 || (targets.size === 1 && targets.has(selected));
   link.setAttribute('aria-pressed',String(Boolean(linkSource)));
   const world = $('mapWorld');
@@ -2091,12 +2130,11 @@ function syncContext() {
   }
   const heading = selected === DOCUMENT_ROOT_ID || Boolean(layout?.nodes.find(node => node.id === selected)?.heading);
   const format = selected === DOCUMENT_ROOT_ID ? 'heading' : changeable ? Tree.nodeFormat(item, heading) : null;
-  const canHead = changeable && (heading || targets.has(selected));
   for (const button of document.querySelectorAll('[data-node-format]')) {
     const kind = button.dataset.nodeFormat;
-    button.disabled = !changeable || (kind === 'heading' && !canHead);
+    button.disabled = !changeable || heading;
     button.setAttribute('aria-pressed', String(kind === format));
-    button.title = kind === 'heading' && !canHead && changeable ? '親子関係を維持できないため見出しに変更できません' : button.getAttribute('aria-label');
+    button.title = heading && changeable ? '見出しの書式はMarkdown側で変更してください' : button.getAttribute('aria-label');
   }
   document.body.classList.toggle('context-open', visible);
   syncImageAction();
@@ -2210,6 +2248,35 @@ function advanceNodeEdit(above = false) {
     add(true, above);
   }
 }
+/** @brief 通常の本文ノードだけに改行を許可する。
+ * @retval true 改行可能
+ * @retval false 見出しまたは中心ノード */
+function canBreakNode() {
+  return Boolean(selected && selected!==DOCUMENT_ROOT_ID && Tree.find(doc.roots,selected)?.item.format!=='heading');
+}
+/** @brief プレーンテキスト改行を挿入し、同じノードの編集を継続する。 */
+function insertNodeBreak() {
+  if (!editingLabel || composingNode || !canBreakNode()) return;
+  const editor=editingLabel, selection=window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range=selection.getRangeAt(0);
+  if (!editor.contains(range.startContainer)||!editor.contains(range.endContainer)) return;
+  const prefix=document.createRange();
+  prefix.selectNodeContents(editor);
+  prefix.setEnd(range.startContainer,range.startOffset);
+  const start=prefix.toString().length,end=start+range.toString().length;
+  const source=editor.textContent;
+  const expected=source.slice(0,start)+'\n'+source.slice(end);
+  editor.focus({preventScroll:true});
+  if (!document.execCommand('insertText',false,'\n') || editor.textContent!==expected) {
+    editor.textContent=expected;
+    selectInlineOffsets(editor,start+1,start+1);
+  }
+  refreshStatus();
+}
+$('nodeLineBreak').addEventListener('pointerdown',event=>event.preventDefault());
+$('nodeLineBreak').addEventListener('mousedown',event=>event.preventDefault());
+$('nodeLineBreak').onclick=insertNodeBreak;
 /** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
  * @param [in] event キーボードイベント */
 function handleNodeKey(event) {
@@ -2224,8 +2291,10 @@ function handleNodeKey(event) {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       finishNodeEdit();
-    } else {
-      advanceNodeEdit(event.shiftKey);
+    } else if (event.shiftKey && canBreakNode()) {
+      insertNodeBreak();
+    } else if (!event.shiftKey) {
+      advanceNodeEdit();
     }
   }
 }

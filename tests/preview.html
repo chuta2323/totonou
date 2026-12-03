@@ -60,6 +60,8 @@ function run() {
   check(target.querySelector('h1')?.dataset.headingAnchor==='文書','Footnote excluded from heading anchor');
   check(target.querySelectorAll('.footnotes li')[1]?.textContent==='<script> & メモ\n2行目','Multiline note as literal text');
   check(!target.querySelector('script'),'Footnote safety');
+  Preview.render(target,'- 1行目  \n  **2行目**\n- 次');
+  check(target.querySelectorAll('li').length===2 && target.querySelector('li br') && target.querySelector('li strong')?.textContent==='2行目','Hard break preview');
   Preview.render(target, '');
   check(!target.textContent, 'empty');
   document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';

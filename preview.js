@@ -59,7 +59,12 @@ const Preview = (() => {
       image.draggable = false;
       parent.append(image);
     } else {
-      appendRuns(parent, Tree.inlineRuns(source));
+      for (const [index,line] of source.split('\n').entries()) {
+        if (index) {
+          parent.append(document.createElement('br'));
+        }
+        appendRuns(parent,Tree.inlineRuns(line));
+      }
     }
   }
 
@@ -181,7 +186,11 @@ const Preview = (() => {
       if (table) {
         index = table.end - 1;
       }
-      const rawLabel = raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
+      const hard = table ? null : Tree.readHardBreak(lines,index);
+      if (hard) {
+        index = hard.end-1;
+      }
+      const rawLabel = hard ? hard.text : raw.trim().replace(/^(?:#{1,6}|[-+*]|\d{1,9}[.)])\s+/, '');
       let entry;
       try {
         entry = table ? {text:rawLabel} : Tree.splitNote(rawLabel, notes);

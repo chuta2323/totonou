@@ -72,6 +72,11 @@ function run() {
   try { MarkdownEdit.insertImage(noteSource,noteCursor,label); } catch { blocked = true; }
   if (!blocked) throw Error('Footnote insertion protection');
   checks += 3;
+  const breakResult=MarkdownEdit.apply('- A',3,3,'break');
+  if (breakResult?.source!=='- A  \n  ' || breakResult.start!==8) throw Error('Hard break insertion');
+  const multi='- A\n- B  \n  C';
+  if (MarkdownEdit.apply(multi,5,5,'indent')?.source!=='- A\n  - B  \n    C') throw Error('Hard break indent');
+  checks+=2;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }

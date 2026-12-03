@@ -32,7 +32,7 @@ function run() {
     for(const raw of ['| a | b |','a | b\n---|---','<div>foo</div>','- ```','> [!NOTE]\n> body','    indented code']) {
       let rejected=false;try{Tree.parse(raw,'markdown')}catch{rejected=true}if(!rejected)throw Error('Accepted unsupported '+raw);tests++;
     }
-    for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\nline']) {
+    for(const raw of ['bad\u0000','bad\u0001','bad\ud800','bad\n\nline']) {
       let rejected=false;try{Tree.normalize([{text:raw,children:[]}])}catch{rejected=true}if(!rejected)throw Error('Accepted invalid label');tests++;
     }
     if(!Tree.parse('<opml><body><outline text="abc" _note="loss"/></body></opml>','opml').warning)throw Error('No OPML warning');
@@ -44,39 +44,17 @@ function run() {
     tests++;
     const old=Tree.parse('<map TREEFORM_TITLE="old"><node TEXT="old" TREEFORM_FOREST="true"><node TEXT="child"/></node></map>','mindmap');if(old.roots[0].text!=='child')throw Error('Legacy MM');
     const n = Tree.node;
-    const headingCases = [
-      {roots:[n('A',[n('B',[n('C',[n('D',[n('**E**')]),n('F')])])])], expected:'# A\n## B\n### C\n- D\n  - **E**\n- F\n'},
-      {roots:[n('A')], expected:'- A\n'},
-      {roots:[n('A',[n('B'),n('C',[n('D')])])], expected:'# A\n- B\n- C\n  - D\n'},
-      {roots:[n('A',[n('B',[n('C')]),n('D'),n('E',[n('F')])])], expected:'# A\n- B\n  - C\n- D\n- E\n  - F\n'},
-      {roots:[n('A',[n('B')]),n('C')], expected:'- A\n  - B\n- C\n'},
-      {roots:[n('A',[n('B')]),n('C',[n('D')])], expected:'# A\n- B\n# C\n- D\n'},
-      {roots:[n('旅行計画',[n('事前準備',[n('宿泊予約'),n('交通手段'),n('持ち物',[n('着替え'),n('充電器')])]),n('観光',[n('温泉'),n('食事')])])], expected:'# 旅行計画\n## 事前準備\n- 宿泊予約\n- 交通手段\n- 持ち物\n  - 着替え\n  - 充電器\n## 観光\n- 温泉\n- 食事\n'},
-      {roots:[n('A'),n('B',[n('C')])], expected:'- A\n- B\n  - C\n'},
-      {roots:[], expected:''}
-    ];
-    for (const {roots, expected} of headingCases) {
-      const doc = {title:'test',roots};
-      const output = Tree.toMarkdown(doc);
-      const canonical = '# test\n'+expected.replace(/^#{1,5} /gm, match=>'#'+match);
-      if (output !== canonical) throw Error('Heading output: '+output);
-      const restored = Tree.parse(output,'markdown','test.md');
-      if (Tree.rootsKey(restored.roots) !== Tree.rootsKey(doc.roots)) throw Error('Heading roundtrip: '+output);
-      tests += 2;
-    }
+    const plainTree={title:'test',roots:[n('A',[n('B',[n('C')])]),n('D',[n('E')])]};
+    const expectedPlain='# test\n- A\n  - B\n    - C\n- D\n  - E\n';
+    if (Tree.toMarkdown(plainTree)!==expectedPlain || Tree.rootsKey(Tree.parse(expectedPlain,'markdown').roots)!==Tree.rootsKey(plainTree.roots)) throw Error('No automatic headings');
+    tests+=2;
     const formatted = Tree.parse('# test\n## A\n- B\n### C\n- D\n','markdown');
     if (Tree.headingPlan(formatted.roots).get(formatted.roots[0].children[1].id) !== 3) throw Error('Explicit heading');
     delete formatted.markdownSource;
     formatted.roots[0].children[1].text = 'C2';
     if (Tree.toMarkdown(formatted) !== '# test\n## A\n- B\n### C2\n- D\n') throw Error('Heading retained');
     if (Tree.toJson(Tree.parse(Tree.toJson(formatted),'json')) !== Tree.toJson(formatted)) throw Error('Format JSON');
-    const leaf = Tree.node('leaf');
-    const root = Tree.node('root',[leaf]);
-    leaf.format = Tree.toggleFormat([root],leaf.id);
-    if (leaf.format !== 'heading' || Tree.toText([root],true) !== '## root\n### leaf\n') throw Error('Toggle leaf heading');
-    leaf.format = Tree.toggleFormat([root],leaf.id);
-    if (leaf.format !== 'list' || Tree.toText([root],true) !== '## root\n- leaf\n') throw Error('Toggle list');
-    tests += 5;
+    tests += 3;
     const moveA = n('A',[n('child')]), moveB = n('B'), moveC = n('C'), movable = [moveA,moveB,moveC];
     if (!Tree.move(movable,moveC.id,moveA.id,'before') || movable[0] !== moveC) throw Error('Move before');
     if (!Tree.move(movable,moveC.id,moveB.id,'after') || movable[2] !== moveC) throw Error('Move after');
@@ -84,6 +62,18 @@ function run() {
     if (Tree.move(movable,moveB.id,moveA.id,'child') || Tree.move(movable,moveB.id,moveB.id,'after')) throw Error('Cycle');
     if (Tree.move(movable,moveB.id,moveC.id,'before')) throw Error('No-op');
     tests += 5;
+    {
+      const child = n('子'), a = n('A'), b = n('B',[child]), c = n('C');
+      const roots = [a,b,c], ids = [a.id,b.id,c.id,child.id];
+      if (!Tree.moveByArrow(roots,b.id,'ArrowUp') || roots[0]!==b) throw Error('Ctrl Up move');
+      if (!Tree.moveByArrow(roots,b.id,'ArrowDown') || roots[1]!==b) throw Error('Ctrl Down move');
+      if (!Tree.moveByArrow(roots,b.id,'ArrowRight') || a.children[0]!==b || b.children[0]!==child) throw Error('Ctrl Right subtree');
+      if (!Tree.moveByArrow(roots,b.id,'ArrowLeft') || roots[1]!==b || b.children[0]!==child) throw Error('Ctrl Left subtree');
+      const before=JSON.stringify(roots);
+      if (Tree.moveByArrow(roots,a.id,'ArrowRight') || Tree.moveByArrow(roots,a.id,'ArrowUp') || Tree.moveByArrow(roots,a.id,'ArrowLeft') || Tree.moveByArrow(roots,c.id,'ArrowDown') || Tree.moveByArrow(roots,Tree.DOCUMENT_ROOT_ID,'ArrowDown') || JSON.stringify(roots)!==before) throw Error('Ctrl Arrow boundaries');
+      if (ids.join()!==[a.id,b.id,c.id,child.id].join()) throw Error('Move retains node IDs');
+      tests+=6;
+    }
     const imageLabel = "![sample](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZQAAAABJRU5ErkJggg==)";
     const imageDoc = {title:'image',roots:[n('parent',[n(imageLabel,[],'list')])]};
     for (const [format,fn] of Object.entries(encode)) {
@@ -101,29 +91,27 @@ function run() {
     if (Tree.parse(table,'markdown').roots[0].text !== table) throw Error('Standalone table');
     if (!Tree.layout(tableDoc).nodes.find(node => node.table) || !Tree.toSvg(tableDoc).includes('100円')) throw Error('Table layout');
     tests += 2;
-    const linked = Tree.parse('- 課題\n# 対策\n- 手順\n# 対策\n- 別手順\n','markdown');
-    const [from,first,to] = linked.roots;
-    if (!Tree.toggleCrossLink(linked.roots,from.id,to.id)) throw Error('Add cross-link');
-    if (!from.text.includes('#対策-1') || Tree.layout(linked).crossLinks[0]?.to.id !== to.id) throw Error('Duplicate headings');
-    const beforeRename = structuredClone(linked.roots);
-    to.text = '改善'; Tree.reconcileLinks(beforeRename,linked.roots);
-    if (!from.text.includes('#改善') || !Tree.toSvg(linked).includes('stroke-dasharray="6 4"')) throw Error('Link rename');
-    const back = Tree.parse(Tree.toMarkdown(linked),'markdown');
-    if (Tree.layout(back).crossLinks.length !== 1) throw Error('Link roundtrip');
-    tests += 4;
-    const auto = Tree.parse('- 元 [既存](#同名)\n- 同名\n# 同名\n- 子\n','markdown');
-    const [autoFrom, autoTo, oldTarget] = auto.roots;
-    const beforeAuto = Tree.rootsKey(auto.roots);
-    if (Tree.crossLinkTargets(auto.roots).has(autoFrom.id) || !Tree.crossLinkTargets(auto.roots).has(autoTo.id)) throw Error('Heading candidates');
-    if (Tree.toggleCrossLink(auto.roots,autoFrom.id,autoFrom.id) || Tree.rootsKey(auto.roots)!==beforeAuto) throw Error('Invalid target mutation');
-    if (!Tree.toggleCrossLink(auto.roots,autoFrom.id,autoTo.id) || autoTo.format!=='heading') throw Error('Auto heading');
-    const autoLinks = Tree.layout(auto).crossLinks;
-    if (autoLinks.length!==2 || !autoLinks.some(edge=>edge.to.id===autoTo.id) || !autoLinks.some(edge=>edge.to.id===oldTarget.id)) throw Error('Preserve duplicate heading links');
-    delete auto.markdownSource;
-    const autoBack = Tree.parse(Tree.toMarkdown(auto),'markdown');
-    if (Tree.rootsKey(autoBack.roots)!==Tree.rootsKey(auto.roots) || Tree.layout(autoBack).crossLinks.length!==2) throw Error('Auto heading roundtrip');
-    if (!Tree.toggleCrossLink(auto.roots,autoFrom.id,autoTo.id) || autoTo.format!=='heading' || Tree.layout(auto).crossLinks.length!==1) throw Error('Unlink preserves heading');
-    tests += 6;
+    const linked=Tree.parse('# 文書\n- 課題\n- 対策  \n  詳細\n','markdown');
+    const [from,to]=linked.roots, beforeLink=Tree.toMarkdown(linked);
+    if (!Tree.toggleArrow(linked,from.id,to.id) || Tree.toMarkdown(linked)!==beforeLink || to.format==='heading') throw Error('Independent arrow');
+    if (Tree.layout(linked).crossLinks[0]?.to.id!==to.id) throw Error('Arrow layout');
+    to.text='改善\n詳細'; delete linked.markdownSource;
+    if (Tree.layout(linked).crossLinks[0]?.to.id!==to.id || !Tree.toSvg(linked).includes('stroke-dasharray="6 4"')) throw Error('Arrow rename');
+    const arrowJson=Tree.toJson(linked), restoredArrow=Tree.parse(arrowJson,'json');
+    if (Tree.toJson(restoredArrow)!==arrowJson || Tree.layout(restoredArrow).crossLinks.length!==1) throw Error('Arrow JSON roundtrip');
+    if (Tree.layout(Tree.parse(Tree.toMarkdown(linked),'markdown')).crossLinks.length) throw Error('No arrows in Markdown');
+    const reordered=Tree.parse('# 文書\n- 改善  \n  詳細\n- 課題\n','markdown');
+    const mapped=Tree.remapArrows(linked,reordered.roots);
+    if (mapped.lost || mapped.links[0]?.to!==reordered.roots[0].id) throw Error('Remap reordered arrow');
+    if (Tree.remapArrows(linked,Tree.parse('- 改善\n','markdown').roots).lost!==1) throw Error('Ambiguous arrow loss');
+    if (!Tree.toggleArrow(linked,from.id,to.id) || linked.crossLinks.length) throw Error('Remove arrow');
+    const hard=Tree.parse('# 文書\n- [x] 1行目  \n  **2行目**  \n  1\\. 数字\n  - 子\n','markdown');
+    delete hard.markdownSource;
+    if (hard.roots[0].text!=='[x] 1行目\n**2行目**\n1. 数字' || Tree.rootsKey(Tree.parse(Tree.toMarkdown(hard),'markdown').roots)!==Tree.rootsKey(hard.roots)) throw Error('Hard break canonical roundtrip');
+    if (Tree.layout(hard).nodes[1].lines.length!==3 || !Tree.layout(hard).nodes[1].task.checked) throw Error('Hard break layout');
+    const legacy=Tree.parse(JSON.stringify({schemaVersion:1,titleHeading:true,title:'文書',roots:[{text:'元 [参照](#先)',format:'list',children:[]},{text:'先',format:'heading',children:[]}]}),'json');
+    if (legacy.roots[0].text!=='元' || Tree.layout(legacy).crossLinks.length!==1) throw Error('Legacy arrow migration');
+    tests+=11;
     const extensions = Tree.parse('3. 準備\n   - [x] 確認\n   - \x60\x60\x60js\n       const x=1;\n     \x60\x60\x60\n4. 実行\n- > 引用\n  > 続き\n- ***\n','markdown');
     const restoredExtensions = Tree.parse(Tree.toText(extensions.roots,true),'markdown');
     if (Tree.rootsKey(restoredExtensions.roots)!==Tree.rootsKey(extensions.roots) || [...Tree.orderedNumbers(restoredExtensions.roots).values()].join()!=='3,4') throw Error('Extended roundtrip');
@@ -172,20 +160,14 @@ function run() {
     if (h1.title!=='文書' || h1.roots[0].text!=='章' || Tree.toMarkdown(h1)!=='# 文書\n## 章\n- 本文\n') throw Error('H1 model');
     const multi = Tree.parse('# A\n- x\n# B\n- y\n','markdown','file.md');
     if (multi.title!=='file' || multi.roots.length!==2 || Tree.toMarkdown(multi)!=='# file\n## A\n- x\n## B\n- y\n') throw Error('Multiple H1');
-    const rootLink = Tree.parse('# Title\n- source\n## Title\n','markdown');
-    const sourceNode = rootLink.roots[0], duplicate = rootLink.roots[1];
-    if (!Tree.toggleCrossLink(rootLink.roots,sourceNode.id,Tree.DOCUMENT_ROOT_ID,rootLink.title) || !Tree.toggleCrossLink(rootLink.roots,sourceNode.id,duplicate.id,rootLink.title)) throw Error('H1 links');
-    if (!Tree.layout(rootLink).crossLinks.some(edge=>edge.to.root) || !sourceNode.text.includes('#title-1')) throw Error('H1 anchor collision');
-    const oldRoots = structuredClone(rootLink.roots);
-    Tree.reconcileLinks(oldRoots,rootLink.roots,'Title','Renamed');
+    const rootLink=Tree.parse('# Title\n- source\n## Title\n','markdown');
+    const sourceNode=rootLink.roots[0],duplicate=rootLink.roots[1];
+    if (!Tree.toggleArrow(rootLink,sourceNode.id,Tree.DOCUMENT_ROOT_ID) || !Tree.toggleArrow(rootLink,duplicate.id,sourceNode.id)) throw Error('Root and body arrows');
     rootLink.title='Renamed';
-    if (!sourceNode.text.includes('#renamed') || !sourceNode.text.includes('#title)') || Tree.layout(rootLink).crossLinks.length!==2) throw Error('Title rename anchors');
-    const legacyJson = JSON.stringify({schemaVersion:1,title:'Title',roots:[{text:'source [link](#title)',children:[],format:'list'},{text:'Title',children:[],format:'heading'}],markdownSource:'- source [link](#title)\n# Title\n'});
-    const migrated = Tree.parse(legacyJson,'json');
-    if (!migrated.roots[0].text.includes('#title-1') || Tree.layout(migrated).crossLinks[0]?.to.root) throw Error('Legacy title collision');
-    tests += 6;
+    if (!Tree.layout(rootLink).crossLinks.some(edge=>edge.to.root) || Tree.layout(rootLink).crossLinks.length!==2) throw Error('Root rename');
+    tests+=2;
     const formatDoc=Tree.parse('# 書式\n- 項目\n','markdown'), formatNode=formatDoc.roots[0];
-    for (const [kind, expected] of [['ordered','1. 項目'],['task','- [ ] 項目'],['heading','## 項目'],['list','- 項目']]) {
+    for (const [kind, expected] of [['ordered','1. 項目'],['task','- [ ] 項目'],['list','- 項目']]) {
       if (!Tree.setNodeFormat(formatDoc.roots,formatNode.id,kind) || Tree.toText(formatDoc.roots,true)!==expected+'\n') throw Error('Format choice '+kind);
       tests++;
     }
@@ -220,6 +202,7 @@ function run() {
     {
       const folded = Tree.parse('# 文書\n## 同名\n- A\n## 同名\n- B\n## 末尾\n- C [リンク](#同名-1)\n','markdown');
       const hidden = folded.roots[0], target = folded.roots[1], source = folded.roots[2].children[0];
+      Tree.toggleArrow(folded,source.id,target.id);
       const beforeFold = Tree.toJson(folded);
       const folds = new Set([hidden.id]);
       const partial = Tree.layout(folded,folds);
