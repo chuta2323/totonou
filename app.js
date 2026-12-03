@@ -52,6 +52,8 @@ let previewSource = null;
 let importName = '';
 let importRequest = 0;
 let layout = null;
+let nodeMaxWidth = Tree.DEFAULT_NODE_WIDTH;
+const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
 const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
 let nodeDrag = null;
@@ -712,9 +714,76 @@ function applyZoom() {
   $('mapSizer').style.width = `${layout.width * zoom}px`; $('mapSizer').style.height = `${layout.height * zoom}px`;
   $('mapWorld').style.transform = `scale(${zoom})`; $('zoomValue').textContent = `${Math.round(zoom * 100)}%`;
 }
+/** @brief ブラウザと同じフォントで文字幅を計測する関数を生成する。
+ * @return 文字幅の計測関数 */
+function createNodeMeasurer() {
+  const context = document.createElement('canvas').getContext('2d');
+  if (!context) return Tree.estimateRunWidth;
+  const style = getComputedStyle(document.documentElement);
+  const font = style.fontFamily;
+  const mono = style.getPropertyValue('--font-mono').trim();
+  const cache = new Map();
+  return (run,root) => {
+    if (run.kind === 'task') return 26;
+    const weight = root || run.kind === 'bold' || run.kind === 'boldItalic' ? 700 : 400;
+    const italic = run.kind === 'italic' || run.kind === 'boldItalic';
+    const family = run.kind === 'code' ? mono : font;
+    const key = (italic ? 'italic ' : '')+weight+' 14px '+family;
+    const text = run.text.replace(/\t/g,'        ');
+    const cacheKey = key+'\n'+text;
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
+    context.font = key;
+    const width = context.measureText(text).width;
+    if (cache.size < 12000) {
+      cache.set(cacheKey,width);
+    }
+    return width;
+  };
+}
+/** @brief 文書全体または折りたたみ表示の配置を同じ幅設定で計算する。
+ * @param [in] collapsed 折りたたむ項目の集合
+ * @return マップ配置 */
+function layoutDocument(collapsed = null) {
+  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer());
+}
+/** @brief 表示設定を復元する。文書や履歴には含めない。 */
+function initializeNodeWidth() {
+  const control = $('nodeMaxWidth');
+  try {
+    if (!new URLSearchParams(location.search).has('no-recovery')) {
+      nodeMaxWidth = Tree.normalizeNodeWidth(Number(localStorage.getItem(NODE_WIDTH_STORAGE_KEY)));
+    }
+  } catch {
+    nodeMaxWidth = Tree.DEFAULT_NODE_WIDTH;
+  }
+  for (const width of Tree.NODE_WIDTH_OPTIONS) {
+    const option = document.createElement('option');
+    option.value = String(width);
+    option.textContent = width+' px';
+    control.append(option);
+  }
+  control.value = String(nodeMaxWidth);
+  control.onchange = () => {
+    if (!flush()) {
+      control.value = String(nodeMaxWidth);
+      return;
+    }
+    nodeMaxWidth = Tree.normalizeNodeWidth(Number(control.value));
+    try {
+      if (!new URLSearchParams(location.search).has('no-recovery')) {
+        localStorage.setItem(NODE_WIDTH_STORAGE_KEY,String(nodeMaxWidth));
+      }
+    } catch {
+      notify('最大幅の設定を端末に保存できませんでした。現在の画面では利用できます。',true);
+    }
+    render();
+    selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
+    positionContext();
+  };
+}
 /** @brief マップを描画する。 */
 function renderMap() {
-  layout = Tree.layout(doc,collapsedNodes); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
+  layout = layoutDocument(collapsedNodes); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
   world.style.width = `${layout.width}px`; world.style.height = `${layout.height}px`;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
   if (layout.edges.length) {
@@ -892,7 +961,7 @@ function history(undo) {
 /** @brief 折りたたんだ枝も含めて文書全体を描画する。
  * @return SVG文字列 */
 function documentSvg() {
-  return Tree.toSvg(doc, collapsedNodes.size ? undefined : layout);
+  return Tree.toSvg(doc, collapsedNodes.size || !layout ? layoutDocument() : layout);
 }
 /** @brief ファイル形式に応じた出力を生成する。
  * @param [in] format 出力形式
@@ -2482,5 +2551,6 @@ for (const id of ['noteDialog','tableDialog','blockDialog']) {
   $(id).addEventListener('input',scheduleRecovery);
   $(id).addEventListener('close',scheduleRecovery);
 }
+initializeNodeWidth();
 render(); centerMap();
 initializeRecovery();

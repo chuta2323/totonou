@@ -233,6 +233,23 @@ function run() {
       if (!Tree.expandAncestors(nested.roots,leaf.id,nestedFolds) || nestedFolds.size || Tree.layout(nested,nestedFolds).nodes.length!==4) throw Error('Expand ancestors');
       tests += 5;
     }
+    {
+      const widthDoc = {title:'文書',roots:[Tree.node('短い'),Tree.node('長い文章'.repeat(25)),Tree.node('**太字**と*斜体*'),Tree.node('[x] チェック'),Tree.node('1つの枝',[Tree.node('子項目')]),Tree.node(imageLabel)]};
+      const original = Tree.toJson(widthDoc);
+      const narrow = Tree.layout(widthDoc,null,120), wide = Tree.layout(widthDoc,null,480);
+      const short = narrow.nodes[1], long = narrow.nodes[2];
+      if (short.w >= 120 || short.w < 64 || short.lines.length !== 1) throw Error('Short node width');
+      if (long.w!==120 || long.lines.length<=wide.nodes[2].lines.length || wide.nodes[2].w!==480) throw Error('Configurable maximum width');
+      if (long.lines.join('')!==widthDoc.roots[1].text || narrow.nodes[3].lines.join('')!=='太字と斜体') throw Error('Wrap preserves content and styling');
+      if (!narrow.nodes[4].task?.checked || narrow.nodes[4].w>120) throw Error('Task width');
+      if (narrow.nodes.at(-1).w!==180 || wide.nodes.at(-1).w!==180) throw Error('Special node width');
+      if (Tree.toJson(widthDoc)!==original || !Tree.toSvg(widthDoc,narrow).includes('width="120"')) throw Error('Layout only setting');
+      if (Tree.normalizeNodeWidth(121)!==Tree.DEFAULT_NODE_WIDTH) throw Error('Invalid width setting');
+      const graphemeDoc = {title:'文書',roots:[Tree.node('👨‍👩‍👧‍👦'.repeat(10))]};
+      const graphemeNode = Tree.layout(graphemeDoc,null,120).nodes[1];
+      if (graphemeNode.lines.join('')!==graphemeDoc.roots[0].text || (typeof Intl.Segmenter==='function' && graphemeNode.lines.some(line=>line.endsWith('\u200d')||line.startsWith('\u200d')))) throw Error('Grapheme wrapping');
+      tests += 8;
+    }
     return {modelChecks:tests+5};
   
 }

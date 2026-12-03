@@ -684,6 +684,21 @@ document.getElementById('app').addEventListener('load', async () => {
     } finally {
       w.confirm = originalConfirmRecovery;
     }
+    source.value='# 幅調整\n- 短い\n- '+ '長い文章'.repeat(25)+'\n';
+    d.getElementById('tab-map').click();
+    const widthControl = d.getElementById('nodeMaxWidth');
+    const widthKey = w.eval('Tree.toJson(doc)');
+    const shortNode = () => findNode('短い');
+    const longNode = () => findNode('長い文章'.repeat(25));
+    widthControl.value='120';
+    widthControl.dispatchEvent(new w.Event('change'));
+    check(parseFloat(shortNode().style.width)<120 && parseFloat(longNode().style.width)===120,'Adaptive node widths');
+    const narrowHeight = parseFloat(longNode().style.height);
+    widthControl.value='480';
+    widthControl.dispatchEvent(new w.Event('change'));
+    check(parseFloat(longNode().style.width)===480 && parseFloat(longNode().style.height)<narrowHeight,'Wider setting reduces wrapping');
+    check(w.eval('Tree.toJson(doc)')===widthKey,'Width setting is not document data');
+    check(w.eval('documentSvg()').includes('width="480"'),'SVG uses width setting');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

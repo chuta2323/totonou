@@ -1229,12 +1229,36 @@ const Tree = (() => {
     visit(roots);
     return numbers;
   }
+  const NODE_WIDTH_OPTIONS = Object.freeze([120,180,240,320,400,480]);
+  const DEFAULT_NODE_WIDTH = 180;
+  const MIN_NODE_WIDTH = 64;
+  const NODE_TEXT_INSET = 28;
+  /** @brief 文字ノードの最大幅を検証する。
+   * @param [in] value 設定値
+   * @return 有効な最大幅（px） */
+  function normalizeNodeWidth(value) {
+    return NODE_WIDTH_OPTIONS.includes(value) ? value : DEFAULT_NODE_WIDTH;
+  }
+  /** @brief 描画環境がない場合の文字幅を安全側に概算する。
+   * @param [in] run 装飾付き文字列
+   * @param [in] root 中心ノードか
+   * @return 推定幅（px） */
+  function estimateRunWidth(run,root) {
+    if (run.kind === 'task') return 26;
+    const bold = root || run.kind === 'bold' || run.kind === 'boldItalic';
+    return Array.from(run.text).reduce((sum,char)=>sum+(char==='\t' ? 64 : char.codePointAt(0)>255 ? 16 : bold ? 9 : 8),0);
+  }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
    * @param [in] collapsed 折りたたむ項目IDの集合（表示専用）
+   * @param [in] maxTextWidth 文字ノードの最大幅（px）
+   * @param [in] measureRun 装飾付き文字列の幅を計測する関数
    * @return ノード、接続線、サイズ */
-  function layout(doc, collapsed = null) {
+  function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
+    maxTextWidth = normalizeNodeWidth(maxTextWidth);
+    const lineLimit = maxTextWidth - NODE_TEXT_INSET;
+    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
     const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
     const root = {id: null, text: doc.title, children: doc.roots, note:doc.note};
@@ -1244,49 +1268,75 @@ const Tree = (() => {
     function countDescendants(item) {
       return item.children.reduce((sum, child) => sum + 1 + countDescendants(child), 0);
     }
-    /** @brief 装飾を保持して表示文字列を折り返す。
+    /** @brief 装飾と書記素を保持して、最大幅に応じた表示行と幅を計算する。
      * @param [in] runs 装飾付き文字列
-     * @return 装飾付き行配列 */
-    function linesOf(runs) {
+     * @param [in] root 中心ノードか
+     * @return 表示行とノード幅 */
+    function linesOf(runs,root) {
       const lines = [[]];
-      let width = 0;
+      let width = 0, widest = 0;
+      /** @brief 次の表示行を開始する。 */
+      function newline() {
+        widest = Math.max(widest,width);
+        lines.push([]);
+        width = 0;
+      }
       for (const run of runs) {
-        if (run.kind === 'task') {
-          lines.at(-1).push(run); width += 3; continue;
+        const runWidth = measureRun(run,root);
+        if (width + runWidth <= lineLimit) {
+          lines.at(-1).push(run);
+          width += runWidth;
+          continue;
         }
-        let segment = '';
-        for (const char of run.text) {
-          const w = char.codePointAt(0) > 255 ? 2 : 1;
-          if (width + w > 20) {
-            if (segment) {
-              lines.at(-1).push({...run, text:segment});
-            }
-            lines.push([]);
-            segment = '';
-            width = 0;
+        if (run.kind === 'task') {
+          if (width) {
+            newline();
           }
-          segment += char;
-          width += w;
+          lines.at(-1).push(run);
+          width += runWidth;
+          continue;
+        }
+        const characters = segmenter ? Array.from(segmenter.segment(run.text),entry=>entry.segment) : Array.from(run.text);
+        let segment = '', segmentWidth = 0;
+        for (const char of characters) {
+          const next = segment+char;
+          const nextWidth = measureRun({...run,text:next},root);
+          if (width+nextWidth > lineLimit && (width || segment)) {
+            if (segment) {
+              lines.at(-1).push({...run,text:segment});
+              width += segmentWidth;
+            }
+            newline();
+            segment = char;
+            segmentWidth = measureRun({...run,text:char},root);
+          } else {
+            segment = next;
+            segmentWidth = nextWidth;
+          }
         }
         if (segment) {
-          lines.at(-1).push({...run, text:segment});
+          lines.at(-1).push({...run,text:segment});
+          width += segmentWidth;
         }
       }
-      return lines;
+      widest = Math.max(widest,width);
+      const naturalWidth = Math.ceil(widest + NODE_TEXT_INSET);
+      return {lines,w:lines.length>1 ? maxTextWidth : Math.max(MIN_NODE_WIDTH,Math.min(maxTextWidth,naturalWidth))};
     }
     /** @brief 部分木の高さを計算する。
      * @param [in] item 項目
      * @return 配置用部分木 */
     function measure(item, depth = 0) {
       const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null, block = item.id ? nodeBlock(item) : null, task = item.id && !levels.get(item.id) ? taskInfo(item.text) : null, ordinal = numbers.get(item.id);
-      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : WIDTH;
-      widths[depth] = Math.max(widths[depth] ?? WIDTH, w);
       const prefix = ordinal !== undefined ? [{kind:'text',text:ordinal+'. '}] : [];
       if (task) {
         prefix.push({kind:'task',text:task.checked?'☑ ':'☐ '});
       }
       const blockLines = block ? (block.kind === 'rule' ? ['────────────'] : [...(block.kind==='codeBlock'&&block.language?[block.language]:[]),...block.body.split('\n')]) : [];
-      const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : linesOf(item.id ? [...prefix,...inlineRuns(task?.body ?? item.text)] : [{kind:'text', text:item.text}]);
+      const textLayout = image || table || block ? null : linesOf(item.id ? [...prefix,...inlineRuns(task?.body ?? item.text)] : [{kind:'text',text:item.text}],!item.id);
+      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
+      widths[depth] = Math.max(widths[depth] ?? 0,w);
+      const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : textLayout.lines;
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
       const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
       const isCollapsed = Boolean(collapsed?.has(item.id ?? DOCUMENT_ROOT_ID) && item.children.length);
@@ -1365,7 +1415,7 @@ const Tree = (() => {
       }).join('')).join('') : '';
       const content = n.table ? tableSvg : n.image
         ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
-        : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, sans-serif" font-size="14" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
+        : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, -apple-system, Noto Sans, sans-serif" font-size="14" font-weight="${n.root ? 700 : 400}" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
       const noteMark = n.note ? `<g><title>注釈あり</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFFEFA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
       return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}${noteMark}</g>`;
     }).join('');
@@ -1378,6 +1428,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
