@@ -1354,63 +1354,6 @@ const Tree = (() => {
     }
     return lost;
   }
-  /** @brief 現行の見出し化ルールで接続可能な候補を一括取得する。
-   * @param [in] roots 項目配列
-   * @param [in] title H1の文書名（任意）
-   * @return 接続先候補IDの集合 */
-  function crossLinkTargets(roots, title) {
-    const candidates = new Set();
-    headingPlan(roots, null, candidates);
-    if (title !== undefined && headingAnchor(title, new Set())) {
-      candidates.add(DOCUMENT_ROOT_ID);
-    }
-    return candidates;
-  }
-  /** @brief 接続先の現在または見出し化後のアンカーを求める。
-   * @param [in] roots 項目配列
-   * @param [in] id 接続先ID
-   * @param [in] title H1の文書名（任意）
-   * @return アンカー、または空文字列 */
-  function crossLinkAnchor(roots, id, title) {
-    const current = anchors(roots, null, title);
-    if (current.has(id)) return current.get(id);
-    if (toggleFormat(roots, id) !== 'heading') return '';
-    return anchors(roots, {id, format:'heading'}, title).get(id) || '';
-  }
-  /** @brief 必要なら既存ルールで見出し化し、リンクを追加または解除する。
-   * @note 書式変更とリンク変更を個別に照合し、同名見出しへの既存リンクを保持する。
-   * @param [in,out] roots 項目配列
-   * @param [in] from 接続元ID
-   * @param [in] to 接続先ID
-   * @param [in] title H1の文書名（任意）
-   * @retval true 変更した
-   * @retval false 不正な接続先 */
-  function toggleCrossLink(roots, from, to, title) {
-    const item = find(roots, from)?.item;
-    if (!item || from === to || imageInfo(item.text) || tableInfo(item.text) || item.block || !crossLinkAnchor(roots, to, title)) return false;
-    if (!anchors(roots, null, title).has(to)) {
-      const target = find(roots, to).item;
-      const beforeHeading = structuredClone(roots);
-      if (isTextNode(target)) {
-        if (!setNodeFormat(roots, to, 'heading')) return false;
-      } else {
-        target.format = toggleFormat(roots, to);
-        delete target.number;
-      }
-      reconcileLinks(beforeHeading, roots, title);
-    }
-    const beforeLink = structuredClone(roots);
-    const anchor = anchors(roots, null, title).get(to);
-    const links = localLinks(item).filter(run=>fragmentId(run.url)===anchor);
-    if (links.length) {
-      const text = rewriteLinks(item.text,links,run=>run.text === '参照' ? '' : run.text).trim();
-      item.text = text || links[0].text;
-    } else {
-      item.text += ' [参照](#'+anchor+')';
-    }
-    reconcileLinks(beforeLink, roots, title);
-    return true;
-  }
   /** @brief 表示位置の間を結ぶクロスリンクのパスと矢じり。
    * @param [in] edge 接続線
    * @return SVGパス文字列 */
@@ -1644,6 +1587,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

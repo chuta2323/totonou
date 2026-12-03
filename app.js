@@ -12,6 +12,7 @@ const KEYBOARD_POINTER = matchMedia('(hover: hover) and (pointer: fine)');
 let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
+let editorEvents = null;
 let editingTask = null;
 let inlineTarget = null;
 let markdownComposing = false;
@@ -444,63 +445,6 @@ function bindNodeInteraction(element, id) {
     lastTap = null;
     if (selectNode(id) && !editingNode) { beginNodeEdit(); }
   };
-  element.addEventListener('input', () => {
-    if (editingLabel === element) {
-      refreshStatus();
-    }
-  });
-  element.addEventListener('compositionstart', () => {
-    if (editingLabel === element) {
-      composingNode = true;
-      closeInlinePanel();
-    }
-  });
-  element.addEventListener('compositionend', () => {
-    if (editingLabel === element) {
-      composingNode = false;
-      refreshStatus();
-      scheduleInlinePanel();
-    }
-  });
-  element.addEventListener('beforeinput', event => {
-    if (editingLabel !== element || event.defaultPrevented) return;
-    if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
-      event.preventDefault();
-      if (!composingNode && !event.isComposing) {
-        advanceNodeEdit();
-      }
-    } else if (event.inputType === 'insertFromDrop') {
-      event.preventDefault();
-    }
-  });
-  element.addEventListener('paste', event => {
-    if (editingLabel !== element) return;
-    event.preventDefault();
-    const raw = event.clipboardData?.getData('text/plain') ?? '';
-    const text = canBreakNode() ? raw.replace(/\r\n?/g,'\n') : raw.replace(/[\r\n]+/g,' ');
-    if (text) {
-      const editor=editingLabel;
-      const selection=window.getSelection();
-      if (!selection?.rangeCount) return;
-      const range=selection.getRangeAt(0);
-      if (!editor.contains(range.startContainer)||!editor.contains(range.endContainer)) return;
-      const prefix=document.createRange();
-      prefix.selectNodeContents(editor); prefix.setEnd(range.startContainer,range.startOffset);
-      const start=prefix.toString().length,end=start+range.toString().length;
-      const expected=editor.textContent.slice(0,start)+text+editor.textContent.slice(end);
-      if (!document.execCommand('insertText',false,text) || editor.textContent!==expected) {
-        editor.textContent=expected;
-        ensureEditorTrailingLine(editor);
-        selectInlineOffsets(editor,start+text.length,start+text.length);
-      }
-      refreshStatus();
-    }
-  });
-  element.addEventListener('drop', event => {
-    if (editingLabel === element) {
-      event.preventDefault();
-    }
-  });
   element.addEventListener('keydown', event => {
     if (editingLabel === element) {
       handleNodeKey(event);
@@ -2070,10 +2014,8 @@ function scheduleMarkdownHeight() {
 function detachNodeEditor() {
   if (!editingLabel) return;
   resetInlineTouch();
-  editingLabel.removeEventListener('blur', finishAfterKeyboardDismissal);
-  editingLabel.removeEventListener('compositionend', finishAfterKeyboardDismissal);
-  editingLabel.removeEventListener('selectionchange',scheduleInlinePanel);
-  editingLabel.removeEventListener('selectionchange',retryInlineSelection);
+  editorEvents.abort();
+  editorEvents = null;
   editingLabel.removeAttribute('contenteditable');
   editingLabel.removeAttribute('aria-multiline');
   editingLabel.removeAttribute('enterkeyhint');
@@ -2114,10 +2056,63 @@ function attachNodeEditor() {
   label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
   $('nodeLineBreak').hidden = !canBreakNode();
-  label.addEventListener('blur', finishAfterKeyboardDismissal);
-  label.addEventListener('compositionend', finishAfterKeyboardDismissal);
-  label.addEventListener('selectionchange',scheduleInlinePanel);
-  label.addEventListener('selectionchange',retryInlineSelection);
+  editorEvents = new AbortController();
+  bindEditorEvents(label,{signal:editorEvents.signal});
+}
+/** @brief 入力中のノードだけで編集イベントを受け取る。
+ * @param [in] element 編集するノード
+ * @param [in] options 編集終了時にリスナーをまとめて解除するための登録オプション */
+function bindEditorEvents(element, options) {
+  element.addEventListener('input', refreshStatus, options);
+  element.addEventListener('compositionstart', () => {
+    composingNode = true;
+    closeInlinePanel();
+  }, options);
+  element.addEventListener('compositionend', () => {
+    composingNode = false;
+    refreshStatus();
+    scheduleInlinePanel();
+  }, options);
+  element.addEventListener('beforeinput', event => {
+    if (event.defaultPrevented) return;
+    if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+      event.preventDefault();
+      if (!composingNode && !event.isComposing) {
+        advanceNodeEdit();
+      }
+    } else if (event.inputType === 'insertFromDrop') {
+      event.preventDefault();
+    }
+  }, options);
+  element.addEventListener('paste', event => {
+    event.preventDefault();
+    const raw = event.clipboardData?.getData('text/plain') ?? '';
+    const text = canBreakNode() ? raw.replace(/\r\n?/g,'\n') : raw.replace(/[\r\n]+/g,' ');
+    if (text) {
+      const editor=editingLabel;
+      const selection=window.getSelection();
+      if (!selection?.rangeCount) return;
+      const range=selection.getRangeAt(0);
+      if (!editor.contains(range.startContainer)||!editor.contains(range.endContainer)) return;
+      const prefix=document.createRange();
+      prefix.selectNodeContents(editor); prefix.setEnd(range.startContainer,range.startOffset);
+      const start=prefix.toString().length,end=start+range.toString().length;
+      const expected=editor.textContent.slice(0,start)+text+editor.textContent.slice(end);
+      if (!document.execCommand('insertText',false,text) || editor.textContent!==expected) {
+        editor.textContent=expected;
+        ensureEditorTrailingLine(editor);
+        selectInlineOffsets(editor,start+text.length,start+text.length);
+      }
+      refreshStatus();
+    }
+  }, options);
+  element.addEventListener('drop', event => {
+    event.preventDefault();
+  }, options);
+  element.addEventListener('blur',finishAfterKeyboardDismissal,options);
+  element.addEventListener('compositionend',finishAfterKeyboardDismissal,options);
+  element.addEventListener('selectionchange',scheduleInlinePanel,options);
+  element.addEventListener('selectionchange',retryInlineSelection,options);
 }
 let editorBaseLayout = null;
 let editorBaseNodes = null;
@@ -2127,12 +2122,20 @@ function applyMapGeometry(next) {
   const world = $('mapWorld');
   const svg = world.querySelector(':scope > svg');
   if (!svg) return;
+  const previous = layout;
   layout = next;
   world.style.width = next.width+'px'; world.style.height = next.height+'px';
   svg.setAttribute('width',next.width); svg.setAttribute('height',next.height);
   svg.querySelector('.tree-links')?.setAttribute('d',next.edges.map(Tree.edgePath).join(' '));
   svg.querySelector('.cross-links')?.setAttribute('d',next.crossLinks.map(Tree.crossPath).join(' '));
-  const positions = new Map(next.nodes.map(node=>[node.id??DOCUMENT_ROOT_ID,node]));
+  // 編集中の再配置ではノードの順序が保たれる。位置・寸法が変わったノードだけDOMへ反映する。
+  const positions = new Map();
+  next.nodes.forEach((node,index) => {
+    const old = previous.nodes[index];
+    if (node.x !== old.x || node.y !== old.y || node.w !== old.w || node.h !== old.h) {
+      positions.set(node.id ?? DOCUMENT_ROOT_ID,node);
+    }
+  });
   for (const el of world.querySelectorAll('[data-node-id],[data-branch-id],[data-note-node-id]')) {
     const node = positions.get(el.dataset.nodeId??el.dataset.branchId??el.dataset.noteNodeId);
     if (!node) continue;
