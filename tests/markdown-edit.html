@@ -77,6 +77,17 @@ function run() {
   const multi='- A\n- B  \n  C';
   if (MarkdownEdit.apply(multi,5,5,'indent')?.source!=='- A\n  - B  \n    C') throw Error('Hard break indent');
   checks+=2;
+  const continuation='- A  \n  B\n- C';
+  const startB=continuation.indexOf('B');
+  if (MarkdownEdit.apply(continuation,startB,startB,'enter')?.source!==continuation) throw Error('Do not split at continuation start');
+  if (MarkdownEdit.apply('- A',2,2,'break')?.source!=='- A') throw Error('Protect empty first line');
+  if (MarkdownEdit.apply(continuation,3,3,'break')?.source!==continuation) throw Error('No duplicate hard break');
+  const movedContinuation=MarkdownEdit.apply(continuation,startB,startB,'down');
+  if (movedContinuation?.source!=='- C\n- A  \n  B' || movedContinuation.source[movedContinuation.start]!=='B') throw Error('Move continuation with caret');
+  const indentContinuation='- A\n- B  \n  C';
+  const indentedContinuation=MarkdownEdit.apply(indentContinuation,indentContinuation.indexOf('C'),indentContinuation.indexOf('C'),'indent');
+  if (indentedContinuation?.source!=='- A\n  - B  \n    C' || indentedContinuation.source[indentedContinuation.start]!=='C') throw Error('Indent continuation with caret');
+  checks+=5;
   document.getElementById('result').textContent='PASS — '+checks+' checks';
 }
 try { run(); } catch (err) { document.getElementById('result').textContent='FAIL — '+err.message; throw err; }

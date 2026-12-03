@@ -17,7 +17,7 @@ const MarkdownEdit = (() => {
    * @return 編集結果、またはnull */
   function apply(source, start, end, command) {
     const lines = source.split('\n');
-    const first = source.slice(0, start).split('\n').length - 1;
+    let first = source.slice(0, start).split('\n').length - 1;
     const last = source.slice(0, end > start && source[end - 1] === '\n' ? end - 1 : end).split('\n').length - 1;
     const noteLines = protectedLineKinds(lines).notes;
     const info = lines.map((line,i) => noteLines.has(i) ? null : item(line));
@@ -47,19 +47,25 @@ const MarkdownEdit = (() => {
     if (blocks.some(table => table.start < first && first < table.end)) return null;
     if (!current || (literalBlockLines(lines).has(first) && !currentTable)) return null;
     const same = () => ({source,start,end});
+    const caretLine = first;
     const prefix = lines.slice(0, first).reduce((n,line) => n + line.length + 1,0);
-    if (command === 'break') {
+    if (command === 'break' || command === 'enter') {
       if (first!==last || currentTable) return null;
-      const insert='  \n'+' '.repeat(current.depth+current.marker.length+1);
-      const before=source.slice(0,start).replace(/[ \t]+$/,'');
-      if (!before.slice(before.lastIndexOf('\n')+1).trim()) return null;
-      const next=before.length+insert.length;
-      return {source:before+insert+source.slice(end),start:next,end:next};
-    }
-    if (command === 'enter') {
-      if (first !== last) return null;
-      const hard=Tree.readHardBreak(lines,owner);
+      const hard = Tree.readHardBreak(lines,owner);
+      const markerPrefix = lines[owner].match(/^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*/)?.[0] ?? '';
+      const contentIndent = markerPrefix.replace(/\t/g,'  ').length;
+      const bodyStart = first===owner ? markerPrefix.length : Math.min(contentIndent,lines[first].match(/^[ \t]*/)[0].length);
+      if (start-prefix<bodyStart) return same();
+      const left = source.slice(prefix,start), right = source.slice(end,prefix+lines[first].length);
+      if (command==='break') {
+        if (!left.slice(bodyStart).trim() || (/ {2,}$/.test(lines[first]) && !right.trim())) return same();
+        const before=source.slice(0,start).replace(/[ \t]+$/,'');
+        const insert='  \n'+' '.repeat(contentIndent);
+        const next=before.length+insert.length;
+        return {source:before+insert+source.slice(end),start:next,end:next};
+      }
       if (hard && first<hard.end-1) return same();
+      if (first!==owner && (!left.slice(bodyStart).trim() || right.trim())) return same();
       if (!current.body.trim() || /^\[[ xX]\]\s*$/.test(current.body)) {
         const replacement = ' '.repeat(Math.max(0,current.depth-INDENT)) + (current.depth ? current.marker + ' ' : '');
         return {source:source.slice(0,prefix)+replacement+source.slice(prefix+lines[first].length),start:prefix+replacement.length,end:prefix+replacement.length};
@@ -69,7 +75,7 @@ const MarkdownEdit = (() => {
       const next = start+insert.length;
       return {source:source.slice(0,start)+insert+source.slice(end),start:next,end:next};
     }
-    if (owner!==first) return same();
+    first=owner;
     // Include descendants, but never consume the next unrelated block.
     let stop = first+1;
     while (stop < lines.length && info[stop] && (info[stop].depth > current.depth || (stop <= last && info[stop].depth === current.depth))) {
@@ -113,8 +119,9 @@ const MarkdownEdit = (() => {
     const block=lines.splice(first,stop-first).map((line,i) => delta ? ' '.repeat(Math.max(0,info[first+i].depth+delta))+(info[first+i].continuation ? info[first+i].body : line.trimStart()) : line);
     lines.splice(destination,0,...block);
     const newPrefix=lines.slice(0,destination).reduce((n,line)=>n+line.length+1,0);
+    const relativeLine = caretLine-first;
     const offset=Math.max(0,start-prefix+delta);
-    const newStart=newPrefix+Math.min(block[0].length,offset);
+    const newStart=newPrefix+block.slice(0,relativeLine).reduce((n,line)=>n+line.length+1,0)+Math.min(block[relativeLine].length,offset);
     const newEnd=end===start ? newStart : newPrefix+block.join('\n').length;
     return {source:lines.join('\n'),start:newStart,end:newEnd};
   }

@@ -233,6 +233,26 @@ function run() {
       if (graphemeNode.lines.join('')!==graphemeDoc.roots[0].text || (typeof Intl.Segmenter==='function' && graphemeNode.lines.some(line=>line.endsWith('\u200d')||line.startsWith('\u200d')))) throw Error('Grapheme wrapping');
       tests += 8;
     }
+    {
+      const mixed=Tree.parse('# 文書\n## 見出し\n### 小見出し\n','markdown');
+      Tree.appendListItem(mixed.roots,Tree.node('通常'));
+      Tree.appendListItem(mixed.roots[1].children,Tree.node('内容\n詳細'));
+      Tree.validateHeadings(mixed.roots);
+      if (Tree.toMarkdown(mixed)!=='# 文書\n- 通常\n## 見出し\n- 内容  \n  詳細\n### 小見出し\n') throw Error('Insert before heading');
+      const nested=Tree.parse('- A  \n    - B\n','markdown');
+      if (nested.roots[0].text!=='A' || nested.roots[0].children[0]?.text!=='B') throw Error('Hard break must not consume child list');
+      const spaced=Tree.parse('-   A  \n    B\n','markdown');
+      if (spaced.roots[0].text!=='A\nB') throw Error('Actual marker indentation');
+      const literal=Tree.node('A\n\\- literal\n1\\. numbered\n  B');
+      Tree.normalize([literal],false);
+      const round=Tree.parse(Tree.toMarkdown({title:'T',roots:[literal]}),'markdown');
+      if (round.roots[0].text!==literal.text) throw Error('Escaped multiline roundtrip');
+      const draft={title:'T',roots:[Tree.node('A'),Tree.node('B')]};
+      const original=Tree.toJson(draft), normal=Tree.layout(draft);
+      const expanded=Tree.layout(draft,null,180,Tree.estimateRunWidth,{id:draft.roots[0].id,w:normal.nodes[1].w,h:160});
+      if (expanded.nodes[1].h!==160 || expanded.nodes[2].y<expanded.nodes[1].y+160 || Tree.toJson(draft)!==original) throw Error('Draft geometry reflow without mutation');
+      tests+=5;
+    }
     return {modelChecks:tests+5};
   
 }

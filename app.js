@@ -170,6 +170,7 @@ function render(redraw = true) {
 }
 /** @brief 保存状態と項目数を表示する。 */
 function refreshStatus() {
+  resizeNodeEditor();
   $('count').textContent = `${nodeCount} 項目`;
   const changed = dirty();
   $('status').textContent = changed ? '未保存' : '変更なし';
@@ -774,9 +775,10 @@ function createNodeMeasurer() {
 }
 /** @brief 文書全体または折りたたみ表示の配置を同じ幅設定で計算する。
  * @param [in] collapsed 折りたたむ項目の集合
+ * @param [in] editorSize 編集中の表示サイズ（任意）
  * @return マップ配置 */
-function layoutDocument(collapsed = null) {
-  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer());
+function layoutDocument(collapsed = null, editorSize = null) {
+  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize);
 }
 /** @brief 表示設定を復元する。文書や履歴には含めない。 */
 function initializeNodeWidth() {
@@ -820,6 +822,7 @@ function renderMap() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
   if (layout.edges.length) {
     const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('class','tree-links');
     path.setAttribute('d', layout.edges.map(Tree.edgePath).join(' '));
     path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#A49B8B'); path.setAttribute('stroke-width', '2');
     svg.append(path);
@@ -969,9 +972,9 @@ function add(sibling, above = false) {
     if (pos && sibling) {
       pos.siblings.splice(pos.index + (above ? 0 : 1), 0, item);
     } else if (pos) {
-      pos.item.children.push(item);
+      Tree.appendListItem(pos.item.children,item);
     } else {
-      doc.roots.push(item);
+      Tree.appendListItem(doc.roots,item);
     }
     selected = item.id;
   }, true);
@@ -1077,7 +1080,7 @@ async function insertLocalImage(getFile) {
       notify('');
     } else if (edit(pos => {
       const item = Tree.node(label, [], 'list');
-      (pos?.item.children ?? doc.roots).push(item);
+      Tree.appendListItem(pos?.item.children ?? doc.roots,item);
       selected = item.id;
     })) {
       revealSelectedNode();
@@ -1362,7 +1365,7 @@ function saveTableEditor() {
           pos.item.text = label;
         } else {
           const item = Tree.node(label,[],'list');
-          (pos?.item.children ?? doc.roots).push(item);
+          Tree.appendListItem(pos?.item.children ?? doc.roots,item);
           selected = item.id;
         }
       });
@@ -1436,7 +1439,7 @@ function saveBlockEditor() {
           pos.item.text=label; pos.item.block=true;
         } else {
           const item=Tree.blockNode(label);
-          (pos?.item.children??doc.roots).push(item); selected=item.id;
+          Tree.appendListItem(pos?.item.children ?? doc.roots,item); selected=item.id;
         }
       });
       if (!success) throw Error('項目を反映できませんでした。');
@@ -1568,7 +1571,7 @@ function syncExportFormat() {
   $('downloadExport').textContent = exportBusy ? '生成中…' : '保存';
   $('exportNote').textContent = restricted ? '新しい書式を保持できない形式です。MarkdownまたはJSONを選択してください。' : {
     markdown:'見出しと箇条書き。矢印は含まれません。全情報の保存にはJSONを使用してください。',
-    opml:'対応するアウトライナーで再利用できます。',
+    opml:'対応するアウトライナーで再利用できます。見出しの書式は保持されません。完全な保存にはJSONを使用してください。',
     json:'タイトルと階層を保持するtotonouの編集用形式です。',
     svg:'マインドマップ全体をベクター画像で保存します。',
     png:'マインドマップ全体をPNG画像で保存します。大きなマップは自動縮小します。'
@@ -1612,7 +1615,7 @@ async function downloadDocument() {
     link.remove();
     // モバイルブラウザがダウンロードを開始する余裕を確保する。
     setTimeout(() => URL.revokeObjectURL(url),30000);
-    if (!VISUAL_EXPORTS.has(format) && (format==='json' || !doc.crossLinks?.length)) {
+    if (format==='json' || (format==='markdown' && !doc.crossLinks?.length) || (format==='opml' && ![...Tree.headingPlan(doc.roots).values()].some(Boolean))) {
       saved = contentKey;
     }
     $('exportDialog').close();
@@ -2071,6 +2074,10 @@ function detachNodeEditor() {
   editingLabel.setAttribute('role', 'button');
   editingLabel.classList.remove('inline-node-editor');
   editingLabel.replaceChildren(...originalDisplayNodes);
+  if (editorBaseLayout && layout!==editorBaseLayout) {
+    applyMapGeometry(editorBaseLayout);
+  }
+  editorBaseLayout = null;
   originalDisplayNodes = [];
   editingLabel = null;
   $('nodeLineBreak').hidden = true;
@@ -2083,6 +2090,7 @@ function attachNodeEditor() {
   if (!label || editingLabel === label) return;
   detachNodeEditor();
   editingLabel = label;
+  editorBaseLayout = layout;
   originalDisplayNodes = Array.from(label.childNodes);
   // チェック記法は本文から分離し、編集開始時の状態と表記を保持する。
   const task = label.querySelector('input[type="checkbox"]') ? Tree.taskInfo(selectedText) : null;
@@ -2099,6 +2107,54 @@ function attachNodeEditor() {
   $('nodeLineBreak').hidden = !canBreakNode();
   label.addEventListener('selectionchange',scheduleInlinePanel);
   label.addEventListener('selectionchange',retryInlineSelection);
+}
+let editorBaseLayout = null;
+/** @brief 既存のDOMを再生成せずにマップの配置を更新する。
+ * @param [in] next 新しいマップ配置 */
+function applyMapGeometry(next) {
+  const world = $('mapWorld');
+  const svg = world.querySelector(':scope > svg');
+  if (!svg) return;
+  layout = next;
+  world.style.width = next.width+'px'; world.style.height = next.height+'px';
+  svg.setAttribute('width',next.width); svg.setAttribute('height',next.height);
+  svg.querySelector('.tree-links')?.setAttribute('d',next.edges.map(Tree.edgePath).join(' '));
+  svg.querySelector('.cross-links')?.setAttribute('d',next.crossLinks.map(Tree.crossPath).join(' '));
+  const positions = new Map(next.nodes.map(node=>[node.id??DOCUMENT_ROOT_ID,node]));
+  for (const el of world.querySelectorAll('[data-node-id],[data-branch-id],[data-note-node-id]')) {
+    const node = positions.get(el.dataset.nodeId??el.dataset.branchId??el.dataset.noteNodeId);
+    if (!node) continue;
+    if (el.dataset.nodeId) {
+      Object.assign(el.style,{left:node.x+'px',top:node.y+'px',width:node.w+'px',height:node.h+'px'});
+    } else if (el.dataset.branchId) {
+      Object.assign(el.style,{left:(node.x+node.w+4)+'px',top:(node.y+node.h/2-14)+'px'});
+    } else {
+      Object.assign(el.style,{left:(node.x+node.w-10)+'px',top:(node.y-(node.childCount?20:10))+'px'});
+    }
+  }
+  applyZoom();
+}
+/** @brief 入力文字列の全行が見える高さを計測し、周囲のノードと接続線を追従させる。 */
+function resizeNodeEditor() {
+  const editor = editingLabel;
+  if (!editor || !editorBaseLayout || view!=='map') return;
+  const base = editorBaseLayout.nodes.find(node=>(node.id??DOCUMENT_ROOT_ID)===selected);
+  if (!base) return;
+  const current = layout.nodes.find(node=>(node.id??DOCUMENT_ROOT_ID)===selected);
+  if (!current) return;
+  const style = getComputedStyle(editor);
+  const padding = parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)+parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth);
+  const lineHeight = parseFloat(style.lineHeight) || 20;
+  editor.style.height = 'auto';
+  const required = Math.ceil(Math.max(editor.offsetHeight,editor.textContent.split('\n').length*lineHeight+padding));
+  const h = Math.max(base.h,required);
+  editor.style.height = current.h+'px';
+  if (h===current.h) return;
+  const viewport = $('viewport'), before = editor.getBoundingClientRect();
+  applyMapGeometry(layoutDocument(collapsedNodes,{id:selected,w:base.w,h}));
+  const after = editor.getBoundingClientRect();
+  viewport.scrollLeft += after.left-before.left;
+  viewport.scrollTop += after.top-before.top;
 }
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {

@@ -715,6 +715,26 @@ document.getElementById('app').addEventListener('load', async () => {
     findNode('接続先').click(); key(findNode('接続先'),'ArrowLeft',{ctrlKey:true});
     d.getElementById('tab-markdown').click();
     check(source.value.includes('- 改行  \n  追加\n- 接続先'),'Ctrl Left');
+    source.value='# 見出し保持\n## 節\n';
+    d.getElementById('tab-map').click();
+    center().click();
+    d.getElementById('addChild').click();
+    check(!!blankEditor(),'Add ordinary child to theme with headings');
+    blankEditor().textContent='本文';
+    key(blankEditor(),'F2');
+    d.getElementById('tab-markdown').click();
+    check(source.value==='# 見出し保持\n- 本文\n## 節\n','Ordinary child inserted before subsection');
+    source.value='# 自動伸長\n- A\n- B\n';
+    d.getElementById('tab-map').click();
+    const originalHeight=parseFloat(findNode('A').style.height);
+    edit(findNode('A'));
+    const growing=blankEditor();
+    growing.textContent='A\n2\n3\n4\n5';
+    growing.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(growing===blankEditor() && parseFloat(growing.style.height)>originalHeight && growing.scrollHeight<=growing.clientHeight+1,'Editor grows without clipping or replacement');
+    check(parseFloat(findNode('B').style.top)>=parseFloat(growing.style.top)+parseFloat(growing.style.height),'Sibling reflow');
+    key(growing,'Escape');
+    check(parseFloat(findNode('A').style.height)===originalHeight,'Cancel restores layout');
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
     document.getElementById('result').textContent = 'FAIL — ' + err.message;

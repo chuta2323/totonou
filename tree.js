@@ -300,6 +300,7 @@ const Tree = (() => {
         if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
       }
       if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text) || item.text.split('\n').some(line=>!line.trim()) || (item.format === 'heading' && item.text.includes('\n')))) throw Error('項目は1〜300文字、空行なしで入力してください。見出しは1行のみです。');
+      const text = !table && !block && !image && item.text.includes('\n') ? item.text.split('\n').map(line=>line.trim()).join('\n') : item.text;
       if (item.format !== undefined && !['heading', 'list', 'ordered'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (item.number !== undefined && (!Number.isSafeInteger(item.number) || item.number < 0 || item.number > 999999999 || item.format !== 'ordered')) throw Error('番号付きリストの番号が不正です。');
       let note;
@@ -312,7 +313,7 @@ const Tree = (() => {
       if (copy) {
         const children = item.children.map(child => visit(child, depth + 1));
         const format = (table || block) && item.format !== 'ordered' ? 'list' : item.format;
-        const result = block ? blockNode(item.text,children,format) : node(table ? tableText(table.rows,table.align) : item.text.trim(),children,format);
+        const result = block ? blockNode(item.text,children,format) : node(table ? tableText(table.rows,table.align) : text.trim(),children,format);
         if (item.number !== undefined) {
           result.number = item.number;
         }
@@ -326,9 +327,7 @@ const Tree = (() => {
       } else {
         delete item.note;
       }
-      if (table) {
-        item.text = tableText(table.rows,table.align);
-      }
+      item.text = table ? tableText(table.rows,table.align) : text;
       if (block) {
         item.block = true;
         if (block.kind === 'rule') {
@@ -500,17 +499,18 @@ const Tree = (() => {
    * @return 継続行を含む本文と終了位置。対象外ならnull */
   function readHardBreak(lines,index) {
     const first = lines[index].replace(/^[ \t]+/,prefix=>prefix.replace(/\t/g,'  '));
-    const match = first.match(/^( *)([-+*]|\d{1,9}[.)]) +(.+)$/);
+    const match = first.match(/^( *)([-+*]|\d{1,9}[.)])([ \t]+)(\S.*)$/);
     if (!match || !/ {2,}$/.test(first)) return null;
-    const indent = match[1].length + match[2].length + 1;
-    const parts = [match[3].trimEnd()];
+    const indent = match[1].length + match[2].length + match[3].replace(/\t/g,'  ').length;
+    const parts = [match[4].trimEnd()];
     let end = index+1;
     while (/ {2,}$/.test(lines[end-1]) && end < lines.length) {
       const next = lines[end].replace(/^[ \t]+/,prefix=>prefix.replace(/\t/g,'  '));
       if (!next.startsWith(' '.repeat(indent))) break;
       const body = next.slice(indent);
-      if (!body.trim() || /^(?:[-+*]|\d{1,9}[.)])\s+/.test(body) || /^#{1,6}\s/.test(body) || unsupportedBlock(body)) break;
-      parts.push(/^\d{1,9}\\[.)]\s/.test(body.trim()) ? body.trim().replace(/^(\d+)\\([.)])/,'$1$2') : /^\\(?:[-+*]|#{1,6})\s/.test(body.trim()) ? body.trim().slice(1) : unescapeMarkdown(body.trim()));
+      const trimmed = body.trim();
+      if (!trimmed || /^(?:[-+*]|\d{1,9}[.)])\s+/.test(trimmed) || /^#{1,6}\s/.test(trimmed) || unsupportedBlock(trimmed)) break;
+      parts.push(/^\d{1,9}\\+[.)]\s/.test(trimmed) ? trimmed.replace(/^(\d+)\\/,'$1') : /^\\+(?:[-+*]|#{1,6})\s/.test(trimmed) ? trimmed.slice(1) : unescapeMarkdown(trimmed));
       end++;
     }
     if (parts.length===1) return null;
@@ -734,8 +734,8 @@ const Tree = (() => {
           if (!markdown && parts.length>1) throw Error('複数行の項目はMarkdownまたはJSONを使用してください。');
           const escaped = parts.map((part,i) => {
             if (!markdown) return part;
-            if (i && /^(?:[-+*]|\d{1,9}[.)]|#{1,6})\s/.test(part)) {
-              return /^\d/.test(part) ? part.replace(/^(\d+)([.)])/,'$1\\$2') : '\\'+part;
+            if (i && /^(?:\\*(?:[-+*]|#{1,6})|\d{1,9}\\*[.)])\s/.test(part)) {
+              return /^\d/.test(part) ? part.replace(/^(\d+)/,'$1\\') : '\\'+part;
             }
             return escapeMarkdown(part);
           });
@@ -1166,6 +1166,13 @@ const Tree = (() => {
     const links=(before.crossLinks??[]).filter(link=>ids.has(link.from)&&ids.has(link.to)).map(link=>({from:ids.get(link.from),to:ids.get(link.to)}));
     return {links,lost:(before.crossLinks??[]).length-links.length};
   }
+  /** @brief 見出しの階層を崩さず通常項目を追加する。
+   * @param [in,out] items 兄弟項目配列
+   * @param [in] item 追加する通常項目 */
+  function appendListItem(items,item) {
+    const index = items.findIndex(value=>value.format==='heading');
+    items.splice(index<0 ? items.length : index,0,item);
+  }
   /** @brief 明示的見出しを維持できない構造変更を拒否する。
    * @param [in] roots 本文 */
   function validateHeadings(roots) {
@@ -1459,8 +1466,9 @@ const Tree = (() => {
    * @param [in] collapsed 折りたたむ項目IDの集合（表示専用）
    * @param [in] maxTextWidth 文字ノードの最大幅（px）
    * @param [in] measureRun 装飾付き文字列の幅を計測する関数
+   * @param [in] editorSize 編集中ノードの表示サイズ（任意）
    * @return ノード、接続線、サイズ */
-  function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth) {
+  function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize = null) {
     const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
     maxTextWidth = normalizeNodeWidth(maxTextWidth);
     const lineLimit = maxTextWidth - NODE_TEXT_INSET;
@@ -1545,11 +1553,12 @@ const Tree = (() => {
       }
       const blockLines = block ? (block.kind === 'rule' ? ['────────────'] : [...(block.kind==='codeBlock'&&block.language?[block.language]:[]),...block.body.split('\n')]) : [];
       const textLayout = image || table || block ? null : linesOf(item.id ? [...prefix,...(task?.body ?? item.text).split('\n').flatMap((line,i)=>i ? [{kind:'break'},...inlineRuns(line)] : inlineRuns(line))] : [{kind:'text',text:item.text}],!item.id);
-      const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
+      const editing = editorSize && editorSize.id === (item.id ?? DOCUMENT_ROOT_ID);
+      const w = editing ? editorSize.w : table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
       widths[depth] = Math.max(widths[depth] ?? 0,w);
       const styledLines = image || table ? [[]] : block ? blockLines.slice(0,10).map(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : textLayout.lines;
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
-      const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
+      const h = editing ? editorSize.h : table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
       const isCollapsed = Boolean(collapsed?.has(item.id ?? DOCUMENT_ROOT_ID) && item.children.length);
       const kids = isCollapsed ? [] : item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
@@ -1624,6 +1633,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, crossLinkTargets, crossLinkAnchor, toggleCrossLink, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
