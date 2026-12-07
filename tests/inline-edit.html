@@ -28,7 +28,7 @@ document.getElementById('app').addEventListener('load', async () => {
     center().click();
     check(!!d.querySelector('[data-well-id]') && !d.querySelector('[data-branch-id]') && d.getElementById('contextPanel').hidden,'Empty center has only Node Well');
     d.getElementById('nodeMenuTrigger').click();
-    check(!d.getElementById('contextPanel').hidden && !d.getElementById('addChild').disabled,'Node menu opens explicitly');
+    check(!d.getElementById('contextPanel').hidden && d.getElementById('addChild').hidden && d.getElementById('addSibling').hidden && d.getElementById('addAbove').hidden,'Root leaf menu omits duplicate and inapplicable additions');
     d.getElementById('nodeMenuTrigger').click();
     center().dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
     check(!d.getElementById('contextPanel').hidden,'Right click opens node menu');
@@ -664,9 +664,12 @@ document.getElementById('app').addEventListener('load', async () => {
     check(d.getElementById('noteDialog').open && d.getElementById('noteText').value==='補足\n2行目','Integrated annotation opens full text');
     d.getElementById('noteDialog').close();
     const layoutControl = d.getElementById('minimalLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
+    const compact = w.eval('COMPACT_VIEW.matches');
+    check(layoutControl.disabled===compact && layoutControl.closest('label').hidden===compact,'Compact layout control availability');
     layoutControl.checked=true; layoutControl.dispatchEvent(new w.Event('change'));
     check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Minimal layout toggle');
     layoutControl.checked=false; layoutControl.dispatchEvent(new w.Event('change'));
+    check(w.eval('effectiveMinimalLayout()')===compact && layoutControl.checked===compact && w.eval('Tree.toJson(doc)')===beforeMinimal,'Compact forces minimal without modifying document');
     w.eval('copySelectedBranch()');
     findNode('別の枝').click(); d.getElementById('pasteInternalNode').click();
     check(w.eval('doc.roots[1].children[0].note')==='補足\n2行目' && w.eval('doc.roots[1].children[0].children[0].text')==='子','Copy branch with note and descendants');
@@ -868,8 +871,37 @@ document.getElementById('app').addEventListener('load', async () => {
       key(blankEditor(),'Escape');
       findNode('確定する末端').click();
       d.getElementById('nodeMenuTrigger').click();
+      check(!d.getElementById('addChild').hidden && !d.getElementById('addSibling').hidden,'Parent menu retains valid additions');
       const buttons=Array.from(d.querySelectorAll('#contextActions button:not([hidden])'));
       check(buttons.length>0 && buttons.every(b=>b.querySelector('svg') && !b.textContent.trim() && b.getAttribute('aria-label') && b.title && ['none','normal'].includes(w.getComputedStyle(b,'::after').content)),'Context menu has icons only with accessible names');
+    }
+    {
+      // iframeを縮めてコンパクト表示への切替を検証する。
+      d.getElementById('tab-markdown').click();
+      source.value='# コンパクト\n- 親\n  - 短\n  - 長い文字列のノード\n    - 末端\n';
+      d.getElementById('tab-map').click();
+      const widthBefore=frame.style.width;
+      const preference=w.eval('minimalLayout');
+      const modelBefore=w.eval('Tree.toJson(doc)');
+      const leaf=findNode('末端');
+      leaf.click(); d.getElementById('nodeMenuTrigger').click();
+      check(d.getElementById('addChild').hidden && !d.getElementById('addSibling').hidden && !d.getElementById('addAbove').hidden,'Leaf menu keeps siblings only');
+      d.getElementById('nodeMenuTrigger').click();
+      edit(leaf);
+      const draft=blankEditor();
+      draft.textContent='編集中の内容'; draft.dispatchEvent(new w.Event('input',{bubbles:true}));
+      const settle=()=>new Promise(resolve=>w.setTimeout(resolve,120));
+      frame.style.width='320px';
+      await settle();
+      check(w.eval('COMPACT_VIEW.matches') && w.eval('effectiveMinimalLayout()') && d.getElementById('minimalLayout').disabled,'Narrow viewport forces compact');
+      check(draft===blankEditor() && draft.textContent==='編集中の内容','Responsive change preserves editor DOM and draft');
+      check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+1,'App has no horizontal page overflow');
+      check(w.eval('minimalLayout')===preference && w.eval('Tree.toJson(doc)')===modelBefore,'Responsive mode does not change preference or document');
+      key(draft,'Escape');
+      check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Cancel retains compact geometry');
+      frame.style.width=widthBefore;
+      await settle();
+      check(w.eval('minimalLayout')===preference && w.eval('effectiveMinimalLayout()')===(w.eval('COMPACT_VIEW.matches')||preference),'Restored viewport uses original preference');
     }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {

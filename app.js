@@ -9,6 +9,7 @@ let doc = {title: '無題', roots: []};
 let selected = null;
 let editingNode = false;
 const KEYBOARD_POINTER = matchMedia('(hover: hover) and (pointer: fine)');
+const COMPACT_VIEW = matchMedia('(max-width: 680px), (pointer: coarse) and (max-width: 950px)');
 let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
@@ -819,7 +820,7 @@ function createNodeMeasurer() {
  * @param [in] editorSize 編集中の表示サイズ（任意）
  * @return マップ配置 */
 function layoutDocument(collapsed = null, editorSize = null) {
-  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize,minimalLayout);
+  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize,effectiveMinimalLayout());
 }
 /** @brief 表示設定を復元する。文書や履歴には含めない。 */
 function initializeNodeWidth() {
@@ -856,6 +857,40 @@ function initializeNodeWidth() {
     positionContext();
   };
 }
+/** @brief コンパクト画面では端末設定を変更せずミニマル表示を強制する。
+ * @retval true ミニマル表示
+ * @retval false 通常表示 */
+function effectiveMinimalLayout() {
+  return COMPACT_VIEW.matches || minimalLayout;
+}
+/** @brief 画面幅の変化に合わせて文書・入力状態を維持しながら配置を切り替える。 */
+function syncCompactLayout() {
+  const control = $('minimalLayout');
+  control.checked = effectiveMinimalLayout();
+  control.disabled = COMPACT_VIEW.matches;
+  control.closest('label').hidden = COMPACT_VIEW.matches;
+  if (view !== 'map' || !layout) return;
+  const viewport = $('viewport');
+  const anchor = selectedElement ?? $('mapWorld').querySelector('[data-node-id]');
+  const before = anchor?.getBoundingClientRect();
+  let next = layoutDocument(collapsedNodes);
+  if (editingLabel && editorBaseLayout) {
+    const current = layout.nodes.find(node => (node.id ?? DOCUMENT_ROOT_ID) === selected);
+    editorBaseLayout = next;
+    editorBaseNodes = new Map(next.nodes.map(node => [node.id ?? DOCUMENT_ROOT_ID,node]));
+    if (current) {
+      next = layoutDocument(collapsedNodes,{id:selected,w:current.w,h:current.h,baseNodes:editorBaseNodes});
+    }
+  }
+  applyMapGeometry(next);
+  if (before && anchor) {
+    const after = anchor.getBoundingClientRect();
+    viewport.scrollLeft += after.left-before.left;
+    viewport.scrollTop += after.top-before.top;
+  }
+  positionContext();
+  positionNodeEditBar();
+}
 /** @brief ミニマル表示の端末設定を復元し、切替操作を登録する。 */
 function initializeMinimalLayout() {
   const control = $('minimalLayout');
@@ -865,8 +900,15 @@ function initializeMinimalLayout() {
   } catch {
     minimalLayout = false;
   }
-  control.checked = minimalLayout;
+  control.checked = effectiveMinimalLayout();
+  control.disabled = COMPACT_VIEW.matches;
+  control.closest('label').hidden = COMPACT_VIEW.matches;
+  COMPACT_VIEW.addEventListener('change',syncCompactLayout);
   control.onchange = () => {
+    if (COMPACT_VIEW.matches) {
+      control.checked = true;
+      return;
+    }
     if (!flush()) {
       control.checked = minimalLayout;
       return;
@@ -2504,11 +2546,16 @@ function syncContext() {
   $('contextPanel').hidden = !visible;
   $('nodeEditBar').hidden = !editingNode || view !== 'map';
   $('editSibling').disabled = selected === DOCUMENT_ROOT_ID;
+  $('editSibling').hidden = selected === DOCUMENT_ROOT_ID;
   $('mapWorld').classList.toggle('editing-node',editingNode);
   syncEditingWell();
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
+  const hasChildren = selected === DOCUMENT_ROOT_ID ? doc.roots.length > 0 : Boolean(item?.children.length);
+  $('addChild').hidden = !available || !hasChildren;
+  $('addSibling').hidden = !available || !item;
+  $('addAbove').hidden = !available || !item;
   const changeable = Tree.isTextNode(item);
   $('copyNode').disabled = !item || Boolean(linkSource);
   $('pasteNode').disabled = !selected || Boolean(linkSource);
