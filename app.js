@@ -58,7 +58,6 @@ let nodeMaxWidth = Tree.DEFAULT_NODE_WIDTH;
 let minimalLayout = false;
 let copiedBranch = null;
 let nodeMenuOpen = false;
-let desktopSettingsOpen = false;
 let longPress = null;
 let pinch = null;
 const LONG_PRESS_MS = 500;
@@ -1021,11 +1020,10 @@ function effectiveMinimalLayout() {
 }
 /** @brief 画面幅の変化に合わせて文書・入力状態を維持しながら配置を切り替える。 */
 function syncCompactLayout() {
-  syncMapSettings();
   const control = $('minimalLayout');
-  control.checked = effectiveMinimalLayout();
+  control.setAttribute('aria-pressed',String(effectiveMinimalLayout()));
   control.disabled = COMPACT_VIEW.matches;
-  control.closest('label').hidden = COMPACT_VIEW.matches;
+  control.hidden = COMPACT_VIEW.matches;
   if (view !== 'map' || !layout) return;
   const viewport = $('viewport');
   const anchor = selectedElement ?? $('mapWorld').querySelector('[data-node-id]');
@@ -1048,10 +1046,6 @@ function syncCompactLayout() {
   positionContext();
   positionNodeEditBar();
 }
-/** @brief スマートフォンでは表示設定を展開し、PCの開閉状態を維持する。 */
-function syncMapSettings() {
-  document.querySelector('.map-settings').open = COMPACT_VIEW.matches || desktopSettingsOpen;
-}
 /** @brief ミニマル表示の端末設定を復元し、切替操作を登録する。 */
 function initializeMinimalLayout() {
   const control = $('minimalLayout');
@@ -1061,25 +1055,17 @@ function initializeMinimalLayout() {
   } catch {
     minimalLayout = false;
   }
-  control.checked = effectiveMinimalLayout();
+  control.setAttribute('aria-pressed',String(effectiveMinimalLayout()));
   control.disabled = COMPACT_VIEW.matches;
-  control.closest('label').hidden = COMPACT_VIEW.matches;
-  const settings = document.querySelector('.map-settings');
-  settings.querySelector('summary').addEventListener('click',()=>{
-    if (!COMPACT_VIEW.matches) { desktopSettingsOpen = !settings.open; }
+  control.hidden = COMPACT_VIEW.matches;
+  COMPACT_VIEW.addEventListener('change',()=>{
+    syncNodePanelMode();
+    syncCompactLayout();
   });
-  syncMapSettings();
-  COMPACT_VIEW.addEventListener('change',syncCompactLayout);
-  control.onchange = () => {
-    if (COMPACT_VIEW.matches) {
-      control.checked = true;
-      return;
-    }
-    if (!flush()) {
-      control.checked = minimalLayout;
-      return;
-    }
-    minimalLayout = control.checked;
+  control.onclick = () => {
+    if (COMPACT_VIEW.matches || !flush()) return;
+    minimalLayout = !minimalLayout;
+    control.setAttribute('aria-pressed',String(minimalLayout));
     try {
       if (persistent) {
         localStorage.setItem(MINIMAL_LAYOUT_STORAGE_KEY,String(minimalLayout));
@@ -2764,6 +2750,25 @@ $('focusBranch').onclick = () => {
   focusRoot = focusRoot ? null : selected;
   syncBranchFocus();
 };
+/** @brief マウス中心で十分な画面幅がある場合は全操作を直接表示する。
+ * @retval true 横並びのPC用パネル
+ * @retval false コンパクトなパネル */
+function wideNodePanel() {
+  return KEYBOARD_POINTER.matches && !COMPACT_VIEW.matches;
+}
+/** @brief 入力方式と画面幅に応じてパネルの表示状態だけを更新する。 */
+function syncNodePanelMode() {
+  const panel = $('contextPanel'), available = !panel.hidden, wide = wideNodePanel();
+  const trigger = $('nodeMenuTrigger');
+  if (wide || !available || linkSource) {
+    nodeMenuOpen = false;
+  }
+  panel.classList.toggle('wide-actions',wide);
+  $('otherActions').hidden = !available || Boolean(linkSource) || (!wide && !nodeMenuOpen);
+  trigger.hidden = !available || (wide && !linkSource);
+  trigger.setAttribute('aria-expanded',String(available && !wide && nodeMenuOpen));
+  $('nodeEditBar').hidden = !editingNode || view !== 'map' || KEYBOARD_POINTER.matches;
+}
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
   if (editingNode) {
@@ -2772,20 +2777,16 @@ function syncContext() {
     detachNodeEditor();
   }
   const available = view === 'map' && Boolean(selectedElement) && !editingNode;
-  if (!available || linkSource) { nodeMenuOpen = false; }
   $('contextPanel').hidden = !available;
   $('contextPanel').classList.toggle('link-active',Boolean(linkSource));
-  $('otherActions').hidden = !available || !nodeMenuOpen;
+  syncNodePanelMode();
   const trigger = $('nodeMenuTrigger');
-  trigger.hidden = !available;
   trigger.title = linkSource ? '接続を取り消す' : 'その他の操作';
   trigger.setAttribute('aria-label',trigger.title);
-  trigger.setAttribute('aria-expanded',String(available && nodeMenuOpen));
   trigger.firstElementChild.innerHTML = linkSource ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>';
   for (const id of ['copyNode','pasteNode','editNote','remove']) {
     $(id).hidden = Boolean(linkSource);
   }
-  $('nodeEditBar').hidden = !editingNode || view !== 'map';
   $('mapWorld').classList.toggle('editing-node',editingNode);
   syncEditingWell();
   $('contextActions').hidden = editingNode;
@@ -2867,6 +2868,12 @@ $('noteDialog').addEventListener('close', () => { noteDraft = null; });
  * @param [in] focus キーボードから開いた場合にメニューへフォーカスするか */
 function openNodeMenu(id, focus = false) {
   if (view !== 'map' || editingNode || linkSource || !selectNode(id)) return;
+  if (wideNodePanel()) {
+    if (focus) {
+      $('contextPanel').querySelector('button:not([hidden]):not(:disabled)')?.focus({preventScroll:true});
+    }
+    return;
+  }
   nodeMenuOpen = true; syncContext();
   if (focus) { $('nodeMenuTrigger').focus({preventScroll:true}); }
 }
@@ -2879,6 +2886,7 @@ function closeNodeMenu(restoreFocus = false) {
 }
 $('nodeMenuTrigger').onclick = () => {
   if (linkSource) { cancelCrossLink(); return; }
+  if (wideNodePanel()) return;
   if (nodeMenuOpen) { closeNodeMenu(); } else { openNodeMenu(selected); }
 };
 $('otherActions').addEventListener('click',event => {
@@ -2924,6 +2932,9 @@ function positionNodeEditBar() {
   if (bar.hidden || !editingLabel) {
     if (viewport.style.paddingBottom) {
       viewport.style.paddingBottom = '';
+    }
+    if (editingLabel) {
+      ensureNodeVisible();
     }
     return;
   }
@@ -3148,7 +3159,12 @@ function toggleShortcutHelp() {
 }
 $('shortcutHelp').onclick = toggleShortcutHelp;
 $('closeShortcutHelp').onclick = () => closeShortcutHelp(true);
-KEYBOARD_POINTER.addEventListener('change', syncShortcutHelp);
+KEYBOARD_POINTER.addEventListener('change',()=>{
+  syncNodePanelMode();
+  syncShortcutHelp();
+  positionContext();
+  positionNodeEditBar();
+});
 window.addEventListener('resize', positionShortcutHelp);
 window.addEventListener('scroll', positionShortcutHelp, true);
 document.addEventListener('pointerdown', event => {
