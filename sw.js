@@ -2,20 +2,20 @@
 'use strict';
 
 const CACHE_PREFIX = 'totonou:' + self.registration.scope + ':';
-const APP_VERSION = '4.2.3';
+const APP_VERSION = '4.2.4';
 const CACHE_NAME = CACHE_PREFIX + APP_VERSION;
 const APP_SHELL = [
   "index.html",
-  "tree.js?v=4.2.3",
-  "markdown-edit.js?v=4.2.3",
-  "preview.js?v=4.2.3",
-  "image-export.js?v=4.2.3",
-  "recovery.js?v=4.2.3",
-  "app.js?v=4.2.3",
-  "manifest.webmanifest?v=4.2.3",
-  "icons/icon-192.png?v=4.2.3",
-  "icons/icon-512.png?v=4.2.3",
-  "icons/icon-maskable-512.png?v=4.2.3"
+  "tree.js?v=4.2.4",
+  "markdown-edit.js?v=4.2.4",
+  "preview.js?v=4.2.4",
+  "image-export.js?v=4.2.4",
+  "recovery.js?v=4.2.4",
+  "app.js?v=4.2.4",
+  "manifest.webmanifest?v=4.2.4",
+  "icons/icon-192.png?v=4.2.4",
+  "icons/icon-512.png?v=4.2.4",
+  "icons/icon-maskable-512.png?v=4.2.4"
 ];
 const SHELL_URL = new URL('index.html', self.registration.scope).href;
 const ASSET_URLS = new Set(APP_SHELL.map(path => new URL(path, self.registration.scope).href));
