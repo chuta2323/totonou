@@ -528,7 +528,7 @@ document.getElementById('app').addEventListener('load', async () => {
     blankEditor().dispatchEvent(new w.InputEvent('beforeinput',{inputType:'insertParagraph',bubbles:true,cancelable:true}));
     check(center().textContent==='Renamed' && countNodes()===4 && !blankEditor(),'Software keyboard title confirms only');
     edit(findNode('B')); blankEditor().textContent='B1';
-    check(!d.getElementById('applyNode') && d.getElementById('contextPanel').hidden && !d.body.classList.contains('context-open'),'No confirm button or panel while editing');
+    check(!d.getElementById('applyNode') && !d.getElementById('editDone') && !d.getElementById('nodeEditBar') && !d.getElementById('contextPanel').hidden && !d.getElementById('nodeLineBreak').disabled,'One icon panel while editing without confirm button');
     findNode('A1').click();
     check(findNode('B1') && countNodes()===4 && !blankEditor() && findNode('A1').classList.contains('selected'),'Selecting another node confirms without adding');
     edit(findNode('B1')); blankEditor().textContent='B2';
@@ -681,7 +681,7 @@ document.getElementById('app').addEventListener('load', async () => {
       center().dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
       check(viewportMeta.content===originalViewport && w.eval('zoom')===beforeZoom,'Cancel restores page viewport policy and map zoom');
       edit(center());
-      d.getElementById('editDone').click();
+      d.getElementById('viewport').click();
       check(viewportMeta.content===originalViewport && w.eval('zoom')===beforeZoom,'Commit restores page viewport policy and map zoom');
     } finally {
       if (originalUserAgent) {
@@ -824,17 +824,30 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('tab-map').click();
     check(findNode('短い\n2行目')?.textContent==='短い\n2行目','Hard break in map');
     edit(findNode('短い\n2行目'));
-    check(!d.getElementById('nodeLineBreak').hidden && d.getElementById('nodeEditBar').hidden===!touchInput(),'Edit controls only on touch input');
+    check(!d.getElementById('nodeLineBreak').hidden && !d.getElementById('nodeLineBreak').disabled && d.getElementById('contextPanel').contains(d.getElementById('nodeLineBreak')),'Line break integrated into common panel');
     const breakEditor=blankEditor();
     breakEditor.textContent='改行';
     const breakRange=d.createRange(); breakRange.selectNodeContents(breakEditor);breakRange.collapse(false);
     w.getSelection().removeAllRanges();w.getSelection().addRange(breakRange);
-    key(breakEditor,'Enter',{shiftKey:true});
-    check(breakEditor.textContent==='改行\n','Shift Enter inserts literal newline');
+    d.getElementById('nodeLineBreak').click();
+    check(breakEditor.textContent==='改行\n' && blankEditor()===breakEditor,'Panel line break inserts literal newline without committing');
     check(!!breakEditor.querySelector('br[data-editor-break]'),'Trailing caret support is DOM-only');
     check(d.execCommand('insertText',false,'追加') && breakEditor.textContent==='改行\n追加','Native typing starts on next line after one Shift Enter');
     key(breakEditor,'F2');
-    check(findNode('改行\n追加'),'Hard break commit');
+    check(findNode('改行\n追加') && d.getElementById('nodeLineBreak').disabled,'Hard break commit disables line break without removing icon');
+    edit(findNode('接続先'));
+    const actionEditor=blankEditor();
+    actionEditor.textContent='操作前確定';
+    actionEditor.dispatchEvent(new w.CompositionEvent('compositionstart'));
+    d.getElementById('editNote').click();
+    check(blankEditor()===actionEditor && !d.getElementById('noteDialog').open,'Panel action does not interrupt IME');
+    actionEditor.dispatchEvent(new w.CompositionEvent('compositionend'));
+    d.getElementById('editNote').click();
+    check(!blankEditor() && findNode('操作前確定') && d.getElementById('noteDialog').open,'Panel action commits draft before opening note');
+    d.getElementById('noteDialog').close();
+    edit(findNode('操作前確定'));
+    blankEditor().textContent='接続先';
+    key(blankEditor(),'F2');
     findNode('接続先').click();
     key(findNode('接続先'),'ArrowRight',{ctrlKey:true});
     d.getElementById('tab-markdown').click();

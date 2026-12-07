@@ -625,9 +625,9 @@ function nearestScrollDelta(start,end,min,max) {
 /** @brief 選択・編集中のノードを必要な分だけキャンバス内で追従する。 */
 function ensureNodeVisible() {
   if (view!=='map' || !selectedElement || nodeDrag?.active || pinch) return;
-  const bounds = visibleMapBounds(), viewport = $('viewport'), bar = $('nodeEditBar');
+  const bounds = visibleMapBounds(), viewport = $('viewport'), bar = $('contextPanel');
   let rect = selectedElement.getBoundingClientRect();
-  if (editingLabel && !bar.hidden) {
+  if (editingLabel && !bar.hidden && !wideNodePanel()) {
     const barRect = bar.getBoundingClientRect();
     if (barRect.right>bounds.left && barRect.left<bounds.right && barRect.bottom>bounds.top) {
       bounds.bottom = Math.min(bounds.bottom,barRect.top);
@@ -940,7 +940,7 @@ function stepZoom(factor) {
   const rect=(selectedElement??$('viewport')).getBoundingClientRect();
   zoomAt(zoom*factor,rect.left+rect.width/2,rect.top+rect.height/2);
   if (editingNode) {
-    positionNodeEditBar();
+    positionNodeEditPanel();
   } else if (selectedElement) {
     ensureNodeVisible();
   }
@@ -1045,7 +1045,7 @@ function syncCompactLayout() {
     viewport.scrollTop += after.top-before.top;
   }
   positionContext();
-  positionNodeEditBar();
+  positionNodeEditPanel();
 }
 /** @brief ミニマル表示の端末設定を復元し、切替操作を登録する。 */
 function initializeMinimalLayout() {
@@ -2513,7 +2513,6 @@ function detachNodeEditor() {
   editorBaseNodes = null;
   originalDisplayNodes = [];
   editingLabel = null;
-  $('nodeLineBreak').hidden = true;
   editingTask = null;
   composingNode = false;
 }
@@ -2538,7 +2537,6 @@ function attachNodeEditor() {
   label.setAttribute('aria-multiline', String(canBreakNode()));
   label.setAttribute('enterkeyhint', 'enter');
   label.classList.add('inline-node-editor');
-  $('nodeLineBreak').hidden = !canBreakNode();
   editorEvents = new AbortController();
   bindEditorEvents(label,{signal:editorEvents.signal});
 }
@@ -2661,14 +2659,14 @@ function resizeNodeEditor() {
   editor.style.minWidth = '';
   editor.style.maxWidth = '';
   if (w===current.w && h===current.h) {
-    positionNodeEditBar();
+    positionNodeEditPanel();
     return;
   }
   applyMapGeometry(layoutDocument(collapsedNodes,{id:selected,w,h,baseNodes:editorBaseNodes}));
   const after = editor.getBoundingClientRect();
   viewport.scrollLeft += after.left-before.left;
   viewport.scrollTop += after.top-before.top;
-  positionNodeEditBar();
+  positionNodeEditPanel();
 }
 /** @brief 入力を確定して子を追加できる状態か。
  * @retval true 空欄・IME変換中ではない入力
@@ -2782,7 +2780,8 @@ function syncNodePanelMode() {
   $('otherActions').hidden = !available || Boolean(linkSource) || (!wide && !nodeMenuOpen);
   trigger.hidden = !available || (wide && !linkSource);
   trigger.setAttribute('aria-expanded',String(available && !wide && nodeMenuOpen));
-  $('nodeEditBar').hidden = !editingNode || view !== 'map' || KEYBOARD_POINTER.matches;
+  $('nodeLineBreak').hidden = Boolean(linkSource);
+  $('nodeLineBreak').disabled = !editingLabel || !canBreakNode();
 }
 /** @brief iOSのノード入力中だけページ倍率の自動変更を抑止する。 */
 function syncNodeInputViewport() {
@@ -2808,7 +2807,7 @@ function syncContext(redraw = false) {
     detachNodeEditor();
   }
   syncNodeInputViewport();
-  const available = view === 'map' && Boolean(selectedElement) && !editingNode;
+  const available = view === 'map' && Boolean(selectedElement);
   $('contextPanel').hidden = !available;
   $('contextPanel').classList.toggle('link-active',Boolean(linkSource));
   syncNodePanelMode();
@@ -2821,7 +2820,6 @@ function syncContext(redraw = false) {
   }
   $('mapWorld').classList.toggle('editing-node',editingNode);
   syncEditingWell();
-  $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
   const changeable = Tree.isTextNode(item);
@@ -2855,7 +2853,7 @@ function syncContext(redraw = false) {
   syncImageAction();
   syncBranchFocus(redraw);
   positionContext();
-  positionNodeEditBar();
+  positionNodeEditPanel();
 }
 let noteDraft = null;
 /** @brief 指定ノードの注釈を編集する。
@@ -2899,7 +2897,7 @@ $('noteDialog').addEventListener('close', () => { noteDraft = null; });
  * @param [in] id ノードID
  * @param [in] focus キーボードから開いた場合にメニューへフォーカスするか */
 function openNodeMenu(id, focus = false) {
-  if (view !== 'map' || editingNode || linkSource || !selectNode(id)) return;
+  if (view !== 'map' || linkSource || (editingNode && id!==selected) || !selectNode(id)) return;
   if (wideNodePanel()) {
     if (focus) {
       $('contextPanel').querySelector('button:not([hidden]):not(:disabled)')?.focus({preventScroll:true});
@@ -2958,10 +2956,11 @@ function positionContext() {
   panel.style.top = Math.max(top+8,Math.min(top+height-h-8,y))+'px';
   panel.style.bottom = 'auto';
 }
-/** @brief タッチ端末の入力補助バーをキーボード直上に配置し、編集中のノードを可視範囲へ移す。 */
-function positionNodeEditBar() {
-  const bar = $('nodeEditBar'), viewport = $('viewport');
-  if (bar.hidden || !editingLabel) {
+/** @brief 共通操作パネルの下部余白を確保し、入力位置を可視範囲へ移す。 */
+function positionNodeEditPanel() {
+  const bar = $('contextPanel'), viewport = $('viewport');
+  positionContext();
+  if (bar.hidden || !editingLabel || wideNodePanel()) {
     viewport.style.removeProperty('--edit-scroll-space');
     if (viewport.style.paddingBottom) {
       viewport.style.paddingBottom = '';
@@ -2971,8 +2970,6 @@ function positionNodeEditBar() {
     }
     return;
   }
-  const visual = window.visualViewport, bottom = (visual?.offsetTop ?? 0)+(visual?.height ?? innerHeight);
-  bar.style.bottom = Math.max(8,innerHeight-bottom+8)+'px';
   const bounds = visibleMapBounds(), rect = viewport.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const limit = barRect.right>bounds.left && barRect.left<bounds.right && barRect.bottom>bounds.top ? Math.min(bounds.bottom,barRect.top) : bounds.bottom;
   const padding = Math.max(0,rect.top+viewport.clientTop+viewport.clientHeight-limit);
@@ -2997,20 +2994,46 @@ function positionNodeEditBar() {
     ensureNodeVisible();
   }
 }
-$('editDone').addEventListener('pointerdown',event=>event.preventDefault());
-$('editDone').addEventListener('mousedown',event=>event.preventDefault());
-$('editDone').onclick = finishNodeEdit;
-let nodeEditBarFrame = null;
-/** @brief キーボードの表示領域の連続変化を描画フレーム単位にまとめる。 */
-function scheduleNodeEditBar() {
-  if (nodeEditBarFrame!==null) return;
-  nodeEditBarFrame = requestAnimationFrame(()=>{
-    nodeEditBarFrame = null;
-    positionNodeEditBar();
+// パネルのタップでは先にフォーカスを外さず、改行・メニュー操作は入力を継続する。
+for (const type of ['pointerdown','mousedown']) {
+  $('contextPanel').addEventListener(type,event=>{
+    if (editingLabel && event.target.closest('button')) {
+      event.preventDefault();
+    }
   });
 }
-window.visualViewport?.addEventListener('resize',scheduleNodeEditBar);
-window.visualViewport?.addEventListener('scroll',scheduleNodeEditBar);
+$('contextPanel').addEventListener('click',event=>{
+  const action = event.target.closest('button');
+  if (!editingLabel || !action || action.disabled) return;
+  if (composingNode) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (action.id==='nodeLineBreak' || action.id==='nodeMenuTrigger') return;
+  // 確定によって空欄ノードが消えた場合、別ノードへの誤操作を防ぐ。
+  const target = selected, menuWasOpen = nodeMenuOpen;
+  if (!flush() || selected!==target) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (menuWasOpen && !wideNodePanel()) {
+    nodeMenuOpen = true;
+    syncContext();
+  }
+},true);
+let nodeEditPanelFrame = null;
+/** @brief キーボードの表示領域の連続変化を描画フレーム単位にまとめる。 */
+function scheduleNodeEditPanel() {
+  if (nodeEditPanelFrame!==null) return;
+  nodeEditPanelFrame = requestAnimationFrame(()=>{
+    nodeEditPanelFrame = null;
+    positionNodeEditPanel();
+  });
+}
+window.visualViewport?.addEventListener('resize',scheduleNodeEditPanel);
+window.visualViewport?.addEventListener('scroll',scheduleNodeEditPanel);
 /** @brief 選択項目を編集状態に切り替える。
  * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
 function beginNodeEdit(selectAll = true) {
@@ -3045,8 +3068,8 @@ function beginNodeEdit(selectAll = true) {
     retryInlineSelection({target:editingLabel});
   }
   scheduleInlinePanel();
-  positionNodeEditBar();
-  requestAnimationFrame(positionNodeEditBar);
+  positionNodeEditPanel();
+  requestAnimationFrame(positionNodeEditPanel);
 }
 /** @brief Enterで入力を確定し、本文ノードなら兄弟ノードへ進む。
  * @param [in] above 選択項目の上へ追加するか */
@@ -3104,8 +3127,6 @@ function insertNodeBreak() {
   selectInlineOffsets(editor,start+1,start+1);
   refreshStatus();
 }
-$('nodeLineBreak').addEventListener('pointerdown',event=>event.preventDefault());
-$('nodeLineBreak').addEventListener('mousedown',event=>event.preventDefault());
 $('nodeLineBreak').onclick=insertNodeBreak;
 /** @brief ノード編集中のショートカット。Tab・Enterで次の項目へ進む。
  * @param [in] event キーボードイベント */
@@ -3220,7 +3241,7 @@ KEYBOARD_POINTER.addEventListener('change',()=>{
   syncNodePanelMode();
   syncShortcutHelp();
   positionContext();
-  positionNodeEditBar();
+  positionNodeEditPanel();
 });
 window.addEventListener('resize', positionShortcutHelp);
 window.addEventListener('scroll', positionShortcutHelp, true);
@@ -3236,7 +3257,7 @@ document.addEventListener('focusin', event => {
 });
 // Clicks inside the editor or its controls must not finish the edit.
 document.addEventListener('click', event => {
-  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #nodeEditBar, #nodeMenuTrigger, #inlinePanel, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
+  if (!editingNode || composingNode || event.target.closest('[data-node-id], #contextPanel, #nodeMenuTrigger, #inlinePanel, #imageMenu, #addImage, #shortcutHelp, #shortcutPanel')) return;
   flush();
 });
 document.addEventListener('pointerdown', event => {
