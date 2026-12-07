@@ -69,7 +69,13 @@ const WEB_BRANCH_CLIPBOARD_TYPE = 'web '+BRANCH_CLIPBOARD_TYPE;
 const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
 const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
+const DRAG_EDGE_ZONE = 48;
+const DRAG_SCROLL_SPEED = 720;
+const OVERVIEW_ZOOM = .7;
+const NODE_VIEW_MARGIN = 8;
 let nodeDrag = null;
+let focusRoot = null;
+let focusMembers = null;
 let viewportDrag = null;
 let suppressDragClick = false;
 let linkSource = null;
@@ -111,6 +117,9 @@ function notify(message, error = false) {
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
+  if (nodeDrag?.active) {
+    finishNodeDrag({pointerId:nodeDrag.pointerId},true);
+  }
   cancelLongPress();
   nodeMenuOpen = false;
   resetInlineTouch();
@@ -584,9 +593,61 @@ function moveSibling(direction) {
 }
 /** @brief 選択項目を表示範囲に入れ、フォーカスを戻す。 */
 function revealSelectedNode() {
-  selectedElement?.scrollIntoView({block:'nearest', inline:'nearest'});
+  ensureNodeVisible();
   focusSelectedNode();
   positionContext();
+}
+/** @brief マップの実際に見える範囲を求める。
+ * @return ビューポートと画面の共通領域 */
+function visibleMapBounds() {
+  const viewport = $('viewport'), rect = viewport.getBoundingClientRect(), visual = window.visualViewport;
+  const left = visual?.offsetLeft ?? 0, top = visual?.offsetTop ?? 0;
+  return {
+    left:Math.max(rect.left+viewport.clientLeft,left),
+    top:Math.max(rect.top+viewport.clientTop,top),
+    right:Math.min(rect.left+viewport.clientLeft+viewport.clientWidth,left+(visual?.width ?? innerWidth)),
+    bottom:Math.min(rect.top+viewport.clientTop+viewport.clientHeight,top+(visual?.height ?? innerHeight))
+  };
+}
+/** @brief 対象を可視範囲へ収めるために必要な最小の移動量を求める。
+ * @param [in] start 対象の始点
+ * @param [in] end 対象の終点
+ * @param [in] min 可視範囲の始点
+ * @param [in] max 可視範囲の終点
+ * @return スクロール量 */
+function nearestScrollDelta(start,end,min,max) {
+  if (max<=min) return 0;
+  if (end-start>max-min && start<=min && end>=max) return 0;
+  if (start<min) return start-min;
+  if (end>max) return Math.min(end-max,Math.max(0,start-min));
+  return 0;
+}
+/** @brief 選択・編集中のノードを必要な分だけキャンバス内で追従する。 */
+function ensureNodeVisible() {
+  if (view!=='map' || !selectedElement || nodeDrag?.active || pinch) return;
+  const bounds = visibleMapBounds(), viewport = $('viewport'), bar = $('nodeEditBar');
+  let rect = selectedElement.getBoundingClientRect();
+  if (editingLabel && !bar.hidden) {
+    const barRect = bar.getBoundingClientRect();
+    if (barRect.right>bounds.left && barRect.left<bounds.right && barRect.bottom>bounds.top) {
+      bounds.bottom = Math.min(bounds.bottom,barRect.top);
+    }
+  }
+  if (bounds.right-bounds.left<=2*NODE_VIEW_MARGIN || bounds.bottom-bounds.top<=2*NODE_VIEW_MARGIN) return;
+  if (editingLabel && (rect.width>bounds.right-bounds.left-2*NODE_VIEW_MARGIN || rect.height>bounds.bottom-bounds.top-2*NODE_VIEW_MARGIN)) {
+    const selection = window.getSelection();
+    if (selection?.focusNode && editingLabel.contains(selection.focusNode)) {
+      const caret = document.createRange();
+      caret.setStart(selection.focusNode,selection.focusOffset);
+      caret.collapse(true);
+      const caretRect = caret.getBoundingClientRect();
+      if (caretRect.height || caretRect.width) {
+        rect = caretRect;
+      }
+    }
+  }
+  viewport.scrollLeft += nearestScrollDelta(rect.left,rect.right,bounds.left+NODE_VIEW_MARGIN,bounds.right-NODE_VIEW_MARGIN);
+  viewport.scrollTop += nearestScrollDelta(rect.top,rect.bottom,bounds.top+NODE_VIEW_MARGIN,bounds.bottom-NODE_VIEW_MARGIN);
 }
 /** @brief ドラッグ開始時に選択済みの本文ノードだけを移動対象とする。
  * @param [in] event ポインターイベント
@@ -611,28 +672,114 @@ function updateNodeDrag(event) {
     closeNodeMenu();
     lastTap = null;
     document.body.classList.add('node-dragging');
-    $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.add('drag-source');
+    const source = $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]');
+    source?.classList.add('drag-source');
+    drag.ghost = document.createElement('div');
+    drag.ghost.className = 'drag-ghost';
+    drag.ghost.setAttribute('aria-hidden','true');
+    drag.ghost.textContent = Tree.find(doc.roots,drag.id)?.item.text ?? source?.title ?? '';
+    const size = source?.getBoundingClientRect();
+    drag.ghost.style.width = Math.max(64,Math.min(240,size?.width ?? 120))+'px';
+    drag.preview = document.createElement('div');
+    drag.preview.className = 'drag-preview';
+    drag.preview.setAttribute('aria-hidden','true');
+    drag.preview.hidden = true;
+    document.body.append(drag.ghost,drag.preview);
+    drag.frame = requestAnimationFrame(scrollNodeDrag);
   }
   event.preventDefault();
-  const element = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-node-id]');
+  drag.clientX = event.clientX; drag.clientY = event.clientY;
+  updateDragFeedback(drag);
+}
+/** @brief ドラッグ位置の表示と移動先判定を更新する。
+ * @param [in,out] drag ドラッグ状態 */
+function updateDragFeedback(drag) {
+  const bounds = visibleMapBounds();
+  const x = drag.clientX, y = drag.clientY;
+  const ghost = drag.ghost;
+  ghost.style.left = Math.max(bounds.left,Math.min(bounds.right-ghost.offsetWidth,x+14))+'px';
+  ghost.style.top = Math.max(bounds.top,Math.min(bounds.bottom-ghost.offsetHeight,y+14))+'px';
+  const element = document.elementFromPoint(x,y)?.closest('[data-node-id]');
   const id = element?.dataset.nodeId;
   let position = null;
   if (id === DOCUMENT_ROOT_ID) {
     position = 'child';
   } else if (id) {
     const rect = element.getBoundingClientRect();
-    const fraction = (event.clientY - rect.top) / rect.height;
-    position = fraction < .25 ? 'before' : fraction > .75 ? 'after' : 'child';
+    position = dragDropPosition(y,rect.top,rect.height,drag.target===id ? drag.position : null);
   }
-  if (drag.target === id && drag.position === position) return;
-  drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
-  drag.target = id; drag.position = position; drag.element = null;
-  const targetId = id === DOCUMENT_ROOT_ID ? doc.roots.at(-1)?.id : id;
-  const targetPosition = id === DOCUMENT_ROOT_ID ? 'after' : position;
-  if (targetId && Tree.movePlan(doc.roots, drag.id, targetId, targetPosition)) {
-    drag.element = element;
-    element.classList.add('drop-' + position);
+  if (drag.target !== id || drag.position !== position) {
+    drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
+    drag.target = id; drag.position = position; drag.element = null;
+    const targetId = id === DOCUMENT_ROOT_ID ? doc.roots.at(-1)?.id : id;
+    const targetPosition = id === DOCUMENT_ROOT_ID ? 'after' : position;
+    if (targetId && Tree.movePlan(doc.roots, drag.id, targetId, targetPosition)) {
+      drag.element = element;
+      element.classList.add('drop-' + position);
+    }
   }
+  positionDragPreview(drag,bounds);
+}
+/** @brief ドロップ区分を境界付近の微小な移動で振動しないように判定する。
+ * @param [in] y ポインターY座標
+ * @param [in] top 対象の上端
+ * @param [in] height 対象の高さ
+ * @param [in] previous 直前の区分
+ * @return before/after/child */
+function dragDropPosition(y,top,height,previous) {
+  const fraction = (y-top)/Math.max(1,height);
+  if (fraction < (previous==='before' ? .32 : .22)) return 'before';
+  if (fraction > (previous==='after' ? .68 : .78)) return 'after';
+  return 'child';
+}
+/** @brief 接続先または兄弟間の挿入位置を点線で予告する。
+ * @param [in,out] drag ドラッグ状態
+ * @param [in] bounds 可視範囲 */
+function positionDragPreview(drag,bounds) {
+  const preview = drag.preview;
+  preview.hidden = !drag.element;
+  if (!drag.element) return;
+  const rect = drag.element.getBoundingClientRect();
+  const child = drag.position==='child';
+  const width = child ? Math.min(96,Math.max(24,drag.ghost.offsetWidth*.65)) : rect.width;
+  const height = child ? Math.min(36,Math.max(16,rect.height*.7)) : 4;
+  const left = child ? rect.right+12 : rect.left;
+  const top = child ? rect.top+(rect.height-height)/2 : drag.position==='before' ? rect.top-6 : rect.bottom+2;
+  const right = Math.min(left+width,bounds.right), bottom = Math.min(top+height,bounds.bottom);
+  const x = Math.max(left,bounds.left), y = Math.max(top,bounds.top);
+  preview.hidden = right<=x || bottom<=y;
+  preview.classList.toggle('child-preview',child);
+  Object.assign(preview.style,{left:x+'px',top:y+'px',width:Math.max(0,right-x)+'px',height:Math.max(0,bottom-y)+'px'});
+}
+/** @brief 端に近いほど速くなるスクロール速度を算出する。
+ * @param [in] value ポインター座標
+ * @param [in] min 可視範囲の始点
+ * @param [in] max 可視範囲の終点
+ * @return 毎秒のスクロール量 */
+function dragEdgeVelocity(value,min,max) {
+  const zone = Math.min(DRAG_EDGE_ZONE,(max-min)/3);
+  if (zone<=0 || value<min-16 || value>max+16) return 0;
+  if (value<min+zone) return -DRAG_SCROLL_SPEED*Math.min(1,(min+zone-value)/zone);
+  if (value>max-zone) return DRAG_SCROLL_SPEED*Math.min(1,(value-max+zone)/zone);
+  return 0;
+}
+/** @brief ドラッグ中は画面端でキャンバスを自動スクロールし、移動先を再判定する。
+ * @param [in] time フレーム時刻 */
+function scrollNodeDrag(time) {
+  const drag = nodeDrag;
+  if (!drag?.active) return;
+  const viewport = $('viewport'), bounds = visibleMapBounds();
+  const elapsed = Math.min(.032,Math.max(0,(time-(drag.frameTime ?? time))/1000));
+  drag.frameTime = time;
+  if (drag.clientX>=bounds.left-16 && drag.clientX<=bounds.right+16 && drag.clientY>=bounds.top-16 && drag.clientY<=bounds.bottom+16) {
+    const beforeX = viewport.scrollLeft, beforeY = viewport.scrollTop;
+    viewport.scrollLeft += dragEdgeVelocity(drag.clientX,bounds.left,bounds.right)*elapsed;
+    viewport.scrollTop += dragEdgeVelocity(drag.clientY,bounds.top,bounds.bottom)*elapsed;
+    if (viewport.scrollLeft!==beforeX || viewport.scrollTop!==beforeY) {
+      updateDragFeedback(drag);
+    }
+  }
+  drag.frame = requestAnimationFrame(scrollNodeDrag);
 }
 /** @brief ドラッグを終了し、有効な移動先に部分木を挿入する。
  * @param [in] event ポインターイベント
@@ -642,6 +789,9 @@ function finishNodeDrag(event, cancelled = false) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   nodeDrag = null;
   if (!drag.active) return;
+  cancelAnimationFrame(drag.frame);
+  drag.ghost?.remove();
+  drag.preview?.remove();
   suppressDragClick = true;
   drag.element?.classList.remove('drop-before', 'drop-after', 'drop-child');
   $('mapWorld').querySelector('[data-node-id="' + drag.id + '"]')?.classList.remove('drag-source');
@@ -731,6 +881,7 @@ function applyZoom() {
   if (!layout) return;
   $('mapSizer').style.width = `${layout.width * zoom}px`; $('mapSizer').style.height = `${layout.height * zoom}px`;
   $('mapWorld').style.transform = `scale(${zoom})`; $('zoomValue').textContent = `${Math.round(zoom * 100)}%`;
+  $('mapWorld').classList.toggle('overview',zoom<OVERVIEW_ZOOM);
 }
 /** @brief 指定したマップ座標を画面上の位置に維持して拡大縮小する。
  * @param [in] value 新しい倍率
@@ -788,6 +939,11 @@ $('viewport').addEventListener('wheel',event => {
 function stepZoom(factor) {
   const rect=(selectedElement??$('viewport')).getBoundingClientRect();
   zoomAt(zoom*factor,rect.left+rect.width/2,rect.top+rect.height/2);
+  if (editingNode) {
+    positionNodeEditBar();
+  } else if (selectedElement) {
+    ensureNodeVisible();
+  }
 }
 /** @brief ブラウザと同じフォントで文字幅を計測する関数を生成する。
  * @return 文字幅の計測関数 */
@@ -1261,7 +1417,6 @@ function add(sibling, above = false) {
     selected = item.id;
   }, true);
   if (added && selectedElement) {
-    selectedElement.scrollIntoView({block:'nearest', inline:'nearest'});
     beginNodeEdit();
     refreshStatus();
   }
@@ -1274,6 +1429,8 @@ function history(undo) {
   const from = undo ? past : future, to = undo ? future : past;
   if (!from.length) return;
   pushHistory(to, snapshot()); const state = from.pop(); doc = state.doc; selected = state.selected; editingNode = false; render(); notify('');
+  ensureNodeVisible();
+  positionContext();
 }
 /** @brief 折りたたんだ枝も含めて文書全体を描画する。
  * @return SVG文字列 */
@@ -2481,6 +2638,9 @@ function applyMapGeometry(next) {
     }
   }
   applyZoom();
+  if (focusMembers) {
+    updateFocusPaths();
+  }
 }
 /** @brief 入力文字列の全行が見える高さを計測し、周囲のノードと接続線を追従させる。 */
 function resizeNodeEditor() {
@@ -2510,11 +2670,15 @@ function resizeNodeEditor() {
   editor.style.height = h+'px';
   editor.style.minWidth = '';
   editor.style.maxWidth = '';
-  if (w===current.w && h===current.h) return;
+  if (w===current.w && h===current.h) {
+    positionNodeEditBar();
+    return;
+  }
   applyMapGeometry(layoutDocument(collapsedNodes,{id:selected,w,h,baseNodes:editorBaseNodes}));
   const after = editor.getBoundingClientRect();
   viewport.scrollLeft += after.left-before.left;
   viewport.scrollTop += after.top-before.top;
+  positionNodeEditBar();
 }
 /** @brief 入力を確定して子を追加できる状態か。
  * @retval true 空欄・IME変換中ではない入力
@@ -2536,6 +2700,70 @@ function syncEditingWell() {
     well.setAttribute('aria-disabled',String(!canAddEditingChild()));
   }
 }
+/** @brief 指定した枝に含まれるノードの集合を作る。
+ * @param [in] roots 文書の項目配列
+ * @param [in] id 枝の起点
+ * @return 枝のノードID集合、またはnull */
+function branchFocusMembers(roots,id) {
+  const item = id && Tree.find(roots,id)?.item;
+  if (!item) return null;
+  const result = new Set(), stack = [item];
+  while (stack.length) {
+    const node = stack.pop();
+    result.add(node.id);
+    stack.push(...node.children);
+  }
+  return result;
+}
+/** @brief 接続線を通常表示と淡色表示に分ける。 */
+function updateFocusPaths() {
+  const svg = $('mapWorld').querySelector(':scope > svg');
+  if (!layout || !svg) return;
+  for (const [kind,edges,makePath] of [['tree-links',layout.edges,Tree.edgePath],['cross-links',layout.crossLinks,Tree.crossPath]]) {
+    const normal = svg.querySelector('.'+kind);
+    if (!normal) continue;
+    let dim = svg.querySelector('.focus-'+kind);
+    if (!focusMembers) {
+      normal.setAttribute('d',edges.map(makePath).join(' '));
+      dim?.remove();
+      continue;
+    }
+    const active = [], faded = [];
+    for (const edge of edges) {
+      const list = focusMembers.has(edge.from.id) && focusMembers.has(edge.to.id) ? active : faded;
+      list.push(makePath(edge));
+    }
+    if (!dim) {
+      dim = normal.cloneNode(false);
+      dim.setAttribute('class','focus-'+kind+' focus-dim');
+      svg.insertBefore(dim,normal);
+    }
+    normal.setAttribute('d',active.join(' '));
+    dim.setAttribute('d',faded.join(' '));
+  }
+}
+/** @brief フォーカス中の枝と選択状態を同期し、枝の外へ移ったら解除する。 */
+function syncBranchFocus() {
+  const world = $('mapWorld'), button = $('focusBranch');
+  focusMembers = view==='map' && selected ? branchFocusMembers(doc.roots,focusRoot) : null;
+  if (!focusMembers?.has(selected)) {
+    focusRoot = null; focusMembers = null;
+  }
+  button.disabled = !selected || selected===DOCUMENT_ROOT_ID || Boolean(linkSource);
+  button.setAttribute('aria-pressed',String(Boolean(focusRoot)));
+  if (!focusMembers && !world.classList.contains('focus-active')) return;
+  world.classList.toggle('focus-active',Boolean(focusMembers));
+  for (const element of world.querySelectorAll('[data-node-id],[data-well-id],[data-branch-id],[data-note-node-id]')) {
+    const id = element.dataset.nodeId ?? element.dataset.wellId ?? element.dataset.branchId ?? element.dataset.noteNodeId;
+    element.classList.toggle('focus-dim',Boolean(focusMembers && !focusMembers.has(id)));
+  }
+  updateFocusPaths();
+}
+$('focusBranch').onclick = () => {
+  if (!selected || selected===DOCUMENT_ROOT_ID || linkSource || !flush()) return;
+  focusRoot = focusRoot ? null : selected;
+  syncBranchFocus();
+};
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
   if (editingNode) {
@@ -2592,6 +2820,7 @@ function syncContext() {
   }
   document.body.classList.toggle('context-open',available);
   syncImageAction();
+  syncBranchFocus();
   positionContext();
   positionNodeEditBar();
 }
@@ -2691,13 +2920,23 @@ function positionContext() {
 }
 /** @brief タッチ端末の入力補助バーをキーボード直上に配置し、編集中のノードを可視範囲へ移す。 */
 function positionNodeEditBar() {
-  const bar = $('nodeEditBar');
-  if (bar.hidden || KEYBOARD_POINTER.matches || !editingLabel) return;
+  const bar = $('nodeEditBar'), viewport = $('viewport');
+  if (bar.hidden || !editingLabel) {
+    if (viewport.style.paddingBottom) {
+      viewport.style.paddingBottom = '';
+    }
+    return;
+  }
   const visual = window.visualViewport, bottom = (visual?.offsetTop ?? 0)+(visual?.height ?? innerHeight);
   bar.style.bottom = Math.max(8,innerHeight-bottom+8)+'px';
-  const rect = editingLabel.getBoundingClientRect(), viewport = $('viewport');
-  const limit = bar.getBoundingClientRect().top-8;
-  if (rect.bottom>limit) { viewport.scrollTop += rect.bottom-limit; }
+  const bounds = visibleMapBounds(), rect = viewport.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
+  const limit = barRect.right>bounds.left && barRect.left<bounds.right && barRect.bottom>bounds.top ? Math.min(bounds.bottom,barRect.top) : bounds.bottom;
+  const padding = Math.max(0,rect.top+viewport.clientTop+viewport.clientHeight-limit);
+  const value = padding>0 ? Math.ceil(padding)+'px' : '';
+  if (viewport.style.paddingBottom!==value) {
+    viewport.style.paddingBottom = value;
+  }
+  ensureNodeVisible();
 }
 $('editDone').addEventListener('pointerdown',event=>event.preventDefault());
 $('editDone').addEventListener('mousedown',event=>event.preventDefault());
@@ -2738,6 +2977,7 @@ function beginNodeEdit(selectAll = true) {
     retryInlineSelection({target:editingLabel});
   }
   scheduleInlinePanel();
+  positionNodeEditBar();
   requestAnimationFrame(positionNodeEditBar);
 }
 /** @brief Enterで入力を確定し、本文ノードなら兄弟ノードへ進む。
@@ -2840,7 +3080,7 @@ function finishAfterKeyboardDismissal(event) {
 /** @brief 入力を確定して操作パネルへ戻る。 */
 function finishNodeEdit() {
   if (!flush()) return;
-  editingNode = false; syncContext(); focusSelectedNode();
+  editingNode = false; syncContext(); ensureNodeVisible(); focusSelectedNode(); positionContext();
 }
 /** @brief 選択解除前に未確定の入力を保存する。 */
 function clearSelection() {
@@ -2980,6 +3220,9 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape' && nodeDrag) {
     event.preventDefault(); finishNodeDrag({pointerId:nodeDrag.pointerId}, true); return;
+  }
+  if (event.key === 'Escape' && focusRoot && !editingNode && view==='map') {
+    event.preventDefault(); focusRoot = null; syncBranchFocus(); return;
   }
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();

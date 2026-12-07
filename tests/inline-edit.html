@@ -394,7 +394,9 @@ document.getElementById('app').addEventListener('load', async () => {
         pointer(moving,'pointerdown',origin.left+origin.width/2-panX,origin.top+origin.height/2-panY,{pointerType});
         pointer(viewport,'pointermove',rect.left+rect.width/2-panX,rect.top+rect.height/2-panY,{pointerType});
         check(d.body.classList.contains('node-dragging') && !viewport.classList.contains('viewport-dragging'),'Selected node drag '+pointerType);
+        check(d.querySelector('.drag-ghost') && !d.querySelector('.drag-preview').hidden && w.getComputedStyle(d.querySelector('.drag-ghost')).pointerEvents==='none','Drag feedback '+pointerType);
         pointer(viewport,'pointerup',rect.left+rect.width/2-panX,rect.top+rect.height/2-panY,{pointerType});
+        check(!d.querySelector('.drag-ghost,.drag-preview') && !w.eval('nodeDrag'),'Drag feedback cleaned '+pointerType);
         // 実際のドラッグ直後にブラウザが生成し得るクリックを消費する。
         viewport.click();
         d.getElementById('tab-markdown').click();
@@ -903,6 +905,31 @@ document.getElementById('app').addEventListener('load', async () => {
       frame.style.width=widthBefore;
       await settle();
       check(w.eval('minimalLayout')===preference && w.eval('effectiveMinimalLayout()')===(w.eval('COMPACT_VIEW.matches')||preference),'Restored viewport uses original preference');
+    }
+    {
+      d.getElementById('tab-markdown').click();
+      source.value='# フォーカス\n- 親\n  - 末端\n- 別の枝\n';
+      d.getElementById('tab-map').click();
+      const model=w.eval('Tree.toJson(doc)');
+      findNode('親').click();
+      d.getElementById('nodeMenuTrigger').click();
+      d.getElementById('focusBranch').click();
+      check(findNode('別の枝').classList.contains('focus-dim') && !findNode('末端').classList.contains('focus-dim'),'Focus preserves selected subtree');
+      check(d.querySelector('.focus-tree-links') && d.querySelector('.tree-links').getAttribute('d'),'Focus separates paths');
+      findNode('末端').click();
+      check(findNode('別の枝').classList.contains('focus-dim') && w.eval('Tree.toJson(doc)')===model,'Focus persists inside branch without changing model');
+      findNode('別の枝').click();
+      check(!d.querySelector('.focus-dim') && !w.eval('focusRoot') && w.eval('Tree.toJson(doc)')===model,'Focus exits outside branch');
+      w.eval('zoom=.69;applyZoom()');
+      check(d.getElementById('mapWorld').classList.contains('overview'),'Overview below 70%');
+      if (w.matchMedia('(pointer:coarse)').matches) {
+        check(w.getComputedStyle(d.querySelector('[data-well-id]')).pointerEvents==='none','Overview suppresses touch controls');
+      }
+      w.eval('zoom=.7;applyZoom()');
+      check(!d.getElementById('mapWorld').classList.contains('overview'),'Overview restores at 70%');
+      check(w.eval('nearestScrollDelta(10,20,0,30)')===0 && w.eval('nearestScrollDelta(-5,10,0,30)')===-5 && w.eval('nearestScrollDelta(25,40,0,30)')===10,'Minimal tracking deltas');
+      check(w.eval('dragEdgeVelocity(5,0,300)')<0 && w.eval('dragEdgeVelocity(150,0,300)')===0 && w.eval('dragEdgeVelocity(295,0,300)')>0,'Edge scrolling directions');
+      check(w.eval("dragDropPosition(28,0,100,'before')")==='before' && w.eval("dragDropPosition(28,0,100,'child')")==='child','Drop boundary hysteresis');
     }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
