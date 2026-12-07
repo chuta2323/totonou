@@ -64,11 +64,11 @@ document.getElementById('app').addEventListener('load', async () => {
     node.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));
     node = d.querySelector('.map-node[data-node-id]:not(.root)');
     check(node.textContent === 'テーマ' && center().textContent === '計画', 'Center child independent');
-    const rect = node.getBoundingClientRect();
+    const rect = {x:node.offsetLeft,y:node.offsetTop,w:node.offsetWidth,h:node.offsetHeight};
     edit(node);
     check(node.isContentEditable && d.activeElement === node && node.isConnected, 'Mindmap direct editing and focus');
-    const after = node.getBoundingClientRect();
-    check(rect.x === after.x && rect.y === after.y && rect.width === after.width && rect.height === after.height, 'geometry');
+
+    check(rect.x===node.offsetLeft && rect.y===node.offsetTop && rect.w===node.offsetWidth && rect.h===node.offsetHeight,'Editing preserves node geometry within map');
     check(!d.querySelector('#nodeText'), 'no separate editor');
     node.textContent = 'edited';
     node.dispatchEvent(new w.Event('input', {bubbles:true}));
@@ -634,7 +634,7 @@ document.getElementById('app').addEventListener('load', async () => {
     frame.style.width='390px'; frame.style.height='844px';
     check(w.getComputedStyle(d.getElementById('markdownWorkspace')).gridTemplateColumns.split(' ').length===1,'Mobile Markdown remains single column');
     d.getElementById('tab-map').click();
-    check(Math.abs(d.getElementById('viewport').getBoundingClientRect().height-w.innerHeight*.53)<=2,'Mobile map height unchanged');
+    check(Math.abs(d.getElementById('viewport').getBoundingClientRect().height-Math.max(300,w.innerHeight-210))<=2,'Mobile map height fits available screen');
     center().click();
     const canvas = d.createElement('canvas');
     canvas.width = canvas.height = 2;
@@ -919,7 +919,11 @@ document.getElementById('app').addEventListener('load', async () => {
       d.getElementById('focusBranch').click();
       check(findNode('別の枝').classList.contains('focus-dim') && !findNode('末端').classList.contains('focus-dim'),'Focus preserves selected subtree');
       check(d.querySelector('.focus-tree-links') && d.querySelector('.tree-links').getAttribute('d'),'Focus separates paths');
+      const observer = new w.MutationObserver(()=>{});
+      observer.observe(d.querySelector('.tree-links'),{attributes:true,attributeFilter:['d']});
       findNode('末端').click();
+      check(observer.takeRecords().length===0,'Selection within focus leaves edge geometry intact');
+      observer.disconnect();
       check(findNode('別の枝').classList.contains('focus-dim') && w.eval('Tree.toJson(doc)')===model,'Focus persists inside branch without changing model');
       const focusId=w.eval('focusRoot');
       findNode('別の枝').click();

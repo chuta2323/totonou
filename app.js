@@ -183,7 +183,7 @@ function render(redraw = true) {
     selectedElement = selected ? $('mapWorld').querySelector('[data-node-id="' + selected + '"]') : null;
     selectedElement?.classList.add('selected');
   }
-  syncContext();
+  syncContext(redraw);
   syncShortcutHelp();
   syncMarkdownPreview();
   refreshStatus();
@@ -1089,6 +1089,39 @@ function positionNote(mark,node) {
   const box = node.noteBox;
   Object.assign(mark.style,{left:box.x+'px',top:box.y+'px',width:box.w+'px',height:box.h+'px'});
 }
+/** @brief 枝の操作ボタンのイベントをマップで受け取り、再描画時の登録を省く。
+ * @param [in] event ノード脇のボタンで発生したイベント */
+function handleMapControl(event) {
+  const button = event.target.closest?.('button[data-well-id],button[data-branch-id],button[data-note-node-id]');
+  if (!button) return;
+  const {wellId,branchId,noteNodeId} = button.dataset;
+  if (event.type === 'mousedown') {
+    if (wellId && editingNode) {
+      event.preventDefault();
+    }
+    return;
+  }
+  event.stopPropagation();
+  if (event.type !== 'click') {
+    if (wellId && editingNode && event.type === 'pointerdown') {
+      event.preventDefault();
+    }
+    return;
+  }
+  if (wellId) {
+    if (linkSource) return;
+    if (editingNode ? wellId === selected && canAddEditingChild() : selectNode(wellId)) {
+      add(false);
+    }
+  } else if (branchId) {
+    toggleBranch(branchId);
+  } else {
+    openNoteEditor(noteNodeId);
+  }
+}
+for (const type of ['pointerdown','mousedown','keydown','click']) {
+  $('mapWorld').addEventListener(type,handleMapControl);
+}
 /** @brief マップを描画する。 */
 function renderMap() {
   layout = layoutDocument(collapsedNodes); const world = $('mapWorld'); const fragment = document.createDocumentFragment();
@@ -1164,23 +1197,6 @@ function renderMap() {
       well.type = 'button'; well.className = 'branch-toggle node-well'; well.dataset.wellId = id;
       well.textContent = '+'; well.title = '子項目を追加'; well.setAttribute('aria-label',well.title);
       Object.assign(well.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2)+'px'});
-      well.addEventListener('pointerdown',event=>{
-        event.stopPropagation();
-        if (editingNode) { event.preventDefault(); }
-      });
-      well.addEventListener('mousedown',event=>{
-        if (editingNode) { event.preventDefault(); }
-      });
-      well.addEventListener('keydown',event=>event.stopPropagation());
-      well.addEventListener('click',event=>{
-        event.stopPropagation();
-        if (linkSource) return;
-        if (editingNode) {
-          if (id === selected && canAddEditingChild()) { add(false); }
-        } else if (selectNode(id)) {
-          add(false);
-        }
-      });
       fragment.append(well);
     } else {
       const toggle = document.createElement('button');
@@ -1189,11 +1205,6 @@ function renderMap() {
       toggle.title = n.hiddenCount ? n.hiddenCount+'項目を展開' : '子項目を折りたたむ';
       toggle.setAttribute('aria-label',toggle.title); toggle.setAttribute('aria-expanded',String(!n.hiddenCount));
       Object.assign(toggle.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2)+'px'});
-      toggle.addEventListener('pointerdown',event=>event.stopPropagation());
-      toggle.addEventListener('keydown',event=>event.stopPropagation());
-      toggle.addEventListener('click',event=>{
-        event.stopPropagation(); toggleBranch(id);
-      });
       fragment.append(toggle);
     }
     if (n.note) {
@@ -1204,12 +1215,6 @@ function renderMap() {
       mark.append(text);
       mark.title = n.note; mark.setAttribute('aria-label','注釈を表示・編集: '+n.note);
       positionNote(mark,n);
-      mark.addEventListener('pointerdown', event => event.stopPropagation());
-      mark.addEventListener('keydown', event => event.stopPropagation());
-      mark.addEventListener('click', event => {
-        event.stopPropagation();
-        openNoteEditor(id);
-      });
       fragment.append(mark);
     }
   }
@@ -2602,8 +2607,6 @@ function applyMapGeometry(next) {
   layout = next;
   world.style.width = next.width+'px'; world.style.height = next.height+'px';
   svg.setAttribute('width',next.width); svg.setAttribute('height',next.height);
-  svg.querySelector('.tree-links')?.setAttribute('d',next.edges.map(Tree.edgePath).join(' '));
-  svg.querySelector('.cross-links')?.setAttribute('d',next.crossLinks.map(Tree.crossPath).join(' '));
   // 編集中の再配置ではノードの順序が保たれる。位置・寸法が変わったノードだけDOMへ反映する。
   const positions = new Map();
   next.nodes.forEach((node,index) => {
@@ -2624,9 +2627,7 @@ function applyMapGeometry(next) {
     }
   }
   applyZoom();
-  if (focusMembers) {
-    updateFocusPaths();
-  }
+  updateFocusPaths();
 }
 /** @brief 入力文字列の全行が見える高さを計測し、周囲のノードと接続線を追従させる。 */
 function resizeNodeEditor() {
@@ -2728,17 +2729,20 @@ function updateFocusPaths() {
     dim.setAttribute('d',faded.join(' '));
   }
 }
-/** @brief フォーカス対象を選択状態から独立して維持する。対象が消失した場合のみ解除する。 */
-function syncBranchFocus() {
+/** @brief フォーカス対象を選択状態から独立して維持する。対象が消失した場合のみ解除する。
+ * @param [in] refresh 対象または表示中の文書が変わったか */
+function syncBranchFocus(refresh) {
   const world = $('mapWorld'), button = $('focusBranch');
-  const members = branchFocusMembers(doc.roots,focusRoot);
-  if (!members) {
-    focusRoot = null;
+  if (refresh) {
+    const members = branchFocusMembers(doc.roots,focusRoot);
+    if (!members) {
+      focusRoot = null;
+    }
+    focusMembers = view==='map' ? members : null;
   }
-  focusMembers = view==='map' ? members : null;
   button.disabled = view!=='map' || Boolean(linkSource) || (!focusRoot && (!selected || selected===DOCUMENT_ROOT_ID));
   button.setAttribute('aria-pressed',String(Boolean(focusRoot)));
-  if (!focusMembers && !world.classList.contains('focus-active')) return;
+  if (!refresh || (!focusMembers && !world.classList.contains('focus-active'))) return;
   world.classList.toggle('focus-active',Boolean(focusMembers));
   for (const element of world.querySelectorAll('[data-node-id],[data-well-id],[data-branch-id],[data-note-node-id]')) {
     const id = element.dataset.nodeId ?? element.dataset.wellId ?? element.dataset.branchId ?? element.dataset.noteNodeId;
@@ -2755,7 +2759,7 @@ function toggleBranchFocus() {
     if (!flush() || !Tree.find(doc.roots,selected)) return;
     focusRoot = selected;
   }
-  syncBranchFocus();
+  syncBranchFocus(true);
 }
 $('focusBranch').onclick = toggleBranchFocus;
 /** @brief マウス中心で十分な画面幅がある場合は全操作を直接表示する。
@@ -2777,8 +2781,9 @@ function syncNodePanelMode() {
   trigger.setAttribute('aria-expanded',String(available && !wide && nodeMenuOpen));
   $('nodeEditBar').hidden = !editingNode || view !== 'map' || KEYBOARD_POINTER.matches;
 }
-/** @brief 選択項目に応じて操作パネルを表示する。 */
-function syncContext() {
+/** @brief 選択項目に応じて操作パネルを表示する。
+ * @param [in] redraw マップまたは文書を再描画したか */
+function syncContext(redraw = false) {
   if (editingNode) {
     attachNodeEditor();
   } else {
@@ -2829,7 +2834,7 @@ function syncContext() {
   }
   document.body.classList.toggle('context-open',available);
   syncImageAction();
-  syncBranchFocus();
+  syncBranchFocus(redraw);
   positionContext();
   positionNodeEditBar();
 }
