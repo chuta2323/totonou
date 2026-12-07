@@ -211,13 +211,27 @@ button[data-icon]:hover:not(:disabled){background:var(--soft);color:var(--ink)}
 @media(max-width:680px){
   header{padding:4px 8px}.logo{font-size:24px}.wrap{padding:4px 4px}
   .map-head{padding:2px 6px;gap:4px}.footer{padding:4px 2px;font-size:10px}
-  #viewport{height:calc(100dvh - 210px);min-height:300px}
-
   .branch-toggle::after{content:"";position:absolute;inset:-12px -12px -12px -4px}
 }
-/* 狭い画面は外枠をビューポート内に収め、マップと長い表だけを内部スクロールさせる。 */
+/* コンパクト画面は動的ビューポートに合わせ、編集領域内でスクロールする。 */
 @media screen and (max-width: 680px), screen and (pointer: coarse) and (max-width: 950px){
-  html,body{width:100%;max-width:100%;min-width:0;overflow-x:hidden;overflow-x:clip}
+  html,body{width:100%;max-width:100%;min-width:0;overflow:hidden}
+  html{height:100%}
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0}
+  body.context-open{padding-bottom:0}
+  body>header{flex:none;padding:4px 8px}
+  .logo{font-size:24px}.tagline{display:none}
+  .wrap{display:flex;flex-direction:column;flex:1 1 0;min-height:0;margin:0;padding:0;overflow:hidden}
+  .docline{flex:none;padding:0 8px;margin-bottom:4px}
+  .message{flex:none;margin:0 4px 4px}
+  .shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;border-inline:0;border-radius:0}
+  .workspace-bar,.map-head,.footer{flex:none}
+  .map-head{padding:2px 6px;gap:4px}
+  .footer{padding:4px 8px;font-size:10px}
+  #mapPanel{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+  #viewport{flex:1 1 0;height:0;min-height:0}
+  .context-open #viewport{scroll-padding-bottom:108px}
+  #markdownPanel{flex:1 1 0;min-height:0;grid-template-rows:auto auto auto;align-content:start;overflow:auto;overscroll-behavior:contain}
   body>header,.wrap,.docline,.shell,.workspace-bar,.panel,.map-head,.footer,.markdown-workspace,.markdown-preview{min-width:0;max-width:100%}
   body>header{flex-wrap:wrap;gap:4px}
   .actions.header-actions{flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}

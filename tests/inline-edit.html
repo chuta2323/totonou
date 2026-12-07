@@ -634,7 +634,17 @@ document.getElementById('app').addEventListener('load', async () => {
     frame.style.width='390px'; frame.style.height='844px';
     check(w.getComputedStyle(d.getElementById('markdownWorkspace')).gridTemplateColumns.split(' ').length===1,'Mobile Markdown remains single column');
     d.getElementById('tab-map').click();
-    check(Math.abs(d.getElementById('viewport').getBoundingClientRect().height-Math.max(300,w.innerHeight-210))<=2,'Mobile map height fits available screen');
+    for (const [width,height] of [[390,844],[640,360],[320,568]]) {
+      frame.style.width=width+'px'; frame.style.height=height+'px';
+      const mapBounds = viewport.getBoundingClientRect(), shellBounds = d.querySelector('.shell').getBoundingClientRect();
+      check(Math.abs(d.body.getBoundingClientRect().height-w.innerHeight)<=2 && d.documentElement.scrollHeight<=w.innerHeight+2 && d.documentElement.scrollWidth<=w.innerWidth+2,'Compact app fits viewport '+width+'x'+height);
+      check(mapBounds.height>0 && Math.abs(mapBounds.bottom-shellBounds.bottom)<=2 && mapBounds.width>=w.innerWidth-2,'Compact map fills remaining workspace '+width+'x'+height);
+      d.getElementById('tab-markdown').click();
+      const markdownPanel = d.getElementById('markdownPanel'), markdownBounds = markdownPanel.getBoundingClientRect();
+      check(markdownBounds.height>0 && markdownBounds.bottom<=w.innerHeight && w.getComputedStyle(markdownPanel).overflowY==='auto' && d.documentElement.scrollHeight<=w.innerHeight+2,'Compact Markdown scrolls within workspace '+width+'x'+height);
+      d.getElementById('tab-map').click();
+    }
+    frame.style.width='390px'; frame.style.height='844px';
     center().click();
     const canvas = d.createElement('canvas');
     canvas.width = canvas.height = 2;
