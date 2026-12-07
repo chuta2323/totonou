@@ -1037,6 +1037,40 @@ const Tree = (() => {
   function arrowTargets(roots) {
     return new Set([DOCUMENT_ROOT_ID,...itemsInOrder(roots).map(item=>item.id)]);
   }
+  /** @brief 選択した枝のコピー用スナップショットを生成する。
+   * @param [in] doc 文書
+   * @param [in] id コピーする項目ID
+   * @return 部分木と内部クロスリンク、またはnull */
+  function copyBranch(doc, id) {
+    const item = find(doc.roots,id)?.item;
+    if (!item) return null;
+    const ids = new Set(itemsInOrder([item]).map(value=>value.id));
+    const links = (doc.crossLinks ?? []).filter(link=>ids.has(link.from)&&ids.has(link.to));
+    return structuredClone({item,links});
+  }
+  /** @brief コピーした枝を新規IDで貼り付ける。呼び出し元で履歴と文書全体を検証する。
+   * @param [in,out] doc 文書
+   * @param [in] parentId 貼り付け先の親ID
+   * @param [in] branch コピー用スナップショット
+   * @return 追加した項目ID、またはnull */
+  function pasteBranch(doc, parentId, branch) {
+    const children = parentId === DOCUMENT_ROOT_ID ? doc.roots : find(doc.roots,parentId)?.item.children;
+    if (!children || !branch) return null;
+    const [item] = normalize([branch.item]);
+    const original = itemsInOrder([branch.item]), copied = itemsInOrder([item]);
+    const ids = new Map(original.map((value,i)=>[value.id,copied[i].id]));
+    const links = branch.links.map(link=>({from:ids.get(link.from),to:ids.get(link.to)}));
+    if ((doc.crossLinks?.length ?? 0) + links.length > MAX_CROSS_LINKS) throw Error('矢印数の上限を超えています。');
+    if (item.format === 'heading') {
+      children.push(item);
+    } else {
+      appendListItem(children,item);
+    }
+    if (links.length) {
+      doc.crossLinks = [...(doc.crossLinks ?? []),...links];
+    }
+    return item.id;
+  }
   /** @brief 文書内の接続を追加または解除する。
    * @param [in,out] doc 文書
    * @param [in] from 接続元ID
@@ -1412,9 +1446,11 @@ const Tree = (() => {
    * @param [in] maxTextWidth 文字ノードの最大幅（px）
    * @param [in] measureRun 装飾付き文字列の幅を計測する関数
    * @param [in] editorSize 編集中ノードの表示サイズ（任意）
+   * @param [in] minimal 親の幅を基準にした省スペース配置
    * @return ノード、接続線、サイズ */
-  function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize = null) {
-    const WIDTH = 180, GAP_X = 76, GAP_Y = 20, PAD = 40;
+  function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize = null, minimal = false) {
+    const WIDTH = 180, GAP_X = minimal ? 40 : 76, GAP_Y = 20, PAD = 40;
+    const NOTE_HEIGHT = 22, NOTE_GAP = 4;
     maxTextWidth = normalizeNodeWidth(maxTextWidth);
     const lineLimit = maxTextWidth - NODE_TEXT_INSET;
     const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
@@ -1516,7 +1552,8 @@ const Tree = (() => {
       const isCollapsed = Boolean(collapsed?.has(item.id ?? DOCUMENT_ROOT_ID) && item.children.length);
       const kids = isCollapsed ? [] : item.children.map(child => measure(child,depth+1));
       const childrenH = kids.reduce((sum, child) => sum + child.span, 0) + Math.max(0, kids.length - 1) * GAP_Y;
-      return {item, content, w, h, depth, kids, childrenH, isCollapsed, span: Math.max(h, childrenH)};
+      const noteSpace = item.note ? NOTE_HEIGHT + NOTE_GAP : 0;
+      return {item, content, w, h, depth, kids, childrenH, isCollapsed, noteSpace, span: Math.max(h + noteSpace, childrenH)};
     }
     const center = measure(root);
     const totalH = center.span;
@@ -1526,19 +1563,22 @@ const Tree = (() => {
      * @param [in] y 中心縦位置
      * @param [in] parent 親の配置 */
     function place(entry, x, y, parent) {
-      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, childCount:entry.item.children.length, hiddenCount:entry.isCollapsed ? countDescendants(entry.item) : 0, image: entry.content.image, table: entry.content.table, block:entry.content.block, task:entry.content.task, ordinal:entry.content.ordinal, lines: entry.content.lines, styledLines: entry.content.styledLines, x, y: y - entry.h / 2, w: entry.w, h: entry.h, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
+      const current = {id: entry.item.id, text: entry.item.text, note:entry.item.note, childCount:entry.item.children.length, hiddenCount:entry.isCollapsed ? countDescendants(entry.item) : 0, image: entry.content.image, table: entry.content.table, block:entry.content.block, task:entry.content.task, ordinal:entry.content.ordinal, lines: entry.content.lines, styledLines: entry.content.styledLines, x, y: y - (entry.h + entry.noteSpace) / 2, w: entry.w, h: entry.h, depth: entry.depth, root: !parent, heading: parent ? (levels.get(entry.item.id) || 0) : 1};
+      if (entry.item.note) {
+        current.noteBox = {x:current.x + current.w * .05,y:current.y + current.h + NOTE_GAP,w:current.w * .9,h:NOTE_HEIGHT};
+      }
       nodes.push(current);
       if (parent) {
         edges.push({from: parent, to: current, side: 1});
       }
       let top = y - entry.childrenH / 2;
       for (const child of entry.kids) {
-        place(child, x + widths[entry.depth] + GAP_X, top + child.span / 2, current);
+        place(child, x + (minimal ? entry.w : widths[entry.depth]) + GAP_X, top + child.span / 2, current);
         top += child.span + GAP_Y;
       }
     }
     place(center, PAD, PAD + totalH / 2, null);
-    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 36 : 0)), 0) + PAD;
+    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 74 : 0)), 0) + PAD;
     const byId = new Map(nodes.map(node=>[node.id ?? DOCUMENT_ROOT_ID,node]));
     const crossLinks = (doc.crossLinks ?? []).filter(link=>byId.has(link.from)&&byId.has(link.to)).map(link=>({from:byId.get(link.from),to:byId.get(link.to)}));
     return {nodes, edges, crossLinks, width, height: totalH + PAD * 2};
@@ -1575,7 +1615,7 @@ const Tree = (() => {
       const content = n.table ? tableSvg : n.image
         ? `<image x="${n.x+8}" y="${n.y+8}" width="${n.w-16}" height="${n.h-16}" href="${xml(n.image.src)}" preserveAspectRatio="xMidYMid meet"/>`
         : `<text x="${n.x + n.w / 2}" y="${n.y + n.h / 2 - (n.lines.length - 1) * 10 + 5}" font-family="Noto Sans JP, Noto Sans CJK JP, system-ui, -apple-system, Noto Sans, sans-serif" font-size="14" font-weight="${n.root ? 700 : 400}" xml:space="preserve" text-anchor="middle" fill="${n.root ? '#FFFEFA' : '#302F2C'}">${n.styledLines.map((line, i) => `<tspan x="${n.x + n.w / 2}" dy="${i ? 20 : 0}">${line.map(svgInline).join('')}</tspan>`).join('')}</text>`;
-      const noteMark = n.note ? `<g><title>注釈あり</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFFEFA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
+      const noteMark = n.note ? `<g><title>注釈あり</title><rect x="${n.x+n.w-19}" y="${n.y-8}" width="22" height="19" rx="4" fill="#FFF3BA" stroke="#A49B8B"/><path d="M${n.x+n.w-14} ${n.y-3}h12m-12 4h9m-9 4h7" stroke="#302F2C" stroke-width="1.4"/></g>` : '';
       return `<g><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10" fill="${n.root ? '#302F2C' : '#FFFEFA'}" stroke="#A49B8B" stroke-width="${n.heading ? 3 : 1}"/>${content}${noteMark}</g>`;
     }).join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#FAF8F2"/>${paths}${crosses}${boxes}</svg>`;
@@ -1587,6 +1627,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

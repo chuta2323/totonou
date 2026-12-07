@@ -54,6 +54,10 @@ let importName = '';
 let importRequest = 0;
 let layout = null;
 let nodeMaxWidth = Tree.DEFAULT_NODE_WIDTH;
+let minimalLayout = false;
+let copiedBranch = null;
+const MINIMAL_LAYOUT_STORAGE_KEY = 'totonou:minimal-layout:'+new URL('./',location.href).pathname;
+const BRANCH_CLIPBOARD_TYPE = 'application/x-totonou-branch';
 const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
 const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
@@ -525,7 +529,7 @@ function navigateNode(key) {
     const center = current.y + current.h / 2;
     let distance = Infinity;
     for (const node of layout.nodes) {
-      if (!node.id || node.x !== current.x) continue;
+      if (!node.id || node.depth !== current.depth) continue;
       const delta = direction * (node.y + node.h / 2 - center);
       if (delta > 0 && delta < distance) {
         distance = delta; id = node.id;
@@ -726,7 +730,7 @@ function createNodeMeasurer() {
  * @param [in] editorSize 編集中の表示サイズ（任意）
  * @return マップ配置 */
 function layoutDocument(collapsed = null, editorSize = null) {
-  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize);
+  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize,minimalLayout);
 }
 /** @brief 表示設定を復元する。文書や履歴には含めない。 */
 function initializeNodeWidth() {
@@ -762,6 +766,45 @@ function initializeNodeWidth() {
     selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
     positionContext();
   };
+}
+/** @brief ミニマル表示の端末設定を復元し、切替操作を登録する。 */
+function initializeMinimalLayout() {
+  const control = $('minimalLayout');
+  const persistent = !new URLSearchParams(location.search).has('no-recovery');
+  try {
+    minimalLayout = persistent && localStorage.getItem(MINIMAL_LAYOUT_STORAGE_KEY) === 'true';
+  } catch {
+    minimalLayout = false;
+  }
+  control.checked = minimalLayout;
+  control.onchange = () => {
+    if (!flush()) {
+      control.checked = minimalLayout;
+      return;
+    }
+    minimalLayout = control.checked;
+    try {
+      if (persistent) {
+        localStorage.setItem(MINIMAL_LAYOUT_STORAGE_KEY,String(minimalLayout));
+      }
+    } catch {
+      notify('ミニマル表示の設定を端末に保存できませんでした。',true);
+    }
+    render();
+    if (selectedElement) {
+      selectedElement.scrollIntoView({block:'nearest',inline:'nearest'});
+    } else {
+      centerMap();
+    }
+    positionContext();
+  };
+}
+/** @brief 注釈の位置と最大幅をノードの寸法に追従させる。
+ * @param [in,out] mark 注釈ボタン
+ * @param [in] node ノードの配置 */
+function positionNote(mark,node) {
+  const box = node.noteBox;
+  Object.assign(mark.style,{left:box.x+'px',top:box.y+'px',width:box.w+'px',height:box.h+'px'});
 }
 /** @brief マップを描画する。 */
 function renderMap() {
@@ -850,14 +893,9 @@ function renderMap() {
     if (n.note) {
       const mark = document.createElement('button');
       mark.type = 'button'; mark.className = 'note-mark'; mark.dataset.noteNodeId = id;
-      const noteIcon = document.createElementNS(svg.namespaceURI,'svg');
-      noteIcon.setAttribute('viewBox','0 0 24 24'); noteIcon.setAttribute('width','20'); noteIcon.setAttribute('height','20'); noteIcon.setAttribute('aria-hidden','true');
-      const notePath = document.createElementNS(svg.namespaceURI,'path');
-      notePath.setAttribute('d','M5 3h14v13l-5 5H5zM14 21v-5h5M8 7h8M8 11h8M8 15h3');
-      notePath.setAttribute('fill','none'); notePath.setAttribute('stroke','currentColor'); notePath.setAttribute('stroke-width','1.7'); notePath.setAttribute('stroke-linejoin','round');
-      noteIcon.append(notePath); mark.append(noteIcon);
-      mark.title = '注釈を表示・編集'; mark.setAttribute('aria-label', '注釈を表示・編集');
-      Object.assign(mark.style, {left:(n.x+n.w-10)+'px', top:(n.y-(n.childCount ? 20 : 10))+'px'});
+      mark.textContent = n.note.replace(/\s+/g,' ');
+      mark.title = n.note; mark.setAttribute('aria-label','注釈を表示・編集: '+n.note);
+      positionNote(mark,n);
       mark.addEventListener('pointerdown', event => event.stopPropagation());
       mark.addEventListener('keydown', event => event.stopPropagation());
       mark.addEventListener('click', event => {
@@ -907,6 +945,60 @@ function centerMap() {
   const root = layout.nodes[0];
   viewport.scrollTo(0, (root.y + root.h / 2) * zoom - viewport.clientHeight / 2);
 }
+/** @brief 選択中の枝をアプリ内クリップボードへコピーする。
+ * @return コピーされた枝、またはnull */
+function copySelectedBranch() {
+  if (view !== 'map' || editingNode || linkSource || !selected || !flush()) return null;
+  const branch = Tree.copyBranch(doc,selected);
+  if (!branch) return null;
+  copiedBranch = branch;
+  syncContext();
+  notify('枝をコピーしました。');
+  return branch;
+}
+/** @brief 選択ノードの子としてコピーした枝を追加する。 */
+function pasteSelectedBranch() {
+  if (view !== 'map' || editingNode || linkSource || !selected || !copiedBranch) return;
+  if (edit(() => {
+    const id = Tree.pasteBranch(doc,selected,copiedBranch);
+    if (!id) return false;
+    selected = id;
+  })) {
+    revealSelectedNode();
+    notify('枝を貼り付けました。');
+  }
+}
+$('copyNode').onclick = () => {
+  const branch = copySelectedBranch();
+  if (branch && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(branch.item.text).catch(()=>notify('枝をコピーしました。端末のクリップボードには書き込めませんでした。'));
+  }
+};
+$('pasteNode').onclick = pasteSelectedBranch;
+/** @brief 入力欄のネイティブコピーを維持し、選択ノードのコピーを処理する。
+ * @param [in] event クリップボードイベント */
+function handleBranchCopy(event) {
+  if (document.querySelector('dialog[open]') || event.target?.isContentEditable || event.target?.matches?.('input,textarea,select') || window.getSelection()?.toString()) return;
+  if (!event.clipboardData) return;
+  const branch = copySelectedBranch();
+  if (!branch) return;
+  event.preventDefault();
+  event.clipboardData.setData('text/plain',branch.item.text);
+  event.clipboardData.setData(BRANCH_CLIPBOARD_TYPE,branch.item.id);
+}
+/** @brief 外部画像・文字入力を妨げず、アプリ内のコピーを貼り付ける。
+ * @param [in] event クリップボードイベント */
+function handleBranchPaste(event) {
+  if (event.defaultPrevented || document.querySelector('dialog[open]') || view !== 'map' || editingNode || linkSource || !selected || !copiedBranch || event.target?.isContentEditable || event.target?.matches?.('input,textarea,select')) return;
+  const data = event.clipboardData;
+  if (!data || data.files.length || data.getData('text/plain') !== copiedBranch.item.text) return;
+  const branchId = data.getData(BRANCH_CLIPBOARD_TYPE);
+  if (branchId && branchId !== copiedBranch.item.id) return;
+  event.preventDefault();
+  pasteSelectedBranch();
+}
+document.addEventListener('copy',handleBranchCopy);
+document.addEventListener('paste',handleBranchPaste);
 /** @brief 形式を切り替える。
  * @param [in] next 次の表示形式 */
 function switchView(next) { if (next === view || !flush()) return; view = next; selected = null; editingNode = false; notify(''); render(); if (view === 'map') centerMap(); }
@@ -2144,7 +2236,7 @@ function applyMapGeometry(next) {
     } else if (el.dataset.branchId) {
       Object.assign(el.style,{left:(node.x+node.w+4)+'px',top:(node.y+node.h/2-14)+'px'});
     } else {
-      Object.assign(el.style,{left:(node.x+node.w-10)+'px',top:(node.y-(node.childCount?20:10))+'px'});
+      positionNote(el,node);
     }
   }
   applyZoom();
@@ -2196,6 +2288,8 @@ function syncContext() {
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
   const changeable = Tree.isTextNode(item);
+  $('copyNode').disabled = !item || Boolean(linkSource);
+  $('pasteNode').disabled = !copiedBranch || !selected || Boolean(linkSource);
   $('editNote').disabled = !changeable && selected !== DOCUMENT_ROOT_ID;
   $('editNote').setAttribute('aria-pressed', String(Boolean(selected === DOCUMENT_ROOT_ID ? doc.note : item?.note)));
   if (!linkTargets) {
@@ -2737,5 +2831,6 @@ for (const id of ['noteDialog','tableDialog','blockDialog']) {
   $(id).addEventListener('close',scheduleRecovery);
 }
 initializeNodeWidth();
+initializeMinimalLayout();
 render(); centerMap();
 initializeRecovery();

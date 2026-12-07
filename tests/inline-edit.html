@@ -628,6 +628,16 @@ document.getElementById('app').addEventListener('load', async () => {
     const branchToggle = () => d.querySelector('[data-branch-id="'+parentId+'"]');
     const noteMark = () => d.querySelector('[data-note-node-id="'+parentId+'"]');
     const markBox = noteMark().getBoundingClientRect(), foldBox = branchToggle().getBoundingClientRect();
+    check(noteMark().textContent==='補足 2行目' && markBox.width<=findNode('親').getBoundingClientRect().width*.9+1,'Annotation preview and width');
+    const layoutControl = d.getElementById('minimalLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
+    layoutControl.checked=true; layoutControl.dispatchEvent(new w.Event('change'));
+    check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Minimal layout toggle');
+    layoutControl.checked=false; layoutControl.dispatchEvent(new w.Event('change'));
+    d.getElementById('copyNode').click();
+    findNode('別の枝').click(); d.getElementById('pasteNode').click();
+    check(w.eval('doc.roots[1].children[0].note')==='補足\n2行目' && w.eval('doc.roots[1].children[0].children[0].text')==='子','Copy branch with note and descendants');
+    d.getElementById('undo').click();
+    check(w.eval('Tree.toJson(doc)')===beforeMinimal,'Undo branch paste');
     check(markBox.bottom<=foldBox.top || markBox.right<=foldBox.left,'Annotation and branch buttons do not overlap');
     d.getElementById('undo').click();
     check(!noteMark(),'Undo annotation');
