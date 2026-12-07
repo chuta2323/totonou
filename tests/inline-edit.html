@@ -26,14 +26,14 @@ document.getElementById('app').addEventListener('load', async () => {
     check(center().textContent === '無題' && !d.querySelector('.map-node:not(.root)'), 'New document has only title');
     check(!d.getElementById('emptyAdd'), 'No redundant first item button');
     center().click();
-    check(!!d.querySelector('[data-well-id]') && !d.querySelector('[data-branch-id]') && d.getElementById('contextPanel').hidden,'Empty center has only Node Well');
+    check(!!d.querySelector('[data-well-id]') && !d.querySelector('[data-branch-id]') && !d.getElementById('contextPanel').hidden && d.getElementById('otherActions').hidden,'Root has Well and direct actions');
     d.getElementById('nodeMenuTrigger').click();
-    check(!d.getElementById('contextPanel').hidden && d.getElementById('addChild').hidden && d.getElementById('addSibling').hidden && d.getElementById('addAbove').hidden,'Root leaf menu omits duplicate and inapplicable additions');
+    check(!d.getElementById('otherActions').hidden && ['addChild','addSibling','addAbove','editChild','editSibling','editNodeMenu'].every(id=>!d.getElementById(id)),'Removed creation and edit buttons');
     d.getElementById('nodeMenuTrigger').click();
     center().dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
-    check(!d.getElementById('contextPanel').hidden,'Right click opens node menu');
+    check(!d.getElementById('otherActions').hidden,'Right click opens other actions');
     center().dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-    check(d.getElementById('contextPanel').hidden,'Escape closes node menu');
+    check(d.getElementById('otherActions').hidden && !d.getElementById('contextPanel').hidden,'Escape closes only other actions');
     title.value = '設計';
     title.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(center().textContent === '設計', 'Title to center');
@@ -49,7 +49,7 @@ document.getElementById('app').addEventListener('load', async () => {
     center().dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     check(title.value === '計画' && center().textContent === '計画', 'Title cancel');
     center().click();
-    check(d.getElementById('remove').disabled && d.getElementById('addSibling').disabled && !d.getElementById('moveHandle'), 'Center protected');
+    check(d.getElementById('remove').disabled && !d.getElementById('addSibling') && !d.getElementById('moveHandle'), 'Center protected');
     d.getElementById('tab-markdown').click();
     check(d.getElementById('markdownText').value === '# 計画\n', 'Title is H1');
     d.getElementById('tab-map').click();
@@ -171,7 +171,7 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('tab-map').click();
     check(imageButton.hidden, 'No global image action in populated Mindmap');
     d.querySelector('.image-node').click();
-    check(imageButton.parentElement.id === 'contextActions' && !imageButton.hidden, 'Mindmap contextual image action');
+    check(imageButton.parentElement.id === 'otherActions' && !imageButton.hidden, 'Mindmap contextual image action');
     d.getElementById('nodeMenuTrigger').click(); imageButton.click();
     check(!imageMenu.hidden, 'Context image menu open');
     d.getElementById('tab-markdown').click();
@@ -180,8 +180,8 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('tab-map').click();
     findNode('A').click();
     const tableButton = d.getElementById('addTable');
-    check(tableButton.parentElement.id === 'contextActions' && !tableButton.hidden, 'Context table action');
-    tableButton.click();
+    check(tableButton.parentElement.id === 'otherActions' && !tableButton.hidden, 'Context table action');
+    d.getElementById('nodeMenuTrigger').click(); tableButton.click();
     const dialog = d.getElementById('tableDialog');
     check(dialog.open && d.querySelectorAll('#tableGrid input').length === 9, 'Table dialog');
     const cell = d.querySelector('#tableGrid input');
@@ -226,37 +226,38 @@ document.getElementById('app').addEventListener('load', async () => {
     source.value = '- 親\n  - 子\n- [ ] 作業\n- 末尾\n';
     d.getElementById('tab-map').click();
     const blankEditor = () => d.querySelector('.inline-node-editor');
-    const addChild = d.getElementById('addChild');
-    const addSibling = d.getElementById('addSibling');
+    const selectedNode = () => d.querySelector('.map-node.selected');
+    const addChild = () => key(selectedNode(),'Tab');
+    const addSibling = () => key(selectedNode(),'Enter');
     const noError = () => d.getElementById('message').hidden || !d.getElementById('message').classList.contains('error');
     const countNodes = () => d.querySelectorAll('.map-node:not(.root)').length;
     const initialCount = countNodes();
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     check(blankEditor()?.textContent === '', 'New editor begins empty');
     key(blankEditor(),'Enter');
     check(countNodes() === initialCount && !blankEditor() && noError(), 'Blank Enter silently discards');
-    findNode('親').click(); addSibling.click();
+    findNode('親').click(); addSibling();
     blankEditor().textContent = '　 ';
     key(blankEditor(),'Tab');
     check(countNodes() === initialCount && !blankEditor() && noError(), 'Whitespace Tab silently discards');
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     key(blankEditor(),'Escape');
     check(countNodes() === initialCount && noError(), 'Escape discards new node');
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     findNode('末尾').click();
     check(countNodes() === initialCount && findNode('末尾').classList.contains('selected'), 'Select another node discards blank');
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     d.getElementById('undo').click();
     check(countNodes() === initialCount && findNode('親'), 'Undo cancels draft only');
-    findNode('[ ] 作業').click(); addSibling.click();
+    findNode('[ ] 作業').click(); addSibling();
     check(blankEditor()?.textContent === '' && blankEditor().dataset.editingTask === 'false', 'Task editor has empty body and separate checkbox');
     key(blankEditor(),'Enter');
     check(countNodes() === initialCount && noError(), 'Empty task discarded');
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     d.getElementById('tab-markdown').click();
     check(source.value === '# 計画\n- 親\n  - 子\n- [ ] 作業\n- 末尾\n', 'Draft not in Markdown');
     d.getElementById('tab-map').click();
-    findNode('親').click(); addChild.click();
+    findNode('親').click(); addChild();
     blankEditor().textContent = '追加';
     key(blankEditor(),'Enter',{ctrlKey:true});
     check(findNode('追加') && countNodes() === initialCount + 1, 'Nonempty draft committed');
@@ -286,7 +287,7 @@ document.getElementById('app').addEventListener('load', async () => {
     key(blankEditor(),'F2',{isComposing:true});
     check(blankEditor()?.isContentEditable, 'F2 ignores IME composition');
     key(blankEditor(),'Escape');
-    findNode('親2').click(); addChild.click();
+    findNode('親2').click(); addChild();
     const beforeBlankF2 = countNodes();
     key(blankEditor(),'F2');
     check(countNodes() === beforeBlankF2 - 1 && noError(), 'F2 discards blank draft');
@@ -373,7 +374,7 @@ document.getElementById('app').addEventListener('load', async () => {
     pointer(viewport,'pointerdown'); pointer(viewport,'pointerup');
     pointer(findNode('Pan A'),'pointerdown',0,0,{pointerType:'touch'});
     await new Promise(resolve=>w.setTimeout(resolve,550));
-    check(!d.getElementById('contextPanel').hidden,'Long press opens menu');
+    check(!d.getElementById('otherActions').hidden,'Long press opens other actions');
     pointer(findNode('Pan A'),'pointerup',0,0,{pointerType:'touch'});
     d.getElementById('nodeMenuTrigger').click();
     pointer(viewport,'pointerdown'); pointer(viewport,'pointerup'); viewport.click();
@@ -463,7 +464,7 @@ document.getElementById('app').addEventListener('load', async () => {
     check(pressed()==='' && formatButtons.every(button=>button.disabled),'Fixed H1');
     findNode('項目').click();
     const addCode = d.getElementById('addCode');
-    check(addCode.previousElementSibling.id==='addTable' && addCode.parentElement.id==='contextActions','Code beside image and table');
+    check(addCode.previousElementSibling.id==='addTable' && addCode.parentElement.id==='otherActions','Code beside image and table');
     addCode.click();
     check(d.getElementById('blockDialog').open && !d.getElementById('blockKind') && d.getElementById('blockTitle').textContent==='コードブロックを追加','Direct code editor');
     d.getElementById('blockLanguage').value='javascript';
@@ -528,7 +529,7 @@ document.getElementById('app').addEventListener('load', async () => {
     edit(findNode('B1')); blankEditor().textContent='B2';
     d.getElementById('viewport').click();
     check(findNode('B2') && countNodes()===4 && !blankEditor() && !d.querySelector('.map-node.selected'),'Tap background confirms and clears selection');
-    findNode('B2').click(); addSibling.click();
+    findNode('B2').click(); addSibling();
     d.getElementById('viewport').click();
     check(countNodes()===4 && !blankEditor() && noError(),'Tap background silently discards empty draft');
     d.getElementById('tab-markdown').click();
@@ -708,7 +709,7 @@ document.getElementById('app').addEventListener('load', async () => {
     check(!!d.querySelector('[data-well-id="'+findNode('孫').dataset.nodeId+'"]') && !d.querySelector('[data-well-id="'+parentId+'"]'),'Only leaves offer Node Well');
     branchToggle().click();
     findNode('親').click();
-    d.getElementById('addChild').click();
+    addChild();
     check(!!blankEditor() && !!findNode('子'),'Add child expands ancestor');
     blankEditor().textContent='復元途中';
     const provisional=w.captureRecovery();
@@ -784,7 +785,7 @@ document.getElementById('app').addEventListener('load', async () => {
     source.value='# 見出し保持\n## 節\n';
     d.getElementById('tab-map').click();
     center().click();
-    d.getElementById('addChild').click();
+    addChild();
     check(!!blankEditor(),'Add ordinary child to theme with headings');
     blankEditor().textContent='本文';
     key(blankEditor(),'F2');
@@ -822,11 +823,11 @@ document.getElementById('app').addEventListener('load', async () => {
       check(blankEditor() === touchEditor,'Keyboard dismissal waits for IME');
       touchEditor.dispatchEvent(new w.CompositionEvent('compositionend'));
       await new Promise(resolve => w.requestAnimationFrame(resolve));
-      check(!blankEditor() && findNode('入力完了')?.classList.contains('selected') && !d.getElementById('nodeMenuTrigger').hidden && d.getElementById('contextPanel').hidden,'Keyboard dismissal restores node menu trigger');
+      check(!blankEditor() && findNode('入力完了')?.classList.contains('selected') && !d.getElementById('contextPanel').hidden && d.getElementById('otherActions').hidden,'Keyboard dismissal restores direct actions');
       edit(findNode('入力完了'));
       blankEditor().blur();
       await new Promise(resolve => w.requestAnimationFrame(resolve));
-      check(!blankEditor() && !d.getElementById('nodeMenuTrigger').hidden && d.getElementById('contextPanel').hidden,'Done without composition restores menu trigger');
+      check(!blankEditor() && !d.getElementById('contextPanel').hidden && d.getElementById('otherActions').hidden,'Done restores direct actions');
     }
     {
       // 入力を中断せずに末端ノードのWellから子を連続追加する。
@@ -837,7 +838,7 @@ document.getElementById('app').addEventListener('load', async () => {
       const editor = blankEditor(), leafId = editor.dataset.nodeId;
       const wellFor = id => d.querySelector('[data-well-id="'+id+'"]');
       const well = wellFor(leafId);
-      check(well && w.getComputedStyle(well).visibility==='visible' && d.getElementById('editChild').hidden,'Editing leaf shows Well instead of child toolbar button');
+      check(well && w.getComputedStyle(well).visibility==='visible' && !d.getElementById('editChild'),'Editing leaf uses Well alone');
       editor.textContent='長い入力内容を追加する';
       editor.dispatchEvent(new w.Event('input',{bubbles:true}));
       check(Math.abs(parseFloat(well.style.left)-parseFloat(editor.style.left)-parseFloat(editor.style.width)-4)<.01,'Editing Well follows width');
@@ -867,12 +868,12 @@ document.getElementById('app').addEventListener('load', async () => {
       check(blankEditor() && blankEditor().textContent==='' && !!findNode('連続入力'),'Next child opens for continuous input');
       key(blankEditor(),'Escape');
       edit(findNode('確定する末端'));
-      check(!d.getElementById('editChild').hidden && !d.getElementById('editChild').disabled,'Editing parent retains child button');
+      check(!d.getElementById('editChild') && !d.getElementById('editSibling'),'Editing parent has no creation buttons');
       key(blankEditor(),'Escape');
       findNode('確定する末端').click();
       d.getElementById('nodeMenuTrigger').click();
-      check(!d.getElementById('addChild').hidden && !d.getElementById('addSibling').hidden,'Parent menu retains valid additions');
-      const buttons=Array.from(d.querySelectorAll('#contextActions button:not([hidden])'));
+      check(!d.getElementById('addChild') && !d.getElementById('addSibling'),'Parent menu has no creation buttons');
+      const buttons=Array.from(d.querySelectorAll('#contextPanel button:not([hidden])'));
       check(buttons.length>0 && buttons.every(b=>b.querySelector('svg') && !b.textContent.trim() && b.getAttribute('aria-label') && b.title && ['none','normal'].includes(w.getComputedStyle(b,'::after').content)),'Context menu has icons only with accessible names');
     }
     {
@@ -885,7 +886,7 @@ document.getElementById('app').addEventListener('load', async () => {
       const modelBefore=w.eval('Tree.toJson(doc)');
       const leaf=findNode('末端');
       leaf.click(); d.getElementById('nodeMenuTrigger').click();
-      check(d.getElementById('addChild').hidden && !d.getElementById('addSibling').hidden && !d.getElementById('addAbove').hidden,'Leaf menu keeps siblings only');
+      check(['addChild','addSibling','addAbove'].every(id=>!d.getElementById(id)),'Leaf menu has no creation buttons');
       d.getElementById('nodeMenuTrigger').click();
       edit(leaf);
       const draft=blankEditor();
@@ -893,7 +894,7 @@ document.getElementById('app').addEventListener('load', async () => {
       const settle=()=>new Promise(resolve=>w.setTimeout(resolve,120));
       frame.style.width='320px';
       await settle();
-      check(w.eval('COMPACT_VIEW.matches') && w.eval('effectiveMinimalLayout()') && d.getElementById('minimalLayout').disabled,'Narrow viewport forces compact');
+      check(w.eval('COMPACT_VIEW.matches') && w.eval('effectiveMinimalLayout()') && d.getElementById('minimalLayout').disabled && d.querySelector('.map-settings').open && w.getComputedStyle(d.querySelector('.map-settings summary')).display==='none','Narrow viewport forces compact and shows width setting');
       check(draft===blankEditor() && draft.textContent==='編集中の内容','Responsive change preserves editor DOM and draft');
       check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+1,'App has no horizontal page overflow');
       check(w.eval('minimalLayout')===preference && w.eval('Tree.toJson(doc)')===modelBefore,'Responsive mode does not change preference or document');
