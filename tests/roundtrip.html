@@ -200,7 +200,7 @@ function run() {
       const before = Tree.toJson(d), standard = Tree.layout(d), minimal = Tree.layout(d,null,Tree.DEFAULT_NODE_WIDTH,Tree.estimateRunWidth,null,true);
       if (minimal.width>=standard.width || minimal.edges.some(e=>e.to.x-e.from.x-e.from.w!==40)) throw Error('Minimal connector spacing');
       const a = minimal.nodes.find(n=>n.id===short.id);
-      if (Math.abs(a.noteBox.w-a.w*.9)>1e-6 || a.noteBox.y!==a.y+a.h+8 || a.noteBox.y+a.noteBox.h>minimal.height || Tree.toJson(d)!==before) throw Error('Note geometry or layout mutation');
+      if (Math.abs(a.noteBox.w-a.w*.9)>1e-6 || a.noteBox.y!==a.y+a.h-8 || a.noteBox.h!==30 || a.noteBox.y+a.noteBox.h!==a.y+a.h+22 || a.noteBox.y+a.noteBox.h>minimal.height || Tree.toJson(d)!==before) throw Error('Note geometry or layout mutation');
       const branch = Tree.copyBranch(d,short.id), copiedId = Tree.pasteBranch(d,long.id,branch);
       const copied = Tree.find(d.roots,copiedId).item;
       if (copied.id===short.id || copied.children[0].id===short.children[0].id || copied.note!==short.note || d.crossLinks.length!==3 || !d.crossLinks.some(e=>e.from===copied.id&&e.to===copied.children[0].id)) throw Error('Branch copy');

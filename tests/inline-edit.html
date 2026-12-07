@@ -629,7 +629,13 @@ document.getElementById('app').addEventListener('load', async () => {
     const noteMark = () => d.querySelector('[data-note-node-id="'+parentId+'"]');
     const markBox = noteMark().getBoundingClientRect(), foldBox = branchToggle().getBoundingClientRect();
     check(noteMark().textContent==='補足 2行目' && markBox.width<=findNode('親').getBoundingClientRect().width*.9+1,'Annotation preview and width');
-    check(w.getComputedStyle(noteMark(),'::before').borderBottomWidth==='8px' && w.getComputedStyle(noteMark().firstElementChild).textOverflow==='ellipsis' && w.getComputedStyle(noteMark()).overflow==='visible','Annotation bubble tail and text clipping');
+    const noteStyle = w.getComputedStyle(noteMark()), nodeStyle = w.getComputedStyle(findNode('親'));
+    const parentBox = findNode('親').getBoundingClientRect(), scale = parentBox.height / parseFloat(findNode('親').style.height);
+    check(Number(noteStyle.zIndex)<Number(nodeStyle.zIndex) && Math.abs(parentBox.bottom-markBox.top-8*scale)<1 && Math.abs(markBox.bottom-parentBox.bottom-22*scale)<1,'Integrated annotation behind node');
+    check(noteStyle.paddingTop==='8px' && noteStyle.textAlign==='center' && w.getComputedStyle(noteMark().firstElementChild).textOverflow==='ellipsis' && w.getComputedStyle(noteMark(),'::before').content==='none','Integrated annotation text and no tail');
+    noteMark().click();
+    check(d.getElementById('noteDialog').open && d.getElementById('noteText').value==='補足\n2行目','Integrated annotation opens full text');
+    d.getElementById('noteDialog').close();
     const layoutControl = d.getElementById('minimalLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
     layoutControl.checked=true; layoutControl.dispatchEvent(new w.Event('change'));
     check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Minimal layout toggle');
