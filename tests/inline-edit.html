@@ -26,7 +26,10 @@ document.getElementById('app').addEventListener('load', async () => {
     check(center().textContent === '無題' && !d.querySelector('.map-node:not(.root)'), 'New document has only title');
     check(!d.getElementById('emptyAdd'), 'No redundant first item button');
     center().click();
-    check(!d.getElementById('addChild').disabled && !d.getElementById('contextPanel').hidden,'Center offers first child');
+    check(!!d.querySelector('[data-well-id]') && !d.querySelector('[data-branch-id]') && d.getElementById('contextPanel').hidden,'Empty center has only Node Well');
+    d.getElementById('nodeMenuTrigger').click();
+    check(!d.getElementById('contextPanel').hidden && !d.getElementById('addChild').disabled,'Node menu opens explicitly');
+    d.getElementById('nodeMenuTrigger').click();
     title.value = '設計';
     title.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(center().textContent === '設計', 'Title to center');
@@ -164,7 +167,7 @@ document.getElementById('app').addEventListener('load', async () => {
     check(imageButton.hidden, 'No global image action in populated Mindmap');
     d.querySelector('.image-node').click();
     check(imageButton.parentElement.id === 'contextActions' && !imageButton.hidden, 'Mindmap contextual image action');
-    imageButton.click();
+    d.getElementById('nodeMenuTrigger').click(); imageButton.click();
     check(!imageMenu.hidden, 'Context image menu open');
     d.getElementById('tab-markdown').click();
     check(imageMenu.hidden && imageButton.parentElement.id === 'toolbar', 'Mode switch closes menu');
@@ -640,8 +643,8 @@ document.getElementById('app').addEventListener('load', async () => {
     layoutControl.checked=true; layoutControl.dispatchEvent(new w.Event('change'));
     check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Minimal layout toggle');
     layoutControl.checked=false; layoutControl.dispatchEvent(new w.Event('change'));
-    d.getElementById('copyNode').click();
-    findNode('別の枝').click(); d.getElementById('pasteNode').click();
+    w.eval('copySelectedBranch()');
+    findNode('別の枝').click(); d.getElementById('pasteInternalNode').click();
     check(w.eval('doc.roots[1].children[0].note')==='補足\n2行目' && w.eval('doc.roots[1].children[0].children[0].text')==='子','Copy branch with note and descendants');
     d.getElementById('undo').click();
     check(w.eval('Tree.toJson(doc)')===beforeMinimal,'Undo branch paste');
@@ -653,11 +656,12 @@ document.getElementById('app').addEventListener('load', async () => {
     findNode('子').click();
     const fullDocument=w.eval('Tree.toJson(doc)');
     branchToggle().click();
-    check(!findNode('子') && !findNode('孫') && branchToggle().textContent==='+2','Collapse descendants');
+    check(!findNode('子') && !findNode('孫') && branchToggle().textContent==='+2' && !d.querySelector('[data-well-id="'+parentId+'"]'),'Collapsed parent has no Node Well');
     check(findNode('親').classList.contains('selected'),'Selection stays visible');
     check(w.eval('Tree.toJson(doc)')===fullDocument && w.eval("exportData('svg')[0]").includes('孫'),'Collapse preserves model and SVG');
     branchToggle().click();
     check(!!findNode('子') && !!findNode('孫'),'Expand descendants');
+    check(!!d.querySelector('[data-well-id="'+findNode('孫').dataset.nodeId+'"]') && !d.querySelector('[data-well-id="'+parentId+'"]'),'Only leaves offer Node Well');
     branchToggle().click();
     findNode('親').click();
     d.getElementById('addChild').click();
@@ -714,7 +718,7 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('tab-map').click();
     check(findNode('短い\n2行目')?.textContent==='短い\n2行目','Hard break in map');
     edit(findNode('短い\n2行目'));
-    check(!d.getElementById('nodeLineBreak').hidden,'Mobile break control');
+    check(!d.getElementById('nodeLineBreak').hidden && !d.getElementById('nodeEditBar').hidden,'Mobile edit controls');
     const breakEditor=blankEditor();
     breakEditor.textContent='改行';
     const breakRange=d.createRange(); breakRange.selectNodeContents(breakEditor);breakRange.collapse(false);
@@ -774,11 +778,11 @@ document.getElementById('app').addEventListener('load', async () => {
       check(blankEditor() === touchEditor,'Keyboard dismissal waits for IME');
       touchEditor.dispatchEvent(new w.CompositionEvent('compositionend'));
       await new Promise(resolve => w.requestAnimationFrame(resolve));
-      check(!blankEditor() && findNode('入力完了')?.classList.contains('selected') && !d.getElementById('contextPanel').hidden,'Keyboard dismissal restores selected node toolbar');
+      check(!blankEditor() && findNode('入力完了')?.classList.contains('selected') && !d.getElementById('nodeMenuTrigger').hidden && d.getElementById('contextPanel').hidden,'Keyboard dismissal restores node menu trigger');
       edit(findNode('入力完了'));
       blankEditor().blur();
       await new Promise(resolve => w.requestAnimationFrame(resolve));
-      check(!blankEditor() && !d.getElementById('contextPanel').hidden,'Done without composition restores toolbar');
+      check(!blankEditor() && !d.getElementById('nodeMenuTrigger').hidden && d.getElementById('contextPanel').hidden,'Done without composition restores menu trigger');
     }
     document.getElementById('result').textContent = 'PASS — ' + checks + ' checks';
   } catch (err) {
