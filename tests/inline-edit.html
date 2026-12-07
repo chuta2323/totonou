@@ -645,6 +645,30 @@ document.getElementById('app').addEventListener('load', async () => {
       d.getElementById('tab-map').click();
     }
     frame.style.width='390px'; frame.style.height='844px';
+    // 状態表示・追加スクロール領域の変化でマップが移動しないことを確認する。
+    const mapGeometry = () => {
+      const rect = viewport.getBoundingClientRect(), worldRect = d.getElementById('mapWorld').getBoundingClientRect();
+      return [rect.x,rect.y,rect.width,rect.height,worldRect.x,worldRect.y].join(',');
+    };
+    const stableGeometry = mapGeometry(), recoveryStatus = d.getElementById('recoveryStatus');
+    w.showRecoveryStatus('pending');
+    check(recoveryStatus.hidden && mapGeometry()===stableGeometry,'Pending recovery is silent');
+    w.showRecoveryStatus('failed');
+    check(!recoveryStatus.hidden && mapGeometry()===stableGeometry,'Recovery warning does not move map');
+    w.showRecoveryStatus('pending');
+    check(!recoveryStatus.hidden,'Retry preserves recovery warning');
+    w.showRecoveryStatus('saved');
+    check(recoveryStatus.hidden && mapGeometry()===stableGeometry,'Saved recovery clears warning without moving map');
+    w.notify('通知の表示位置を確認するための長い通知メッセージ'.repeat(3));
+    check(!d.getElementById('message').hidden && mapGeometry()===stableGeometry,'Long notice does not resize map');
+    w.notify('');
+    const updateButton = d.getElementById('updateApp'), wasUpdateHidden = updateButton.hidden;
+    updateButton.hidden=false;
+    check(mapGeometry()===stableGeometry,'Update button does not resize map');
+    updateButton.hidden=wasUpdateHidden;
+    viewport.style.setProperty('--edit-scroll-space','600px');
+    check(mapGeometry()===stableGeometry,'Keyboard scroll space does not move map origin');
+    viewport.style.removeProperty('--edit-scroll-space');
     // iOS判定と入力時のviewport設定の寿命を検証する。実キーボードの挙動は実機で確認する。
     const originalUserAgent = Object.getOwnPropertyDescriptor(w.navigator,'userAgent');
     const viewportMeta = d.querySelector('meta[name="viewport"]'), originalViewport = viewportMeta.content;
@@ -845,11 +869,25 @@ document.getElementById('app').addEventListener('load', async () => {
     growing.textContent='横幅の上限を確認するための長い文字列'.repeat(10);
     growing.dispatchEvent(new w.Event('input',{bubbles:true}));
     check(parseFloat(growing.style.width)===Number(d.getElementById('nodeMaxWidth').value),'Live editor grows to width limit');
+    const longDraft=Array.from({length:16},(_,i)=>'長文入力の確認 '+(i+1)+' '+ '折り返しを含む文章'.repeat(6)).join('\n');
+    const editZoom=w.eval('zoom');
+    growing.textContent=longDraft;
+    const longEnd=d.createRange(); longEnd.selectNodeContents(growing); longEnd.collapse(false);
+    w.getSelection().removeAllRanges(); w.getSelection().addRange(longEnd);
+    growing.dispatchEvent(new w.Event('input',{bubbles:true}));
+    check(growing===blankEditor() && growing.textContent===longDraft && growing.scrollHeight<=growing.clientHeight+1 && w.eval('zoom')===editZoom,'Long multiline input remains unclipped with unchanged zoom');
     growing.textContent='短';
     growing.dispatchEvent(new w.Event('input',{bubbles:true}));
     check(parseFloat(growing.style.height)===originalHeight && parseFloat(growing.style.width)<Number(d.getElementById('nodeMaxWidth').value),'Live editor shrinks with content');
     key(growing,'Escape');
     check(parseFloat(findNode('A').style.height)===originalHeight,'Cancel restores layout');
+    edit(findNode('A'));
+    blankEditor().textContent=longDraft;
+    blankEditor().dispatchEvent(new w.Event('input',{bubbles:true}));
+    key(blankEditor(),'F2');
+    check(w.eval('Tree.find(doc.roots,selected)?.item.text')===longDraft && w.eval('zoom')===editZoom,'Long multiline commit preserves full text and zoom');
+    d.getElementById('undo').click();
+    check(!!findNode('A') && parseFloat(findNode('A').style.height)===originalHeight,'Undo restores node after long input');
     if (!w.matchMedia('(hover: hover) and (pointer: fine)').matches) {
       edit(findNode('A'));
       const touchEditor = blankEditor();

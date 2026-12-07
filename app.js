@@ -634,7 +634,7 @@ function ensureNodeVisible() {
     }
   }
   if (bounds.right-bounds.left<=2*NODE_VIEW_MARGIN || bounds.bottom-bounds.top<=2*NODE_VIEW_MARGIN) return;
-  if (editingLabel && (rect.width>bounds.right-bounds.left-2*NODE_VIEW_MARGIN || rect.height>bounds.bottom-bounds.top-2*NODE_VIEW_MARGIN)) {
+  if (editingLabel && (rect.left<bounds.left+NODE_VIEW_MARGIN || rect.right>bounds.right-NODE_VIEW_MARGIN || rect.top<bounds.top+NODE_VIEW_MARGIN || rect.bottom>bounds.bottom-NODE_VIEW_MARGIN)) {
     const selection = window.getSelection();
     if (selection?.focusNode && editingLabel.contains(selection.focusNode)) {
       const caret = document.createRange();
@@ -1062,6 +1062,7 @@ function initializeMinimalLayout() {
   COMPACT_VIEW.addEventListener('change',()=>{
     syncNodeInputViewport();
     syncNodePanelMode();
+    syncImageAction();
     syncCompactLayout();
   });
   control.onclick = () => {
@@ -1547,7 +1548,7 @@ function syncImageAction() {
   if (button.parentElement !== parent) {
     parent.insertBefore(button, before);
   }
-  button.hidden = view === 'map' && !inContext && doc.roots.length !== 0;
+  button.hidden = view === 'map' && !inContext && (COMPACT_VIEW.matches || doc.roots.length !== 0);
   button.disabled = imageBusy;
   const table = $('addTable');
   if (table.parentElement !== parent) {
@@ -2961,6 +2962,7 @@ function positionContext() {
 function positionNodeEditBar() {
   const bar = $('nodeEditBar'), viewport = $('viewport');
   if (bar.hidden || !editingLabel) {
+    viewport.style.removeProperty('--edit-scroll-space');
     if (viewport.style.paddingBottom) {
       viewport.style.paddingBottom = '';
     }
@@ -2974,17 +2976,41 @@ function positionNodeEditBar() {
   const bounds = visibleMapBounds(), rect = viewport.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const limit = barRect.right>bounds.left && barRect.left<bounds.right && barRect.bottom>bounds.top ? Math.min(bounds.bottom,barRect.top) : bounds.bottom;
   const padding = Math.max(0,rect.top+viewport.clientTop+viewport.clientHeight-limit);
-  const value = padding>0 ? Math.ceil(padding)+'px' : '';
-  if (viewport.style.paddingBottom!==value) {
-    viewport.style.paddingBottom = value;
+  if (COMPACT_VIEW.matches) {
+    // 下部のスクロール余地はキャンバスの配置・可視領域の寸法から分離する。
+    if (viewport.style.paddingBottom) {
+      viewport.style.paddingBottom = '';
+    }
+    const extra = padding>0 ? Math.max(0,viewport.clientHeight-$('mapSizer').offsetHeight)+padding : 0;
+    const value = Math.ceil(extra)+'px';
+    if (viewport.style.getPropertyValue('--edit-scroll-space')!==value) {
+      viewport.style.setProperty('--edit-scroll-space',value);
+    }
+  } else {
+    viewport.style.removeProperty('--edit-scroll-space');
+    const value = padding>0 ? Math.ceil(padding)+'px' : '';
+    if (viewport.style.paddingBottom!==value) {
+      viewport.style.paddingBottom = value;
+    }
   }
-  ensureNodeVisible();
+  if (document.activeElement===editingLabel) {
+    ensureNodeVisible();
+  }
 }
 $('editDone').addEventListener('pointerdown',event=>event.preventDefault());
 $('editDone').addEventListener('mousedown',event=>event.preventDefault());
 $('editDone').onclick = finishNodeEdit;
-window.visualViewport?.addEventListener('resize',positionNodeEditBar);
-window.visualViewport?.addEventListener('scroll',positionNodeEditBar);
+let nodeEditBarFrame = null;
+/** @brief キーボードの表示領域の連続変化を描画フレーム単位にまとめる。 */
+function scheduleNodeEditBar() {
+  if (nodeEditBarFrame!==null) return;
+  nodeEditBarFrame = requestAnimationFrame(()=>{
+    nodeEditBarFrame = null;
+    positionNodeEditBar();
+  });
+}
+window.visualViewport?.addEventListener('resize',scheduleNodeEditBar);
+window.visualViewport?.addEventListener('scroll',scheduleNodeEditBar);
 /** @brief 選択項目を編集状態に切り替える。
  * @param [in] selectAll 全文を選択するか（falseの場合は末尾にカーソル） */
 function beginNodeEdit(selectAll = true) {
@@ -3321,12 +3347,14 @@ function captureRecovery() {
   if (model.title === '無題' && !model.roots.length && !model.note && state.title===model.title && state.node===undefined && state.markdown===undefined && !state.dialog) return null;
   return JSON.stringify(state);
 }
-/** @brief 自動復元の状態を表示する。
+/** @brief 自動保存の異常だけを表示し、再試行中も警告を維持する。
  * @param [in] result 保存結果 */
 function showRecoveryStatus(result) {
+  if (result==='pending') return;
   const status = $('recoveryStatus');
-  status.textContent = {saved:'この端末に自動保存',pending:'自動保存待ち',conflict:'別タブで変更：自動保存停止（JSONで保存してください）',failed:'自動保存できません（JSONで保存してください）',disabled:'自動保存なし'}[result];
-  status.classList.toggle('error-text',result==='failed'||result==='conflict');
+  const message = {conflict:'別タブで変更：自動保存停止（JSONで保存してください）',failed:'自動保存できません（JSONで保存してください）'}[result] ?? '';
+  status.textContent = message;
+  status.hidden = !message;
 }
 /** @brief 短時間に発生した変更の保存をまとめる。 */
 function scheduleRecovery() {
@@ -3441,7 +3469,7 @@ function initializeRecovery() {
     persistRecovery();
   } catch (error) {
     showRecoveryStatus('failed');
-    notify('自動復元を開始できませんでした。JSONで保存してください。'+error.message,true);
+    $('recoveryStatus').textContent = '自動復元を開始できませんでした。JSONで保存してください。'+error.message;
   }
 }
 document.addEventListener('visibilitychange',()=>{
