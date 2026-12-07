@@ -1163,7 +1163,7 @@ function renderMap() {
       const well = document.createElement('button');
       well.type = 'button'; well.className = 'branch-toggle node-well'; well.dataset.wellId = id;
       well.textContent = '+'; well.title = '子項目を追加'; well.setAttribute('aria-label',well.title);
-      Object.assign(well.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2-14)+'px'});
+      Object.assign(well.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2)+'px'});
       well.addEventListener('pointerdown',event=>{
         event.stopPropagation();
         if (editingNode) { event.preventDefault(); }
@@ -1188,7 +1188,7 @@ function renderMap() {
       toggle.textContent = n.hiddenCount ? '+'+n.hiddenCount : '−';
       toggle.title = n.hiddenCount ? n.hiddenCount+'項目を展開' : '子項目を折りたたむ';
       toggle.setAttribute('aria-label',toggle.title); toggle.setAttribute('aria-expanded',String(!n.hiddenCount));
-      Object.assign(toggle.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2-14)+'px'});
+      Object.assign(toggle.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2)+'px'});
       toggle.addEventListener('pointerdown',event=>event.stopPropagation());
       toggle.addEventListener('keydown',event=>event.stopPropagation());
       toggle.addEventListener('click',event=>{
@@ -1947,7 +1947,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; collapsedNodes.clear(); selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; collapsedNodes.clear(); focusRoot = null; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1972,7 +1972,7 @@ $('fileInput').onchange = async () => {
   }
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
-$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots, crossLinks: imported.crossLinks ?? []}; collapsedNodes.clear(); if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
+$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots, crossLinks: imported.crossLinks ?? []}; collapsedNodes.clear(); focusRoot = null; if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
   const select = $('exportFormat');
@@ -2618,7 +2618,7 @@ function applyMapGeometry(next) {
     if (el.dataset.nodeId) {
       Object.assign(el.style,{left:node.x+'px',top:node.y+'px',width:node.w+'px',height:node.h+'px'});
     } else if (el.dataset.branchId || el.dataset.wellId) {
-      Object.assign(el.style,{left:(node.x+node.w+4)+'px',top:(node.y+node.h/2-14)+'px'});
+      Object.assign(el.style,{left:(node.x+node.w+4)+'px',top:(node.y+node.h/2)+'px'});
     } else {
       positionNote(el,node);
     }
@@ -2728,14 +2728,15 @@ function updateFocusPaths() {
     dim.setAttribute('d',faded.join(' '));
   }
 }
-/** @brief フォーカス中の枝と選択状態を同期し、枝の外へ移ったら解除する。 */
+/** @brief フォーカス対象を選択状態から独立して維持する。対象が消失した場合のみ解除する。 */
 function syncBranchFocus() {
   const world = $('mapWorld'), button = $('focusBranch');
-  focusMembers = view==='map' && selected ? branchFocusMembers(doc.roots,focusRoot) : null;
-  if (!focusMembers?.has(selected)) {
-    focusRoot = null; focusMembers = null;
+  const members = branchFocusMembers(doc.roots,focusRoot);
+  if (!members) {
+    focusRoot = null;
   }
-  button.disabled = !selected || selected===DOCUMENT_ROOT_ID || Boolean(linkSource);
+  focusMembers = view==='map' ? members : null;
+  button.disabled = view!=='map' || Boolean(linkSource) || (!focusRoot && (!selected || selected===DOCUMENT_ROOT_ID));
   button.setAttribute('aria-pressed',String(Boolean(focusRoot)));
   if (!focusMembers && !world.classList.contains('focus-active')) return;
   world.classList.toggle('focus-active',Boolean(focusMembers));
@@ -2745,11 +2746,18 @@ function syncBranchFocus() {
   }
   updateFocusPaths();
 }
-$('focusBranch').onclick = () => {
-  if (!selected || selected===DOCUMENT_ROOT_ID || linkSource || !flush()) return;
-  focusRoot = focusRoot ? null : selected;
+/** @brief 選択した枝のフォーカスを切り替える。解除時は選択状態に依存しない。 */
+function toggleBranchFocus() {
+  if (view!=='map' || linkSource || nodeDrag?.active || pinch || (!focusRoot && (!selected || selected===DOCUMENT_ROOT_ID))) return;
+  if (focusRoot) {
+    focusRoot = null;
+  } else {
+    if (!flush() || !Tree.find(doc.roots,selected)) return;
+    focusRoot = selected;
+  }
   syncBranchFocus();
-};
+}
+$('focusBranch').onclick = toggleBranchFocus;
 /** @brief マウス中心で十分な画面幅がある場合は全操作を直接表示する。
  * @retval true 横並びのPC用パネル
  * @retval false コンパクトなパネル */
@@ -3209,6 +3217,15 @@ document.addEventListener('keydown', event => {
   }
   const target = event.target;
   const textInput = target?.isContentEditable || target?.matches?.('input, textarea, select');
+  if (view==='map' && !editingNode && !textInput && event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey && event.code==='Space') {
+    if (!$('focusBranch').disabled) {
+      event.preventDefault();
+      if (!event.repeat) {
+        toggleBranchFocus();
+      }
+    }
+    return;
+  }
   if (!textInput && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && KEYBOARD_POINTER.matches) {
     event.preventDefault(); toggleShortcutHelp(); return;
   }
@@ -3236,9 +3253,6 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape' && nodeDrag) {
     event.preventDefault(); finishNodeDrag({pointerId:nodeDrag.pointerId}, true); return;
-  }
-  if (event.key === 'Escape' && focusRoot && !editingNode && view==='map') {
-    event.preventDefault(); focusRoot = null; syncBranchFocus(); return;
   }
   if (event.key !== 'Escape' || view === 'markdown' || !selected) return;
   event.preventDefault();
