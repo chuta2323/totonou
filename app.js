@@ -187,6 +187,7 @@ function refreshStatus() {
     ensureEditorTrailingLine(editingLabel);
   }
   resizeNodeEditor();
+  if (editingNode) { syncEditingWell(); }
   $('count').textContent = `${nodeCount} 項目`;
   const changed = dirty();
   $('status').textContent = changed ? '未保存' : '変更なし';
@@ -969,11 +970,22 @@ function renderMap() {
       well.type = 'button'; well.className = 'branch-toggle node-well'; well.dataset.wellId = id;
       well.textContent = '+'; well.title = '子項目を追加'; well.setAttribute('aria-label',well.title);
       Object.assign(well.style,{left:(n.x+n.w+4)+'px',top:(n.y+n.h/2-14)+'px'});
-      well.addEventListener('pointerdown',event=>event.stopPropagation());
+      well.addEventListener('pointerdown',event=>{
+        event.stopPropagation();
+        if (editingNode) { event.preventDefault(); }
+      });
+      well.addEventListener('mousedown',event=>{
+        if (editingNode) { event.preventDefault(); }
+      });
       well.addEventListener('keydown',event=>event.stopPropagation());
       well.addEventListener('click',event=>{
         event.stopPropagation();
-        if (!linkSource && selectNode(id)) { add(false); }
+        if (linkSource) return;
+        if (editingNode) {
+          if (id === selected && canAddEditingChild()) { add(false); }
+        } else if (selectNode(id)) {
+          add(false);
+        }
       });
       fragment.append(well);
     } else {
@@ -2335,6 +2347,7 @@ function bindEditorEvents(element, options) {
   element.addEventListener('input', refreshStatus, options);
   element.addEventListener('compositionstart', () => {
     composingNode = true;
+    syncEditingWell();
     closeInlinePanel();
   }, options);
   element.addEventListener('compositionend', () => {
@@ -2452,6 +2465,28 @@ function resizeNodeEditor() {
   viewport.scrollLeft += after.left-before.left;
   viewport.scrollTop += after.top-before.top;
 }
+/** @brief 入力を確定して子を追加できる状態か。
+ * @retval true 空欄・IME変換中ではない入力
+ * @retval false 追加を抑止する状態 */
+function canAddEditingChild() {
+  return Boolean(editingNode && editingLabel && !composingNode && !emptyNodeInput(editingLabel.textContent));
+}
+/** @brief 編集中の末端ノードのWellを有効にし、入力補助バーの重複操作を省く。 */
+function syncEditingWell() {
+  const world = $('mapWorld');
+  const previous = world.querySelector('.editing-well');
+  const well = editingNode && selected ? world.querySelector('[data-well-id="'+selected+'"]') : null;
+  if (previous && previous !== well) {
+    previous.classList.remove('editing-well');
+    previous.removeAttribute('aria-disabled');
+  }
+  if (well) {
+    well.classList.add('editing-well');
+    well.setAttribute('aria-disabled',String(!canAddEditingChild()));
+  }
+  $('editChild').hidden = Boolean(well);
+  $('editChild').disabled = !canAddEditingChild();
+}
 /** @brief 選択項目に応じて操作パネルを表示する。 */
 function syncContext() {
   if (editingNode) {
@@ -2470,6 +2505,7 @@ function syncContext() {
   $('nodeEditBar').hidden = !editingNode || view !== 'map';
   $('editSibling').disabled = selected === DOCUMENT_ROOT_ID;
   $('mapWorld').classList.toggle('editing-node',editingNode);
+  syncEditingWell();
   $('contextActions').hidden = editingNode;
   const link = $('crossLink');
   const item = Tree.find(doc.roots,selected)?.item;
@@ -2621,7 +2657,7 @@ for (const id of ['editChild','editSibling','editDone','nodeLineBreak']) {
   $(id).addEventListener('pointerdown',event=>event.preventDefault());
   $(id).addEventListener('mousedown',event=>event.preventDefault());
 }
-$('editChild').onclick = () => { if (!composingNode && editingLabel && !emptyNodeInput(editingLabel.textContent)) { add(false); } };
+$('editChild').onclick = () => { if (canAddEditingChild()) { add(false); } };
 $('editSibling').onclick = () => { if (!composingNode) { advanceNodeEdit(); } };
 $('editDone').onclick = finishNodeEdit;
 window.visualViewport?.addEventListener('resize',positionNodeEditBar);
