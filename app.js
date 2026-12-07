@@ -63,6 +63,7 @@ const LONG_PRESS_MS = 500;
 const MAX_CLIPBOARD_LENGTH = 10_000_000;
 const MINIMAL_LAYOUT_STORAGE_KEY = 'totonou:minimal-layout:'+new URL('./',location.href).pathname;
 const BRANCH_CLIPBOARD_TYPE = 'application/x-totonou-branch';
+const WEB_BRANCH_CLIPBOARD_TYPE = 'web '+BRANCH_CLIPBOARD_TYPE;
 const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
 const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
@@ -108,6 +109,7 @@ function notify(message, error = false) {
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
 function render(redraw = true) {
+  cancelLongPress();
   nodeMenuOpen = false;
   resetInlineTouch();
   detachNodeEditor();
@@ -446,6 +448,7 @@ function bindNodeInteraction(element, id) {
     event.preventDefault(); event.stopPropagation();
     cancelLongPress();
     if (nodeDrag) { finishNodeDrag({pointerId:nodeDrag.pointerId},true); }
+    if (pointerType==='touch' || pointerType==='pen') { suppressDragClick=true; lastTap=null; }
     openNodeMenu(id);
   });
   element.onclick = event => {
@@ -489,7 +492,7 @@ function bindNodeInteraction(element, id) {
       return;
     }
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      event.preventDefault(); openNodeMenu(id); return;
+      event.preventDefault(); openNodeMenu(id,true); return;
     }
     if (event.ctrlKey || event.metaKey) return;
     if (linkSource && (event.key === 'Enter' || event.key === ' ')) {
@@ -1078,8 +1081,9 @@ function decodeBranchClipboard(json) {
  * @return 枝、またはnull */
 function decodeBranchHtml(html) {
   if (!html || html.length>MAX_CLIPBOARD_LENGTH*6) return null;
-  const parsed=new DOMParser().parseFromString(html,'text/html');
-  return decodeBranchClipboard(parsed.querySelector('pre[data-totonou-branch]')?.getAttribute('data-totonou-branch'));
+  const template=document.createElement('template');
+  template.innerHTML=html;
+  return decodeBranchClipboard(template.content.querySelector('pre[data-totonou-branch]')?.getAttribute('data-totonou-branch'));
 }
 /** @brief 選択したノードの子として枝を複製する。
  * @param [in] branch 貼り付ける枝 */
@@ -1108,7 +1112,11 @@ $('copyNode').onclick = async () => {
   try {
     const data=branchClipboard(branch);
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
-      await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([data.markdown],{type:'text/plain'}),'text/html':new Blob([data.html],{type:'text/html'})})]);
+      const types={'text/plain':new Blob([data.markdown],{type:'text/plain'}),'text/html':new Blob([data.html],{type:'text/html'})};
+      if (ClipboardItem.supports?.(WEB_BRANCH_CLIPBOARD_TYPE)) {
+        types[WEB_BRANCH_CLIPBOARD_TYPE]=new Blob([data.json],{type:BRANCH_CLIPBOARD_TYPE});
+      }
+      await navigator.clipboard.write([new ClipboardItem(types)]);
     } else {
       await navigator.clipboard.writeText(data.markdown);
     }
@@ -1124,7 +1132,10 @@ $('pasteNode').onclick = async () => {
     if (navigator.clipboard?.read) {
       const items=await navigator.clipboard.read();
       for (const item of items) {
-        if (item.types.includes('text/html')) { branch=decodeBranchHtml(await (await item.getType('text/html')).text()); }
+        if (item.types.includes(WEB_BRANCH_CLIPBOARD_TYPE)) {
+          branch=decodeBranchClipboard(await (await item.getType(WEB_BRANCH_CLIPBOARD_TYPE)).text());
+        }
+        if (!branch && item.types.includes('text/html')) { branch=decodeBranchHtml(await (await item.getType('text/html')).text()); }
         if (branch) break;
         if (!plain && item.types.includes('text/plain')) { plain=await (await item.getType('text/plain')).text(); }
       }
@@ -2533,10 +2544,12 @@ $('saveNote').onclick = () => {
 };
 $('noteDialog').addEventListener('close', () => { noteDraft = null; });
 /** @brief 選択ノードの操作メニューを開く。
- * @param [in] id ノードID */
-function openNodeMenu(id) {
+ * @param [in] id ノードID
+ * @param [in] focus キーボードから開いた場合にメニューへフォーカスするか */
+function openNodeMenu(id, focus = false) {
   if (view !== 'map' || editingNode || linkSource || !selectNode(id)) return;
   nodeMenuOpen = true; syncContext();
+  if (focus) { $('editNodeMenu').focus({preventScroll:true}); }
 }
 /** @brief 操作メニューを閉じる。
  * @param [in] restoreFocus ノードへフォーカスを戻すか */
@@ -2552,7 +2565,9 @@ $('nodeMenuTrigger').onclick = () => {
 $('editNodeMenu').onclick = () => { closeNodeMenu(); beginNodeEdit(); };
 $('contextActions').addEventListener('click',event => {
   const action = event.target.closest('button');
-  if (action && !action.disabled && action.id !== 'addImage') { closeNodeMenu(); }
+  if (action && !action.disabled && action.id !== 'addImage') {
+    closeNodeMenu(!editingNode && !document.querySelector('dialog[open]'));
+  }
 });
 document.addEventListener('pointerdown',event => {
   if (nodeMenuOpen && !event.target.closest('#contextPanel,#nodeMenuTrigger,#imageMenu')) { closeNodeMenu(); }
@@ -2580,8 +2595,8 @@ function positionContext() {
   trigger.style.visibility = visible ? '' : 'hidden';
   panel.style.visibility = visible ? '' : 'hidden';
   if (!visible) return;
-  const x = Math.max(left+2,Math.min(right-trigger.offsetWidth-2,rect.left-trigger.offsetWidth-4));
-  const y = Math.max(top+2,Math.min(bottom-trigger.offsetHeight-2,rect.top+(rect.height-trigger.offsetHeight)/2));
+  const x = Math.max(left+2,right-trigger.offsetWidth-10);
+  const y = Math.max(top+2,bottom-trigger.offsetHeight-10);
   trigger.style.left = x+'px'; trigger.style.top = y+'px';
   if (panel.hidden) return;
   const vTop = visual?.offsetTop ?? 0, vBottom = vTop+(visual?.height ?? innerHeight);
