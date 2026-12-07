@@ -163,8 +163,12 @@ button[data-icon]:hover:not(:disabled){background:var(--soft);color:var(--ink)}
   #printDocument{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
 #editNote[aria-pressed="true"]{color:var(--signal);background:#A8433718}
-.note-mark{position:absolute;z-index:2;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;border:1px solid #DCCB85;border-radius:5px;background:#FFF3BA;color:var(--ink);font-size:11px;line-height:20px;text-align:left;touch-action:manipulation}
-.note-mark:hover:not(:disabled){background:#FCE9A0}
+.note-mark{--note-fill:#FFF3BA;--note-border:#DCCB85;position:absolute;z-index:2;display:block;overflow:visible;padding:0 4px;border:1px solid var(--note-border);border-radius:5px;background:var(--note-fill);color:var(--ink);font-size:11px;line-height:20px;text-align:left;touch-action:manipulation}
+.note-mark>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note-mark::before,.note-mark::after{content:"";position:absolute;left:50%;width:0;height:0;transform:translateX(-50%);border-left:6px solid transparent;border-right:6px solid transparent;pointer-events:none}
+.note-mark::before{top:-9px;border-bottom:8px solid var(--note-border)}
+.note-mark::after{top:-7px;border-left-width:5px;border-right-width:5px;border-bottom:7px solid var(--note-fill)}
+.note-mark:hover:not(:disabled){--note-fill:#FCE9A0;background:var(--note-fill);border-color:var(--note-border)}
 .map-world.link-selecting .note-mark{pointer-events:none;opacity:.5}
 .node-dragging .note-mark{pointer-events:none}
 .markdown-preview .footnotes{border-top:1px solid var(--branch);margin-top:24px;padding-top:8px}

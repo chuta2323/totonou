@@ -1450,7 +1450,7 @@ const Tree = (() => {
    * @return ノード、接続線、サイズ */
   function layout(doc, collapsed = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize = null, minimal = false) {
     const WIDTH = 180, GAP_X = minimal ? 40 : 76, GAP_Y = 20, PAD = 40;
-    const NOTE_HEIGHT = 22, NOTE_GAP = 4;
+    const NOTE_HEIGHT = 22, NOTE_GAP = 8;
     maxTextWidth = normalizeNodeWidth(maxTextWidth);
     const lineLimit = maxTextWidth - NODE_TEXT_INSET;
     const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;

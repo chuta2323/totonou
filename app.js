@@ -893,7 +893,9 @@ function renderMap() {
     if (n.note) {
       const mark = document.createElement('button');
       mark.type = 'button'; mark.className = 'note-mark'; mark.dataset.noteNodeId = id;
-      mark.textContent = n.note.replace(/\s+/g,' ');
+      const text = document.createElement('span');
+      text.textContent = n.note.replace(/\s+/g,' ');
+      mark.append(text);
       mark.title = n.note; mark.setAttribute('aria-label','注釈を表示・編集: '+n.note);
       positionNote(mark,n);
       mark.addEventListener('pointerdown', event => event.stopPropagation());
