@@ -645,6 +645,28 @@ document.getElementById('app').addEventListener('load', async () => {
       d.getElementById('tab-map').click();
     }
     frame.style.width='390px'; frame.style.height='844px';
+    // iOS判定と入力時のviewport設定の寿命を検証する。実キーボードの挙動は実機で確認する。
+    const originalUserAgent = Object.getOwnPropertyDescriptor(w.navigator,'userAgent');
+    const viewportMeta = d.querySelector('meta[name="viewport"]'), originalViewport = viewportMeta.content;
+    try {
+      Object.defineProperty(w.navigator,'userAgent',{configurable:true,value:'iPhone'});
+      const beforeZoom = w.eval('zoom'), beforeTransform = d.getElementById('mapWorld').style.transform;
+      edit(center());
+      check(center().isContentEditable && viewportMeta.content.includes('minimum-scale=1,maximum-scale=1'),'iOS node edit suppresses automatic page scaling');
+      check(w.eval('zoom')===beforeZoom && d.getElementById('mapWorld').style.transform===beforeTransform,'Node edit preserves map zoom');
+      center().dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(viewportMeta.content===originalViewport && w.eval('zoom')===beforeZoom,'Cancel restores page viewport policy and map zoom');
+      edit(center());
+      d.getElementById('editDone').click();
+      check(viewportMeta.content===originalViewport && w.eval('zoom')===beforeZoom,'Commit restores page viewport policy and map zoom');
+    } finally {
+      if (originalUserAgent) {
+        Object.defineProperty(w.navigator,'userAgent',originalUserAgent);
+      } else {
+        delete w.navigator.userAgent;
+      }
+      viewportMeta.content=originalViewport;
+    }
     center().click();
     const canvas = d.createElement('canvas');
     canvas.width = canvas.height = 2;

@@ -13,6 +13,7 @@ const COMPACT_VIEW = matchMedia('(max-width: 680px), (pointer: coarse) and (max-
 let shortcutReturnFocus = null;
 let pendingAddition = null;
 let editingLabel = null;
+let nodeInputViewportContent = null;
 let editorEvents = null;
 let editingTask = null;
 let inlineTarget = null;
@@ -1059,6 +1060,7 @@ function initializeMinimalLayout() {
   control.disabled = COMPACT_VIEW.matches;
   control.hidden = COMPACT_VIEW.matches;
   COMPACT_VIEW.addEventListener('change',()=>{
+    syncNodeInputViewport();
     syncNodePanelMode();
     syncCompactLayout();
   });
@@ -2781,6 +2783,21 @@ function syncNodePanelMode() {
   trigger.setAttribute('aria-expanded',String(available && !wide && nodeMenuOpen));
   $('nodeEditBar').hidden = !editingNode || view !== 'map' || KEYBOARD_POINTER.matches;
 }
+/** @brief iOSのノード入力中だけページ倍率の自動変更を抑止する。 */
+function syncNodeInputViewport() {
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) return;
+  const appleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  if (editingLabel && COMPACT_VIEW.matches && appleTouch) {
+    // ユーザーがページを拡大済みの場合は倍率を上書きしない。
+    if (nodeInputViewportContent!==null || Math.abs((window.visualViewport?.scale ?? 1)-1)>.01) return;
+    nodeInputViewportContent = meta.content;
+    meta.content = nodeInputViewportContent+',minimum-scale=1,maximum-scale=1';
+  } else if (nodeInputViewportContent!==null) {
+    meta.content = nodeInputViewportContent;
+    nodeInputViewportContent = null;
+  }
+}
 /** @brief 選択項目に応じて操作パネルを表示する。
  * @param [in] redraw マップまたは文書を再描画したか */
 function syncContext(redraw = false) {
@@ -2789,6 +2806,7 @@ function syncContext(redraw = false) {
   } else {
     detachNodeEditor();
   }
+  syncNodeInputViewport();
   const available = view === 'map' && Boolean(selectedElement) && !editingNode;
   $('contextPanel').hidden = !available;
   $('contextPanel').classList.toggle('link-active',Boolean(linkSource));
