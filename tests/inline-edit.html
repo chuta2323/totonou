@@ -725,13 +725,25 @@ document.getElementById('app').addEventListener('load', async () => {
     noteMark().click();
     check(d.getElementById('noteDialog').open && d.getElementById('noteText').value==='補足\n2行目','Integrated annotation opens full text');
     d.getElementById('noteDialog').close();
-    const layoutControl = d.getElementById('minimalLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
-    const compact = w.eval('COMPACT_VIEW.matches');
-    check(layoutControl.disabled===compact && layoutControl.hidden===compact && layoutControl.tagName==='BUTTON' && layoutControl.querySelector('svg'),'Compact layout icon availability');
+    const layoutControl = d.getElementById('alignedLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
+    const layoutWidthBefore = frame.style.width;
+    frame.style.width='1200px';
+    await new Promise(resolve=>w.setTimeout(resolve,120));
+    check(!w.eval('COMPACT_VIEW.matches') && !layoutControl.disabled && !layoutControl.hidden && layoutControl.querySelector('svg') && layoutControl.title==='等間隔表示','Aligned layout icon availability');
+    check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact spacing is the default');
     layoutControl.click();
-    check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)') && layoutControl.getAttribute('aria-pressed')==='true' && w.eval('Tree.toJson(doc)')===beforeMinimal,'Minimal layout toggle');
+    check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w>=76)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Aligned layout toggle');
+    frame.style.width='390px';
+    await new Promise(resolve=>w.setTimeout(resolve,120));
+    check(w.eval('alignedLayout && !effectiveAlignedLayout()') && layoutControl.hidden && layoutControl.disabled && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact viewport forces standard without modifying desktop preference');
+    frame.style.width='1200px';
+    await new Promise(resolve=>w.setTimeout(resolve,120));
+    check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true','Desktop preference restored');
     layoutControl.click();
-    check(w.eval('effectiveMinimalLayout()')===compact && layoutControl.getAttribute('aria-pressed')===String(compact) && w.eval('Tree.toJson(doc)')===beforeMinimal,'Compact forces minimal without modifying document');
+    check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('Tree.toJson(doc)')===beforeMinimal,'Standard layout restored');
+    frame.style.width=layoutWidthBefore;
+    await new Promise(resolve=>w.setTimeout(resolve,120));
+    check(w.eval("!readAlignedLayout({getItem:()=>null}) && !readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'true':null}) && readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'false':null}) && !readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'false':'false'}) && readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'true':'true'})"),'Default, legacy and current preference semantics');
     w.eval('copySelectedBranch()');
     findNode('別の枝').click(); d.getElementById('pasteInternalNode').click();
     check(w.eval('doc.roots[1].children[0].note')==='補足\n2行目' && w.eval('doc.roots[1].children[0].children[0].text')==='子','Copy branch with note and descendants');
@@ -970,7 +982,7 @@ document.getElementById('app').addEventListener('load', async () => {
       source.value='# コンパクト\n- 親\n  - 短\n  - 長い文字列のノード\n    - 末端\n';
       d.getElementById('tab-map').click();
       const widthBefore=frame.style.width;
-      const preference=w.eval('minimalLayout');
+      const preference=w.eval('alignedLayout');
       const modelBefore=w.eval('Tree.toJson(doc)');
       const leaf=findNode('末端');
       leaf.click(); d.getElementById('nodeMenuTrigger').click();
@@ -982,15 +994,15 @@ document.getElementById('app').addEventListener('load', async () => {
       const settle=()=>new Promise(resolve=>w.setTimeout(resolve,120));
       frame.style.width='320px';
       await settle();
-      check(w.eval('COMPACT_VIEW.matches') && w.eval('effectiveMinimalLayout()') && d.getElementById('minimalLayout').disabled && !d.querySelector('.map-settings summary') && d.getElementById('minimalLayout').hidden,'Narrow viewport forces compact and shows width setting');
+      check(w.eval('COMPACT_VIEW.matches') && w.eval('effectiveAlignedLayout()')===false && d.getElementById('alignedLayout').disabled && !d.querySelector('.map-settings summary') && d.getElementById('alignedLayout').hidden,'Narrow viewport forces compact and shows width setting');
       check(draft===blankEditor() && draft.textContent==='編集中の内容','Responsive change preserves editor DOM and draft');
       check(d.documentElement.scrollWidth<=d.documentElement.clientWidth+1,'App has no horizontal page overflow');
-      check(w.eval('minimalLayout')===preference && w.eval('Tree.toJson(doc)')===modelBefore,'Responsive mode does not change preference or document');
+      check(w.eval('alignedLayout')===preference && w.eval('Tree.toJson(doc)')===modelBefore,'Responsive mode does not change preference or document');
       key(draft,'Escape');
       check(w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Cancel retains compact geometry');
       frame.style.width=widthBefore;
       await settle();
-      check(w.eval('minimalLayout')===preference && w.eval('effectiveMinimalLayout()')===(w.eval('COMPACT_VIEW.matches')||preference),'Restored viewport uses original preference');
+      check(w.eval('alignedLayout')===preference && w.eval('effectiveAlignedLayout()')===(!w.eval('COMPACT_VIEW.matches')&&preference),'Restored viewport uses original preference');
     }
     {
       d.getElementById('tab-markdown').click();

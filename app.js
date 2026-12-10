@@ -56,14 +56,15 @@ let importName = '';
 let importRequest = 0;
 let layout = null;
 let nodeMaxWidth = Tree.DEFAULT_NODE_WIDTH;
-let minimalLayout = false;
+let alignedLayout = false;
 let copiedBranch = null;
 let nodeMenuOpen = false;
 let longPress = null;
 let pinch = null;
 const LONG_PRESS_MS = 500;
 const MAX_CLIPBOARD_LENGTH = 10_000_000;
-const MINIMAL_LAYOUT_STORAGE_KEY = 'totonou:minimal-layout:'+new URL('./',location.href).pathname;
+const ALIGNED_LAYOUT_STORAGE_KEY = 'totonou:aligned-layout:'+new URL('./',location.href).pathname;
+const LEGACY_MINIMAL_LAYOUT_STORAGE_KEY = 'totonou:minimal-layout:'+new URL('./',location.href).pathname;
 const BRANCH_CLIPBOARD_TYPE = 'application/x-totonou-branch';
 const WEB_BRANCH_CLIPBOARD_TYPE = 'web '+BRANCH_CLIPBOARD_TYPE;
 const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
@@ -976,7 +977,7 @@ function createNodeMeasurer() {
  * @param [in] editorSize 編集中の表示サイズ（任意）
  * @return マップ配置 */
 function layoutDocument(collapsed = null, editorSize = null) {
-  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize,effectiveMinimalLayout());
+  return Tree.layout(doc,collapsed,nodeMaxWidth,createNodeMeasurer(),editorSize,!effectiveAlignedLayout());
 }
 /** @brief 表示設定を復元する。文書や履歴には含めない。 */
 function initializeNodeWidth() {
@@ -1013,16 +1014,16 @@ function initializeNodeWidth() {
     positionContext();
   };
 }
-/** @brief コンパクト画面では端末設定を変更せずミニマル表示を強制する。
- * @retval true ミニマル表示
- * @retval false 通常表示 */
-function effectiveMinimalLayout() {
-  return COMPACT_VIEW.matches || minimalLayout;
+/** @brief コンパクト画面では端末設定を変更せず標準表示を強制する。
+ * @retval true 等間隔表示
+ * @retval false 標準表示 */
+function effectiveAlignedLayout() {
+  return !COMPACT_VIEW.matches && alignedLayout;
 }
 /** @brief 画面幅の変化に合わせて文書・入力状態を維持しながら配置を切り替える。 */
 function syncCompactLayout() {
-  const control = $('minimalLayout');
-  control.setAttribute('aria-pressed',String(effectiveMinimalLayout()));
+  const control = $('alignedLayout');
+  control.setAttribute('aria-pressed',String(effectiveAlignedLayout()));
   control.disabled = COMPACT_VIEW.matches;
   control.hidden = COMPACT_VIEW.matches;
   if (view !== 'map' || !layout) return;
@@ -1047,16 +1048,25 @@ function syncCompactLayout() {
   positionContext();
   positionNodeEditPanel();
 }
-/** @brief ミニマル表示の端末設定を復元し、切替操作を登録する。 */
-function initializeMinimalLayout() {
-  const control = $('minimalLayout');
+/** @brief 新設定を優先し、旧設定の明示的な選択は反転して引き継ぐ。
+ * @param [in] storage 端末の設定保存先
+ * @retval true 等間隔表示
+ * @retval false 標準表示 */
+function readAlignedLayout(storage) {
+  const preference = storage.getItem(ALIGNED_LAYOUT_STORAGE_KEY);
+  if (preference === 'true' || preference === 'false') return preference === 'true';
+  return storage.getItem(LEGACY_MINIMAL_LAYOUT_STORAGE_KEY) === 'false';
+}
+/** @brief 等間隔表示の端末設定を復元し、切替操作を登録する。 */
+function initializeAlignedLayout() {
+  const control = $('alignedLayout');
   const persistent = !new URLSearchParams(location.search).has('no-recovery');
   try {
-    minimalLayout = persistent && localStorage.getItem(MINIMAL_LAYOUT_STORAGE_KEY) === 'true';
+    alignedLayout = persistent && readAlignedLayout(localStorage);
   } catch {
-    minimalLayout = false;
+    alignedLayout = false;
   }
-  control.setAttribute('aria-pressed',String(effectiveMinimalLayout()));
+  control.setAttribute('aria-pressed',String(effectiveAlignedLayout()));
   control.disabled = COMPACT_VIEW.matches;
   control.hidden = COMPACT_VIEW.matches;
   COMPACT_VIEW.addEventListener('change',()=>{
@@ -1067,14 +1077,14 @@ function initializeMinimalLayout() {
   });
   control.onclick = () => {
     if (COMPACT_VIEW.matches || !flush()) return;
-    minimalLayout = !minimalLayout;
-    control.setAttribute('aria-pressed',String(minimalLayout));
+    alignedLayout = !alignedLayout;
+    control.setAttribute('aria-pressed',String(alignedLayout));
     try {
       if (persistent) {
-        localStorage.setItem(MINIMAL_LAYOUT_STORAGE_KEY,String(minimalLayout));
+        localStorage.setItem(ALIGNED_LAYOUT_STORAGE_KEY,String(alignedLayout));
       }
     } catch {
-      notify('ミニマル表示の設定を端末に保存できませんでした。',true);
+      notify('等間隔表示の設定を端末に保存できませんでした。',true);
     }
     render();
     if (selectedElement) {
@@ -3504,6 +3514,6 @@ for (const id of ['noteDialog','tableDialog','blockDialog']) {
   $(id).addEventListener('close',scheduleRecovery);
 }
 initializeNodeWidth();
-initializeMinimalLayout();
+initializeAlignedLayout();
 render(); centerMap();
 initializeRecovery();
