@@ -279,6 +279,13 @@ function run() {
       if (!rejected) throw Error('Long node limit');
       tests+=3;
     }
+    {
+      const large={title:'上限',roots:Array.from({length:Tree.MAX_NODES},()=>Tree.node('"'.repeat(Tree.MAX_LABEL)))};
+      Tree.normalize(large.roots,false);
+      const json=Tree.toJson(large);
+      if (json.length<=8_000_000 || Tree.rootsKey(Tree.parse(json,'json').roots)!==Tree.rootsKey(large.roots)) throw Error('Large escaped JSON roundtrip');
+      tests+=1;
+    }
     return {modelChecks:tests+5};
   
 }

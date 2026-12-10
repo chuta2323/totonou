@@ -5,6 +5,8 @@ const Tree = (() => {
   const DOCUMENT_ROOT_ID = 'document-title';
   const MAX_DEPTH = 80;
   const MAX_LABEL = 2000;
+  const MAX_SOURCE_LENGTH = 8_000_000;
+  const MAX_JSON_SOURCE_LENGTH = 24_000_000;
   const MAX_IMAGE_LENGTH = 240_000;
   const MAX_IMAGE_TOTAL = 1_500_000;
   const MAX_IMAGES = 20;
@@ -907,7 +909,7 @@ const Tree = (() => {
    * @param [in] filename ファイル名
    * @return ドキュメント */
   function parse(source, format, filename = '') {
-    if (source.length > 8_000_000) throw Error('ファイルが大きすぎます（最大800万文字）。');
+    if (source.length > MAX_JSON_SOURCE_LENGTH) throw Error('ファイルが大きすぎます（最大2400万文字）。');
     source = source.replace(/^\uFEFF/, '');
     const title = filename.replace(/\.[^.]+$/, '') || '無題';
     if (format === 'auto') {
@@ -921,6 +923,7 @@ const Tree = (() => {
       else if (/\.xml$/i.test(filename) || /^\s*(?:<\?xml[^>]*>\s*)?<opml\b/i.test(source)) { format = 'opml'; }
       else { format = 'markdown'; }
     }
+    if (format !== 'json' && source.length > MAX_SOURCE_LENGTH) throw Error('ファイルが大きすぎます（最大800万文字）。');
     if (format === 'json') {
       const data = JSON.parse(source);
       if (data?.schemaVersion !== 1 || typeof data.title !== 'string') throw Error('totonou JSON v1ではありません。');
@@ -932,7 +935,7 @@ const Tree = (() => {
         }
       }
       if (data.markdownSource !== undefined) {
-        if (typeof data.markdownSource !== 'string' || data.markdownSource.length > 8_000_000) throw Error('Markdown原文が正しくありません。');
+        if (typeof data.markdownSource !== 'string' || data.markdownSource.length > MAX_SOURCE_LENGTH) throw Error('Markdown原文が正しくありません。');
         const rawLevels = new Map();
         const parsed = parseText(data.markdownSource, true, rawLevels);
         if (rootsKey(parsed) !== rootsKey(result.roots)) throw Error('Markdown原文と階層が一致しません。');
@@ -1627,6 +1630,6 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH};
+  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH, MAX_LABEL};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }

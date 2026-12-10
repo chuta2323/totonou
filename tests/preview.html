@@ -32,8 +32,13 @@ function run() {
   Preview.render(target, '- ***both***\n- ~~strike~~');
   check(target.querySelector('strong > em')?.textContent === 'both', 'bold italic');
   check(target.querySelector('del')?.textContent === 'strike', 'strikethrough');
-  Preview.render(target, 'x'.repeat(1201));
-  check(target.textContent.includes('表示上限'), 'line limit');
+  const longLabel = 'x'.repeat(Tree.MAX_LABEL);
+  const longModel = {title:'Long',roots:[Tree.node(longLabel)]};
+  longModel.roots[0].note = '注釈';
+  check(Preview.render(target,Tree.toMarkdown(longModel)) && target.querySelector('li')?.textContent.startsWith(longLabel),'Maximum node length including footnote');
+  check(Preview.render(target,'- '+longLabel.slice(0,1000)+'  \n  '+longLabel.slice(1001)) && target.querySelector('li br'),'Maximum multiline node length');
+  Preview.render(target,'- '+longLabel+'x');
+  check(target.textContent.includes('表示上限'), 'node limit');
   Preview.render(target, Array(3001).fill('- item').join('\n'));
   check(target.textContent.includes('表示上限'), 'line count limit');
   Preview.render(target, '# Title\n'+Array(3000).fill('- item').join('\n'));
