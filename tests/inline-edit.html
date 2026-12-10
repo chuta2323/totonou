@@ -362,6 +362,11 @@ document.getElementById('app').addEventListener('load', async () => {
     check(!viewport.classList.contains('viewport-dragging'), 'Pan cancel clears state');
     pointer(viewport,'pointerdown'); pointer(viewport,'pointerup'); viewport.click();
     check(!d.querySelector('.map-node.selected') && d.getElementById('nodeMenuTrigger').hidden, 'Ordinary click clears selection');
+    const originalMapView=w.eval('captureMapViewport()');
+    d.getElementById('tab-markdown').click();
+    d.getElementById('tab-map').click();
+    const returnedMapView=w.eval('captureMapViewport()');
+    check(returnedMapView.zoom===originalMapView.zoom && Math.abs(returnedMapView.left-originalMapView.left)<=1 && Math.abs(returnedMapView.top-originalMapView.top)<=1,'Switching formats preserves map viewport');
     const zoomBefore=w.eval('zoom'), pinchKey=w.eval('Tree.toJson(doc)');
     const touch = (type,touches) => {
       const event=new w.Event(type,{bubbles:true,cancelable:true});
@@ -661,6 +666,11 @@ document.getElementById('app').addEventListener('load', async () => {
     check(recoveryStatus.hidden && mapGeometry()===stableGeometry,'Saved recovery clears warning without moving map');
     w.notify('通知の表示位置を確認するための長い通知メッセージ'.repeat(3));
     check(!d.getElementById('message').hidden && mapGeometry()===stableGeometry,'Long notice does not resize map');
+    w.notify('');
+    w.notify('一時通知');
+    check(w.eval('noticeTimer!==null'),'Temporary notice schedules dismissal');
+    w.notify('警告',true);
+    check(w.eval('noticeTimer===null') && !d.getElementById('message').hidden,'Warning cancels dismissal');
     w.notify('');
     const updateButton = d.getElementById('updateApp'), wasUpdateHidden = updateButton.hidden;
     updateButton.hidden=false;
@@ -1051,6 +1061,7 @@ document.getElementById('app').addEventListener('load', async () => {
       w.eval('zoom=.7;applyZoom()');
       check(!d.getElementById('mapWorld').classList.contains('overview'),'Overview restores at 70%');
       check(w.eval('nearestScrollDelta(10,20,0,30)')===0 && w.eval('nearestScrollDelta(-5,10,0,30)')===-5 && w.eval('nearestScrollDelta(25,40,0,30)')===10,'Minimal tracking deltas');
+      check(w.eval('TOUCH_DRAG_THRESHOLD>DRAG_THRESHOLD'),'Touch drag requires larger intentional motion');
       check(w.eval('dragEdgeVelocity(5,0,300)')<0 && w.eval('dragEdgeVelocity(150,0,300)')===0 && w.eval('dragEdgeVelocity(295,0,300)')>0,'Edge scrolling directions');
       check(w.eval("dragDropPosition(28,0,100,'before')")==='before' && w.eval("dragDropPosition(28,0,100,'child')")==='child','Drop boundary hysteresis');
     }

@@ -269,6 +269,16 @@ function run() {
       if (expanded.nodes[1].h!==160 || expanded.nodes[2].y<expanded.nodes[1].y+160 || Tree.toJson(draft)!==original) throw Error('Draft geometry reflow without mutation');
       tests+=5;
     }
+    {
+      const longText='長'.repeat(1000)+'\n'+'文'.repeat(999);
+      const model={title:'長文',roots:[Tree.node(longText)]};
+      const json=Tree.toJson(model);
+      if (Tree.parse(json,'json').roots[0].text!==longText || Tree.parse(Tree.toMarkdown(model),'markdown').roots[0].text!==longText) throw Error('Long node roundtrip');
+      let rejected=false;
+      try { Tree.normalize([Tree.node('長'.repeat(2001))],false); } catch { rejected=true; }
+      if (!rejected) throw Error('Long node limit');
+      tests+=3;
+    }
     return {modelChecks:tests+5};
   
 }

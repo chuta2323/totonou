@@ -29,6 +29,9 @@ const DOUBLE_TAP_DISTANCE = 24;
 let lastTap = null;
 let view = 'map';
 let zoom = 1;
+let mapViewState = null;
+const NOTICE_DURATION_MS = 3000;
+let noticeTimer = null;
 let past = [], future = [];
 let saved = Tree.toJson(doc);
 let contentKey = saved;
@@ -70,6 +73,7 @@ const WEB_BRANCH_CLIPBOARD_TYPE = 'web '+BRANCH_CLIPBOARD_TYPE;
 const NODE_WIDTH_STORAGE_KEY = 'totonou:node-width:'+new URL('./',location.href).pathname;
 const collapsedNodes = new Set();
 const DRAG_THRESHOLD = 6;
+const TOUCH_DRAG_THRESHOLD = 12;
 const DRAG_EDGE_ZONE = 48;
 const DRAG_SCROLL_SPEED = 720;
 const OVERVIEW_ZOOM = .7;
@@ -113,7 +117,14 @@ function pending() {
  * @param [in] message メッセージ
  * @param [in] error エラーか */
 function notify(message, error = false) {
+  if (noticeTimer !== null) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+  }
   $('message').textContent = message; $('message').hidden = !message; $('message').classList.toggle('error', error);
+  if (message && !error && !linkSource) {
+    noticeTimer = setTimeout(()=>notify(''),NOTICE_DURATION_MS);
+  }
 }
 /** @brief ドキュメントとUIを同期する。
  * @param [in] redraw データ変更時に表示を再構築するか */
@@ -655,7 +666,7 @@ function ensureNodeVisible() {
  * @param [in] id 移動する項目 */
 function startNodeDrag(event, id) {
   if (view !== 'map' || editingNode || linkSource || pinch || !id || selected !== id || id === DOCUMENT_ROOT_ID || event.button !== 0 || event.isPrimary === false || nodeDrag || viewportDrag) return;
-  nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, active:false, target:null, position:null, element:null};
+  nodeDrag = {id, pointerId:event.pointerId, x:event.clientX, y:event.clientY, threshold:event.pointerType==='mouse' ? DRAG_THRESHOLD : TOUCH_DRAG_THRESHOLD, active:false, target:null, position:null, element:null};
 }
 /** @brief ドラッグの移動先を表示する。
  * @param [in] event ポインターイベント */
@@ -663,7 +674,7 @@ function updateNodeDrag(event) {
   const drag = nodeDrag;
   if (!drag || event.pointerId !== drag.pointerId) return;
   if (!drag.active) {
-    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_THRESHOLD) return;
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < drag.threshold) return;
     if (!flush()) {
       nodeDrag = null;
       return;
@@ -690,7 +701,13 @@ function updateNodeDrag(event) {
   }
   event.preventDefault();
   drag.clientX = event.clientX; drag.clientY = event.clientY;
-  updateDragFeedback(drag);
+  // 最初の表示は即時、連続移動の再判定は描画フレームに集約する。
+  if (!drag.hasFeedback) {
+    drag.hasFeedback = true;
+    updateDragFeedback(drag);
+  } else {
+    drag.feedbackDirty = true;
+  }
 }
 /** @brief ドラッグ位置の表示と移動先判定を更新する。
  * @param [in,out] drag ドラッグ状態 */
@@ -777,8 +794,12 @@ function scrollNodeDrag(time) {
     viewport.scrollLeft += dragEdgeVelocity(drag.clientX,bounds.left,bounds.right)*elapsed;
     viewport.scrollTop += dragEdgeVelocity(drag.clientY,bounds.top,bounds.bottom)*elapsed;
     if (viewport.scrollLeft!==beforeX || viewport.scrollTop!==beforeY) {
-      updateDragFeedback(drag);
+      drag.feedbackDirty = true;
     }
+  }
+  if (drag.feedbackDirty) {
+    drag.feedbackDirty = false;
+    updateDragFeedback(drag);
   }
   drag.frame = requestAnimationFrame(scrollNodeDrag);
 }
@@ -788,6 +809,9 @@ function scrollNodeDrag(time) {
 function finishNodeDrag(event, cancelled = false) {
   const drag = nodeDrag;
   if (!drag || event.pointerId !== drag.pointerId) return;
+  if (drag.active && !cancelled && drag.feedbackDirty) {
+    updateDragFeedback(drag);
+  }
   nodeDrag = null;
   if (!drag.active) return;
   cancelAnimationFrame(drag.frame);
@@ -881,8 +905,15 @@ document.addEventListener('click', event => {
 function applyZoom() {
   if (!layout) return;
   $('mapSizer').style.width = `${layout.width * zoom}px`; $('mapSizer').style.height = `${layout.height * zoom}px`;
-  $('mapWorld').style.transform = `scale(${zoom})`; $('zoomValue').textContent = `${Math.round(zoom * 100)}%`;
+  $('mapWorld').style.transform = `scale(${zoom})`;
+  const label = `${Math.round(zoom * 100)}%`;
+  if ($('zoomValue').textContent !== label) {
+    $('zoomValue').textContent = label;
+  }
   $('mapWorld').classList.toggle('overview',zoom<OVERVIEW_ZOOM);
+  if (view==='map') {
+    scheduleRecovery();
+  }
 }
 /** @brief 指定したマップ座標を画面上の位置に維持して拡大縮小する。
  * @param [in] value 新しい倍率
@@ -946,15 +977,18 @@ function stepZoom(factor) {
     ensureNodeVisible();
   }
 }
+const nodeWidthCache = new Map();
+let nodeMeasureContext = null;
+document.fonts?.addEventListener('loadingdone',()=>nodeWidthCache.clear());
 /** @brief ブラウザと同じフォントで文字幅を計測する関数を生成する。
  * @return 文字幅の計測関数 */
 function createNodeMeasurer() {
-  const context = document.createElement('canvas').getContext('2d');
+  nodeMeasureContext ??= document.createElement('canvas').getContext('2d');
+  const context = nodeMeasureContext;
   if (!context) return Tree.estimateRunWidth;
   const style = getComputedStyle(document.documentElement);
   const font = style.fontFamily;
   const mono = style.getPropertyValue('--font-mono').trim();
-  const cache = new Map();
   return (run,root) => {
     if (run.kind === 'task') return 26;
     const weight = root || run.kind === 'bold' || run.kind === 'boldItalic' ? 700 : 400;
@@ -963,11 +997,14 @@ function createNodeMeasurer() {
     const key = (italic ? 'italic ' : '')+weight+' 14px '+family;
     const text = run.text.replace(/\t/g,'        ');
     const cacheKey = key+'\n'+text;
-    if (cache.has(cacheKey)) return cache.get(cacheKey);
+    if (nodeWidthCache.has(cacheKey)) return nodeWidthCache.get(cacheKey);
     context.font = key;
     const width = context.measureText(text).width;
-    if (cache.size < 12000) {
-      cache.set(cacheKey,width);
+    if (text.length <= 256) {
+      if (nodeWidthCache.size >= 12000) {
+        nodeWidthCache.clear();
+      }
+      nodeWidthCache.set(cacheKey,width);
     }
     return width;
   };
@@ -1401,9 +1438,34 @@ function handleBranchPaste(event) {
 }
 document.addEventListener('copy',handleBranchCopy);
 document.addEventListener('paste',handleBranchPaste);
+/** @brief 現在のマップ表示位置を記録する。
+ * @return 倍率とスクロール位置 */
+function captureMapViewport() {
+  const viewport = $('viewport');
+  return {zoom,left:Math.max(0,viewport.scrollLeft),top:Math.max(0,viewport.scrollTop)};
+}
+/** @brief 保存位置を復元する。範囲外の座標はブラウザがスクロール可能範囲に収める。 */
+function restoreMapViewport() {
+  if (!mapViewState) {
+    centerMap();
+    return;
+  }
+  zoom = mapViewState.zoom;
+  applyZoom();
+  $('viewport').scrollTo(mapViewState.left,mapViewState.top);
+}
 /** @brief 形式を切り替える。
  * @param [in] next 次の表示形式 */
-function switchView(next) { if (next === view || !flush()) return; view = next; selected = null; editingNode = false; notify(''); render(); if (view === 'map') centerMap(); }
+function switchView(next) {
+  if (next === view || !flush()) return;
+  if (view === 'map') {
+    mapViewState = captureMapViewport();
+  }
+  view = next; selected = null; editingNode = false; notify(''); render();
+  if (view === 'map') {
+    restoreMapViewport();
+  }
+}
 /** @brief 子または上下の兄弟の項目を追加する。
  * @param [in] sibling 兄弟として追加するか
  * @param [in] above 選択項目の上に追加するか */
@@ -1965,7 +2027,7 @@ $('mdDown').onclick = () => applyMarkdownCommand('down');
 window.addEventListener('resize', scheduleMarkdownHeight);
 $('applyMarkdown').onclick = () => { if (flush()) { notify('階層に反映しました。'); } };
 $('copyMarkdown').onclick = () => { if (flush()) copy(Tree.toMarkdown(doc)); };
-$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; collapsedNodes.clear(); focusRoot = null; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
+$('newDoc').onclick = () => { if (pendingAddition && editingLabel && emptyNodeInput(editingLabel.textContent)) { discardAddition(); } if (dirty() && !confirm('未エクスポートの変更があります。新規作成しますか？')) return; if (pendingAddition) { discardAddition(); } remember(); doc = {title:'無題', roots:[]}; collapsedNodes.clear(); mapViewState = null; focusRoot = null; selected = null; editingNode = false; saved = Tree.toJson(doc); notify(''); render(); if (view === 'map') centerMap(); };
 $('importBtn').onclick = () => { if (!flush()) return; importRequest++; $('importText').value = ''; $('fileInput').value = ''; $('importError').textContent = ''; $('importFormat').value = 'auto'; $('doImport').disabled = false; importName = ''; $('importDialog').showModal(); };
 $('importText').oninput = () => { importRequest++; importName = ''; $('importError').textContent = ''; $('doImport').disabled = false; };
 $('fileInput').onchange = async () => {
@@ -1990,7 +2052,7 @@ $('fileInput').onchange = async () => {
   }
 };
 $('importDialog').addEventListener('close', () => { importRequest++; $('doImport').disabled = false; });
-$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots, crossLinks: imported.crossLinks ?? []}; collapsedNodes.clear(); focusRoot = null; if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
+$('doImport').onclick = () => { try { if ($('importError').textContent && !$('importText').value) return; const imported = Tree.parse($('importText').value, $('importFormat').value, importName); const warning = [imported.warning, dirty() ? '未エクスポートの変更を置き換えます。' : ''].filter(Boolean).join('\n'); if (warning && !confirm(warning + '\n続けますか？')) return; remember(); doc = {title: imported.title, roots: imported.roots, crossLinks: imported.crossLinks ?? []}; collapsedNodes.clear(); mapViewState = null; focusRoot = null; if (imported.note) { doc.note = imported.note; } if (imported.markdownSource !== undefined) { doc.markdownSource = imported.markdownSource; } selected = null; editingNode = false; saved = Tree.toJson(doc); $('importDialog').close(); render(); if (view === 'map') centerMap(); notify('読み込みました。'); } catch (err) { $('importError').textContent = err.message; } };
 $('exportBtn').onclick = () => {
   if (exportBusy || !flush()) return;
   const select = $('exportFormat');
@@ -2944,7 +3006,7 @@ function cancelLongPress() {
   clearTimeout(longPress.timer); longPress = null;
 }
 document.addEventListener('pointermove',event => {
-  if (longPress && event.pointerId === longPress.pointerId && Math.hypot(event.clientX-longPress.x,event.clientY-longPress.y) >= DRAG_THRESHOLD) { cancelLongPress(); }
+  if (longPress && event.pointerId === longPress.pointerId && Math.hypot(event.clientX-longPress.x,event.clientY-longPress.y) >= TOUCH_DRAG_THRESHOLD) { cancelLongPress(); }
 },true);
 document.addEventListener('pointerup',cancelLongPress);
 document.addEventListener('pointercancel',cancelLongPress);
@@ -3355,6 +3417,11 @@ function captureRecovery() {
   const modelSelection = unfinished ? pendingAddition.selected : selected;
   const currentKey = unfinished ? Tree.toJson(model) : contentKey;
   const state = {version:1,document:JSON.parse(currentKey),view,path:Recovery.pathFor(model.roots,modelSelection),title:$('docTitle').value,exported:currentKey===saved};
+  const mapViewport = view === 'map' ? captureMapViewport() : mapViewState;
+  if (mapViewport) {
+    state.mapViewport = mapViewport;
+  }
+  state.folded = Array.from(collapsedNodes,id=>Recovery.pathFor(model.roots,id)).filter(path=>Array.isArray(path));
   if (editingLabel && !unfinished && (pendingAddition || editingLabel.textContent !== (editingTask?.body ?? selectedText))) {
     state.node = editingLabel.textContent;
     if (pendingAddition) {
@@ -3418,16 +3485,24 @@ function persistRecovery() {
 function applyRecovery(restored) {
   const {state} = restored;
   doc = restored.doc; selected = restored.selected; view = state.view;
+  mapViewState = restored.mapViewport;
+  collapsedNodes.clear();
+  for (const id of restored.folded) {
+    collapsedNodes.add(id);
+  }
   contentKey = Tree.toJson(doc); saved = state.exported ? contentKey : '';
   past = []; future = []; pendingAddition = restored.previous; editingNode = state.node !== undefined;
   render();
   if (view === 'map') {
-    centerMap();
     if (editingLabel && state.node !== undefined) {
       editingLabel.textContent = state.node;
       ensureEditorTrailingLine(editingLabel);
+      resizeNodeEditor();
     }
-    selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
+    restoreMapViewport();
+    if (!mapViewState) {
+      selectedElement?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
   } else {
     const editor = $('markdownText');
     if (state.markdown !== undefined) {
@@ -3509,6 +3584,11 @@ document.addEventListener('visibilitychange',()=>{
   }
 });
 window.addEventListener('pagehide',persistRecovery);
+$('viewport').addEventListener('scroll',()=>{
+  if (view==='map') {
+    scheduleRecovery();
+  }
+},{passive:true});
 for (const id of ['noteDialog','tableDialog','blockDialog']) {
   $(id).addEventListener('input',scheduleRecovery);
   $(id).addEventListener('close',scheduleRecovery);

@@ -58,7 +58,24 @@ const Recovery = (() => {
         throw Error('復元画面が不正です。');
       }
     }
-    return {state,doc,selected,previous};
+    // 表示用の付加情報が壊れていても文書と未確定入力の復元を妨げない。
+    const viewport = state.mapViewport;
+    const mapViewport = viewport && Number.isFinite(viewport.zoom) && viewport.zoom>=.05 && viewport.zoom<=2 && ['left','top'].every(key=>Number.isFinite(viewport[key]) && viewport[key]>=0 && viewport[key]<=100_000_000)
+      ? {zoom:viewport.zoom,left:viewport.left,top:viewport.top} : null;
+    const folded = new Set();
+    if (Array.isArray(state.folded) && state.folded.length<=Tree.MAX_NODES+1) {
+      for (const path of state.folded) {
+        try {
+          const id = idFor(doc.roots,path);
+          if (id===Tree.DOCUMENT_ROOT_ID ? doc.roots.length : Tree.find(doc.roots,id)?.item.children.length) {
+            folded.add(id);
+          }
+        } catch {
+          // 文書に存在しない折りたたみ位置だけを無視する。
+        }
+      }
+    }
+    return {state,doc,selected,previous,mapViewport,folded};
   }
   /** @brief 他タブの変更を検出し、確認済みの記録だけを置き換える。
    * @param [in] storage Web Storage互換の保存先

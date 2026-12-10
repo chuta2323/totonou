@@ -4,7 +4,7 @@ const Tree = (() => {
   const MAX_NODES = 3000;
   const DOCUMENT_ROOT_ID = 'document-title';
   const MAX_DEPTH = 80;
-  const MAX_LABEL = 300;
+  const MAX_LABEL = 2000;
   const MAX_IMAGE_LENGTH = 240_000;
   const MAX_IMAGE_TOTAL = 1_500_000;
   const MAX_IMAGES = 20;
@@ -299,7 +299,7 @@ const Tree = (() => {
         imageTotal += image.src.length;
         if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
       }
-      if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text) || item.text.split('\n').some(line=>!line.trim()) || (item.format === 'heading' && item.text.includes('\n')))) throw Error('項目は1〜300文字、空行なしで入力してください。見出しは1行のみです。');
+      if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text) || item.text.split('\n').some(line=>!line.trim()) || (item.format === 'heading' && item.text.includes('\n')))) throw Error('項目は1〜'+MAX_LABEL+'文字、空行なしで入力してください。見出しは1行のみです。');
       const text = !table && !block && !image && item.text.includes('\n') ? item.text.split('\n').map(line=>line.trim()).join('\n') : item.text;
       if (item.format !== undefined && !['heading', 'list', 'ordered'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (item.number !== undefined && (!Number.isSafeInteger(item.number) || item.number < 0 || item.number > 999999999 || item.format !== 'ordered')) throw Error('番号付きリストの番号が不正です。');

@@ -21,6 +21,12 @@ try {
   const restored=Recovery.decode(raw);
   check(Tree.find(restored.doc.roots,restored.selected).item.note==='注釈','Restored node and note');
   check(restored.state.node==='未確定','Uncommitted node draft');
+  check(restored.mapViewport===null && restored.folded.size===0,'Legacy recovery remains compatible');
+  const visual=Recovery.decode(JSON.stringify({...state,mapViewport:{zoom:1.25,left:120,top:240},folded:[[0],[99],[],[0,0]]}));
+  check(visual.mapViewport.zoom===1.25 && visual.mapViewport.top===240,'Map viewport restored');
+  check(visual.folded.has(visual.doc.roots[0].id) && visual.folded.has(Tree.DOCUMENT_ROOT_ID) && visual.folded.size===2,'Folded paths resolve regenerated IDs and ignore stale paths');
+  const invalidVisual=Recovery.decode(JSON.stringify({...state,mapViewport:{zoom:999,left:-1,top:0},folded:'bad'}));
+  check(invalidVisual.mapViewport===null && invalidVisual.folded.size===0 && invalidVisual.state.node==='未確定','Invalid visual metadata does not lose draft');
   check(Recovery.idFor(restored.doc.roots,[])===Tree.DOCUMENT_ROOT_ID,'Center path');
   const draft={...state,view:'markdown',path:null,markdown:'- 未完成 [',refs:[],cursor:[1,3]}; delete draft.node;
   check(Recovery.decode(JSON.stringify(draft)).state.markdown===draft.markdown,'Invalid Markdown draft retained');
