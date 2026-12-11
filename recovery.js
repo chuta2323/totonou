@@ -2,20 +2,50 @@
 'use strict';
 const Recovery = (() => {
   const MAX_RECORD_LENGTH = 8_000_000;
-  /** @brief 保存した位置から再生成されたIDを取得する。
+  /** @brief 保存した位置から再生成された項目を取得する。
    * @param [in] roots 本文の項目配列
    * @param [in] path 項目の位置
-   * @return ノードIDまたはnull */
-  function idFor(roots,path) {
+   * @return 項目またはnull */
+  function itemFor(roots,path) {
     if (path === null) return null;
     if (!Array.isArray(path) || path.length > Tree.MAX_DEPTH) throw Error('復元位置が不正です。');
-    if (!path.length) return Tree.DOCUMENT_ROOT_ID;
+    if (!path.length) return {id:Tree.DOCUMENT_ROOT_ID,children:roots};
     let item;
     for (const index of path) {
       if (!Number.isSafeInteger(index) || index < 0 || index >= roots.length) throw Error('復元位置が見つかりません。');
       item = roots[index]; roots = item.children;
     }
-    return item.id;
+    return item;
+  }
+  /** @brief 保存した位置から再生成されたIDを取得する。
+   * @param [in] roots 本文の項目配列
+   * @param [in] path 項目の位置
+   * @return ノードIDまたはnull */
+  function idFor(roots,path) {
+    return itemFor(roots,path)?.id ?? null;
+  }
+  /** @brief 折りたたんだ項目の位置を文書順に収集する。
+   * @param [in] roots 本文の項目配列
+   * @param [in] folded 折りたたんだ項目IDの集合
+   * @return 保存する位置の配列 */
+  function foldedPaths(roots,folded) {
+    if (!folded.size) return [];
+    const paths = folded.has(Tree.DOCUMENT_ROOT_ID) ? [[]] : [];
+    const path = [];
+    /** @brief 現在の枝をたどり、一致した位置だけをコピーする。
+     * @param [in] items 子項目の配列 */
+    function visit(items) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item.children.length) continue;
+        path.push(i);
+        if (folded.has(item.id)) paths.push(path.slice());
+        visit(item.children);
+        path.pop();
+      }
+    }
+    visit(roots);
+    return paths;
   }
   /** @brief 保存データを検証して読み込む。
    * @param [in] raw 保存文字列
@@ -66,9 +96,9 @@ const Recovery = (() => {
     if (Array.isArray(state.folded) && state.folded.length<=Tree.MAX_NODES+1) {
       for (const path of state.folded) {
         try {
-          const id = idFor(doc.roots,path);
-          if (id===Tree.DOCUMENT_ROOT_ID ? doc.roots.length : Tree.find(doc.roots,id)?.item.children.length) {
-            folded.add(id);
+          const item = itemFor(doc.roots,path);
+          if (item?.children.length) {
+            folded.add(item.id);
           }
         } catch {
           // 文書に存在しない折りたたみ位置だけを無視する。
@@ -120,5 +150,5 @@ const Recovery = (() => {
       }
     };
   }
-  return {pathFor:Tree.pathFor,idFor,decode,open};
+  return {pathFor:Tree.pathFor,idFor,foldedPaths,decode,open};
 })();

@@ -3421,7 +3421,7 @@ function captureRecovery() {
   if (mapViewport) {
     state.mapViewport = mapViewport;
   }
-  state.folded = Array.from(collapsedNodes,id=>Recovery.pathFor(model.roots,id)).filter(path=>Array.isArray(path));
+  state.folded = Recovery.foldedPaths(model.roots,collapsedNodes);
   if (editingLabel && !unfinished && (pendingAddition || editingLabel.textContent !== (editingTask?.body ?? selectedText))) {
     state.node = editingLabel.textContent;
     if (pendingAddition) {

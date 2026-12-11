@@ -14,6 +14,9 @@ function check(condition,message) {
 try {
   const doc=Tree.parse('# 文書\n- 親\n  - 子[^n]\n\n[^n]: 注釈\n','markdown');
   const child=doc.roots[0].children[0];
+  const folded = new Set([child.id,999,doc.roots[0].id,Tree.DOCUMENT_ROOT_ID]);
+  check(JSON.stringify(Recovery.foldedPaths(doc.roots,folded))==='[[],[0]]','Center and branch saved, stale IDs and leaves skipped');
+  check(Recovery.foldedPaths(doc.roots,new Set()).length===0,'No folded branches');
   const path=Recovery.pathFor(doc.roots,child.id);
   check(JSON.stringify(path)==='[0,0]','Node path');
   const state={version:1,document:JSON.parse(Tree.toJson(doc)),view:'map',path,title:'文書',exported:false,node:'未確定'};
