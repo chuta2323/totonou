@@ -1,0 +1,31 @@
+name: Publish v6.0.0
+on:
+  push:
+    branches: [localwork/release-v6.0.0]
+    paths: [.github/workflows/publish-v6.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fccc42a19a2d6f12fa273b83bc64913a8bb261b7
+          persist-credentials: false
+      - name: Verify and package the deployed version
+        run: |
+          set -eu
+          test "$(cat VERSION)" = "6.0.0"
+          for file in *.js; do node --check "$file"; done
+          for file in VERSION index.html sw.js manifest.webmanifest; do
+            curl --retry 12 --retry-all-errors --fail --silent --show-error "https://chuta2323.github.io/totonou/$file?release=fccc42a19a2d6f12fa273b83bc64913a8bb261b7" -o "$RUNNER_TEMP/live"
+            cmp "$file" "$RUNNER_TEMP/live"
+          done
+          git archive -o "$RUNNER_TEMP/totonou-v6.0.0.zip" HEAD -- VERSION LICENSE README.md index.html '*.js' manifest.webmanifest icons
+          unzip -t "$RUNNER_TEMP/totonou-v6.0.0.zip"
+      - name: Publish release with deployment ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v6.0.0 "$RUNNER_TEMP/totonou-v6.0.0.zip" --target fccc42a19a2d6f12fa273b83bc64913a8bb261b7 --title 'totonou. v6.0.0' --latest --notes '編集内容の自動復元と長時間編集の動作を確認した保守版です。Chromiumで2時間・62,307サイクルを完走し、iPhone実機での確認も完了しました。自分のWebサーバーで使う場合は、配布用ZIPを解凍し、フォルダー構成を保って公開ディレクトリに配置してください。'
