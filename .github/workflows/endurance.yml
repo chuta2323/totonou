@@ -1,6 +1,7 @@
 name: Editing endurance
 on:
   push:
+    paths-ignore: ["docs/**"]
     branches: [localwork/v5.0.8-endurance]
 permissions:
   contents: read
