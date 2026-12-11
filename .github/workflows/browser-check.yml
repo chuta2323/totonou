@@ -1,0 +1,45 @@
+name: v5.0.7 browser verification
+on:
+  push:
+    branches: [localwork/v5.0.7-browser-check]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install temporary browser runner
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Run regression pages
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+          cd "$RUNNER_TEMP"
+          node <<'JS'
+          const fs = require('node:fs');
+          (async () => {
+            const browser = await require('playwright')[process.env.ENGINE].launch();
+            try {
+              const page = await browser.newPage({viewport:{width:1440,height:1000}});
+              for (const name of fs.readdirSync(process.env.GITHUB_WORKSPACE+'/tests').filter(n=>n.endsWith('.html'))) {
+                await page.goto('http://127.0.0.1:8765/tests/'+name);
+                await page.waitForFunction(()=>/PASS|FAIL/.test(document.querySelector('#result')?.textContent),null,{timeout:90000});
+                const status = await page.locator('#result').innerText();
+                console.log(name, status);
+                if (!status.startsWith('PASS')) process.exitCode=1;
+              }
+            } finally {await browser.close();}
+          })().catch(error=>{console.error(error);process.exitCode=1;});
+          JS
