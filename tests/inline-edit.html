@@ -575,7 +575,9 @@ document.getElementById('app').addEventListener('load', async () => {
     const boldButton=formatPanel.querySelector('[data-inline-format=bold]');
     w.eval('syncInlinePanel()');
     check(!formatPanel.hidden,'Selection shows inline panel');
-    check(w.getComputedStyle(blankEditor()).userSelect==='text','Editable node permits native text selection');
+    const editorStyle=w.getComputedStyle(blankEditor());
+    const userSelect=editorStyle.getPropertyValue('user-select') || editorStyle.getPropertyValue('-webkit-user-select');
+    check(userSelect==='text','Editable node permits native text selection');
     boldButton.click();
     check(blankEditor().textContent==='**文字列**' && boldButton.getAttribute('aria-pressed')==='true','Mindmap bold');
     boldButton.click();
@@ -737,22 +739,34 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('noteDialog').close();
     const layoutControl = d.getElementById('alignedLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
     const layoutWidthBefore = frame.style.width;
-    frame.style.width='1200px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    /** @brief iframeの幅と操作パネルに表示切替が反映されるまで待つ。
+     * @param [in] width iframeのCSS幅 */
+    async function setFrameWidth(width) {
+      await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>{
+          w.removeEventListener('resize',resized);
+          reject(Error('Viewport resize timed out: '+width));
+        },3000);
+        function resized() {
+          clearTimeout(timeout);
+          w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve));
+        }
+        w.addEventListener('resize',resized,{once:true});
+        frame.style.width=width;
+      });
+    }
+    await setFrameWidth('1200px');
     check(!w.eval('COMPACT_VIEW.matches') && !layoutControl.disabled && !layoutControl.hidden && layoutControl.querySelector('svg') && layoutControl.title==='等間隔表示','Aligned layout icon availability');
     check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact spacing is the default');
     layoutControl.click();
     check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w>=76)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Aligned layout toggle');
-    frame.style.width='390px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth('390px');
     check(w.eval('alignedLayout && !effectiveAlignedLayout()') && layoutControl.hidden && layoutControl.disabled && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact viewport forces standard without modifying desktop preference');
-    frame.style.width='1200px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth('1200px');
     check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true','Desktop preference restored');
     layoutControl.click();
     check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('Tree.toJson(doc)')===beforeMinimal,'Standard layout restored');
-    frame.style.width=layoutWidthBefore;
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth(layoutWidthBefore);
     check(w.eval("!readAlignedLayout({getItem:()=>null}) && !readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'true':null}) && readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'false':null}) && !readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'false':'false'}) && readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'true':'true'})"),'Default, legacy and current preference semantics');
     w.eval('copySelectedBranch()');
     findNode('別の枝').click(); d.getElementById('pasteInternalNode').click();
