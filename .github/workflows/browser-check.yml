@@ -24,6 +24,7 @@ jobs:
           node -e "console.log(require('playwright/package.json').version)"
       - name: Run regression pages
         env:
+          HOME: /root
           ENGINE: ${{ matrix.engine }}
         run: |
           python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &

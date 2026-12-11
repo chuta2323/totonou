@@ -575,7 +575,9 @@ document.getElementById('app').addEventListener('load', async () => {
     const boldButton=formatPanel.querySelector('[data-inline-format=bold]');
     w.eval('syncInlinePanel()');
     check(!formatPanel.hidden,'Selection shows inline panel');
-    check(w.getComputedStyle(blankEditor()).userSelect==='text','Editable node permits native text selection');
+    const editorStyle=w.getComputedStyle(blankEditor());
+    const userSelect=editorStyle.getPropertyValue('user-select') || editorStyle.getPropertyValue('-webkit-user-select');
+    check(userSelect==='text','Editable node permits native text selection');
     boldButton.click();
     check(blankEditor().textContent==='**文字列**' && boldButton.getAttribute('aria-pressed')==='true','Mindmap bold');
     boldButton.click();
