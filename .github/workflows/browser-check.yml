@@ -7,6 +7,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -20,7 +21,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           npm install --no-save playwright@1.56.1
-          npx playwright install --with-deps ${{ matrix.engine }}
+          node -e "console.log(require('playwright/package.json').version)"
       - name: Run regression pages
         env:
           ENGINE: ${{ matrix.engine }}
@@ -40,6 +41,10 @@ jobs:
                 console.log(name, status);
                 if (!status.startsWith('PASS')) process.exitCode=1;
               }
+              const response = await page.goto('https://chuta2323.github.io/totonou/',{waitUntil:'networkidle'});
+              await page.getByText('Ver.5.0.7',{exact:false}).first().waitFor();
+              if (!response.ok()) throw Error('Pages '+response.status());
+              console.log('Published v5.0.7', response.status(), await page.title());
             } finally {await browser.close();}
           })().catch(error=>{console.error(error);process.exitCode=1;});
           JS
