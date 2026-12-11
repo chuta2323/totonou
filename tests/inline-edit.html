@@ -742,12 +742,18 @@ document.getElementById('app').addEventListener('load', async () => {
     /** @brief iframeの幅と操作パネルに表示切替が反映されるまで待つ。
      * @param [in] width iframeのCSS幅 */
     async function setFrameWidth(width) {
-      frame.style.width=width;
-      const deadline=performance.now()+3000;
-      while (w.innerWidth!==frame.clientWidth || layoutControl.hidden!==w.eval('COMPACT_VIEW.matches')) {
-        if (performance.now()>=deadline) throw Error('Viewport change timed out: '+width);
-        await new Promise(resolve=>setTimeout(resolve,20));
-      }
+      await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>{
+          w.removeEventListener('resize',resized);
+          reject(Error('Viewport resize timed out: '+width));
+        },3000);
+        function resized() {
+          clearTimeout(timeout);
+          w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve));
+        }
+        w.addEventListener('resize',resized,{once:true});
+        frame.style.width=width;
+      });
     }
     await setFrameWidth('1200px');
     check(!w.eval('COMPACT_VIEW.matches') && !layoutControl.disabled && !layoutControl.hidden && layoutControl.querySelector('svg') && layoutControl.title==='等間隔表示','Aligned layout icon availability');
