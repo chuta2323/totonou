@@ -1,0 +1,56 @@
+name: Editing endurance
+on:
+  push:
+    branches: [localwork/v5.0.7-browser-check]
+permissions:
+  contents: read
+jobs:
+  endurance:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        revision: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'baseline' && '769fc3e53c45ff3b59535764a32153b785d876a4' || github.sha }}
+          persist-credentials: false
+      - working-directory: ${{ runner.temp }}
+        run: npm install --no-save playwright@1.56.1
+      - name: Edit and serialize for five minutes
+        env:
+          HOME: /root
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+          cd "$RUNNER_TEMP"
+          node <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch();
+            try {
+              const page=await browser.newPage({viewport:{width:1440,height:1000}});
+              await page.goto('http://127.0.0.1:8765/');
+              await page.evaluate(()=>{doc={title:'Soak',roots:Array.from({length:100},(_,i)=>Tree.node('item '+i))};render()});
+              const cdp=await page.context().newCDPSession(page);
+              const started=Date.now();let cycles=0;
+              for(let batch=0;batch<10;batch++){
+                while(Date.now()-started<(batch+1)*30000){
+                  await page.evaluate(i=>{
+                    selectNode(doc.roots[i%100].id);beginNodeEdit(false);
+                    editingLabel.textContent='entry '+i;editingLabel.dispatchEvent(new Event('input',{bubbles:true}));
+                    finishNodeEdit();history(true);history(false);
+                    zoomAt(.75+(i%10)*.05,200,200);$('viewport').scrollTop=(i%100)*10;
+                    if(!persistRecovery()||Recovery.decode(captureRecovery()).doc.roots.length!==100)throw Error('snapshot');
+                  },cycles++);
+                  await page.waitForTimeout(100);
+                }
+                await cdp.send('HeapProfiler.collectGarbage');
+                const {usedSize}=await cdp.send('Runtime.getHeapUsage');
+                const {documents,nodes,jsEventListeners}=await cdp.send('Memory.getDOMCounters');
+                console.log('SAMPLE '+JSON.stringify({elapsed:Date.now()-started,cycles,usedSize,documents,nodes,jsEventListeners}));
+              }
+            } finally {await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
