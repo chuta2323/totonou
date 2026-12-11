@@ -739,22 +739,28 @@ document.getElementById('app').addEventListener('load', async () => {
     d.getElementById('noteDialog').close();
     const layoutControl = d.getElementById('alignedLayout'), beforeMinimal = w.eval('Tree.toJson(doc)');
     const layoutWidthBefore = frame.style.width;
-    frame.style.width='1200px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    /** @brief iframeの幅と操作パネルに表示切替が反映されるまで待つ。
+     * @param [in] width iframeのCSS幅 */
+    async function setFrameWidth(width) {
+      frame.style.width=width;
+      const deadline=performance.now()+3000;
+      while (w.innerWidth!==frame.clientWidth || layoutControl.hidden!==w.eval('COMPACT_VIEW.matches')) {
+        if (performance.now()>=deadline) throw Error('Viewport change timed out: '+width);
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+    }
+    await setFrameWidth('1200px');
     check(!w.eval('COMPACT_VIEW.matches') && !layoutControl.disabled && !layoutControl.hidden && layoutControl.querySelector('svg') && layoutControl.title==='等間隔表示','Aligned layout icon availability');
     check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact spacing is the default');
     layoutControl.click();
     check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w>=76)') && w.eval('Tree.toJson(doc)')===beforeMinimal,'Aligned layout toggle');
-    frame.style.width='390px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth('390px');
     check(w.eval('alignedLayout && !effectiveAlignedLayout()') && layoutControl.hidden && layoutControl.disabled && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('layout.edges.every(e=>e.to.x-e.from.x-e.from.w===40)'),'Compact viewport forces standard without modifying desktop preference');
-    frame.style.width='1200px';
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth('1200px');
     check(w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='true','Desktop preference restored');
     layoutControl.click();
     check(!w.eval('effectiveAlignedLayout()') && layoutControl.getAttribute('aria-pressed')==='false' && w.eval('Tree.toJson(doc)')===beforeMinimal,'Standard layout restored');
-    frame.style.width=layoutWidthBefore;
-    await new Promise(resolve=>w.setTimeout(resolve,120));
+    await setFrameWidth(layoutWidthBefore);
     check(w.eval("!readAlignedLayout({getItem:()=>null}) && !readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'true':null}) && readAlignedLayout({getItem:key=>key===LEGACY_MINIMAL_LAYOUT_STORAGE_KEY?'false':null}) && !readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'false':'false'}) && readAlignedLayout({getItem:key=>key===ALIGNED_LAYOUT_STORAGE_KEY?'true':'true'})"),'Default, legacy and current preference semantics');
     w.eval('copySelectedBranch()');
     findNode('別の枝').click(); d.getElementById('pasteInternalNode').click();

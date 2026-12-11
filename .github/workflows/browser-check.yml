@@ -35,7 +35,7 @@ jobs:
             const browser = await require('playwright')[process.env.ENGINE].launch();
             try {
               const page = await browser.newPage({viewport:{width:1440,height:1000}});
-              for (const name of fs.readdirSync(process.env.GITHUB_WORKSPACE+'/tests').filter(n=>n.endsWith('.html'))) {
+              for(let repeat=0;repeat<3;repeat++) for (const name of fs.readdirSync(process.env.GITHUB_WORKSPACE+'/tests').filter(n=>n.endsWith('.html'))) {
                 await page.goto('http://127.0.0.1:8765/tests/'+name);
                 await page.waitForFunction(()=>/PASS|FAIL/.test(document.querySelector('#result')?.textContent),null,{timeout:90000});
                 const status = await page.locator('#result').innerText();

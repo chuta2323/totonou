@@ -2,6 +2,7 @@ name: Editing endurance
 on:
   push:
     branches: [localwork/v5.0.7-browser-check]
+    paths: [app.js, recovery.js]
 permissions:
   contents: read
 jobs:
