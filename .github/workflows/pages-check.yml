@@ -1,0 +1,31 @@
+name: Verify published v5.0.8
+on:
+  push:
+    branches: [localwork/v5.0.8-pages-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare published app and cached resources
+        shell: python
+        run: |
+          import pathlib, re, time, urllib.request
+          base = 'https://chuta2323.github.io/totonou/'
+          def get(path):
+              with urllib.request.urlopen(base + path, timeout=12) as response:
+                  return response.read()
+          for attempt in range(20):
+              if get('VERSION?check=v5.0.8') == b'5.0.8\n':
+                  break
+              time.sleep(5)
+          assets = re.findall(r'^  "([^"]+)"', pathlib.Path('sw.js').read_text(), re.M)
+          for url in ['VERSION','sw.js','',*assets]:
+              local = pathlib.Path(url.partition('?')[0] or 'index.html').read_bytes()
+              assert get(url) == local, url
+              print('matched', url or '/')
