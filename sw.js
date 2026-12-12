@@ -3,7 +3,7 @@
 
 const CACHE_PREFIX = 'totonou:' + self.registration.scope + ':';
 const APP_VERSION = '6.0.0';
-const CACHE_NAME = CACHE_PREFIX + APP_VERSION + ':title-accent';
+const CACHE_NAME = CACHE_PREFIX + APP_VERSION + ':footer-cleanup';
 const APP_SHELL = [
   "index.html",
   "tree.js?v=6.0.0",
