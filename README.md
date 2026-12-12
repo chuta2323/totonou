@@ -1,8 +1,8 @@
-# totonou.
+# &gt; totonou.
 
-totonou.（トトノウ）は、一つの文書をマインドマップとMarkdownで編集できるWebアプリです。中心のテーマはMarkdownの見出し1になり、Mindmapで追加した枝は箇条書きになります。文章側で整理した内容もマップに反映されます。
+&gt; totonou.（トトノウ）は、一つの文書をマインドマップとMarkdownで編集できるWebアプリです。中心のテーマはMarkdownの見出し1になり、Mindmapで追加した枝は箇条書きになります。文章側で整理した内容もマップに反映されます。
 
-[totonou. を開く](https://chuta2323.github.io/totonou/)
+[&gt; totonou. を開く](https://chuta2323.github.io/totonou/)
 
 ## 使い方
 
