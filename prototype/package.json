@@ -1,0 +1,50 @@
+{
+  "name": "totonou-phase1",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test tests/domain.test.mts",
+    "test:browser": "playwright test --config tests/playwright.config.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.9",
+    "@types/react-dom": "19.2.3",
+    "@types/node": "24.10.9",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "@playwright/test": "1.56.1"
+  },
+  "displayName": "totonou. Phase 1",
+  "publisher": "chuta2323",
+  "main": "extension/extension.cjs",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "activationEvents": [
+    "onCustomEditor:totonou.phase1"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "totonou.phase1",
+        "displayName": "totonou. Phase 1",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.md"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+/** @file @brief Existing Tree API boundary used by the prototype. */
+import type {Document, Node, Position, Edge} from './document.ts';
+declare const Tree: {
+  DOCUMENT_ROOT_ID: string;
+  MAX_LABEL: number;
+  parse(source: string, format: string, filename?: string): Document;
+  toJson(doc: Document): string;
+  toMarkdown(doc: Document): string;
+  node(text: string, children?: Node[], format?: string): Node;
+  find(roots: Node[], id: string): {item: Node; siblings: Node[]; index: number} | null;
+  normalize(roots: Node[], copy?: boolean): Node[];
+  validateTitle(title: string): string;
+  validateHeadings(roots: Node[]): void;
+  pruneArrows(doc: Document): void;
+  isTextNode(item: Node): boolean;
+  imageInfo(text: string): {src: string; alt: string} | null;
+  layout(doc: Document): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};
+  edgePath(edge: Edge): string;
+  crossPath(edge: Edge): string;
+};
+export default Tree;

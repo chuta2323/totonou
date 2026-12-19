@@ -1,0 +1,26 @@
+name: Phase 1 prototype checks
+on:
+  push:
+    branches: [prototype/phase1-react-vscode]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: prototype
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+      - run: node --check extension/extension.cjs
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: du -sh dist; find dist -type f -printf '%s %p\n'
