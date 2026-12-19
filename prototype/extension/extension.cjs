@@ -3,6 +3,19 @@ const vscode = require('vscode');
 const fs = require('node:fs/promises');
 const crypto = require('node:crypto');
 
+/** @brief Apply exactly one workspace text edit at the expected version.
+ * @param [in] document VS Code TextDocument
+ * @param [in] version Expected version
+ * @param [in] text Replacement text */
+async function replaceDocument(document,version,text) {
+  if(document.version!==version||typeof text!=='string'||text.length>24_000_000)throw Error('文書が更新されたか、サイズが上限を超えています。再操作してください。');
+  if(text===document.getText())return;
+  const edit=new vscode.WorkspaceEdit();
+  const range=new vscode.Range(document.positionAt(0),document.positionAt(document.getText().length));
+  edit.replace(document.uri,range,text);
+  if(!await vscode.workspace.applyEdit(edit))throw Error('変更を反映できませんでした。');
+}
+
 /** @brief Register a shared webview editor.
  * @param [in] context Extension context */
 function activate(context) {
@@ -26,13 +39,7 @@ function activate(context) {
         try {
           if(message.type==='ready'){await publish();return;}
           if(message.type==='edit'){
-            if(document.version!==message.version||typeof message.text!=='string'||message.text.length>24_000_000)throw Error('文書が更新されたか、サイズが上限を超えています。再操作してください。');
-            if(message.text!==document.getText()){
-              const edit=new vscode.WorkspaceEdit();
-              const range=new vscode.Range(document.positionAt(0),document.positionAt(document.getText().length));
-              edit.replace(document.uri,range,message.text);
-              if(!await vscode.workspace.applyEdit(edit))throw Error('変更を反映できませんでした。');
-            }
+            await replaceDocument(document,message.version,message.text);
           } else if(message.type==='save'){
             if(!await document.save())throw Error('保存できませんでした。');
           } else if(message.type==='undo'||message.type==='redo'){
@@ -51,4 +58,4 @@ function activate(context) {
   };
   context.subscriptions.push(vscode.window.registerCustomEditorProvider('totonou.phase1',provider,{supportsMultipleEditorsPerDocument:true}));
 }
-module.exports={activate};
+module.exports={activate,replaceDocument};

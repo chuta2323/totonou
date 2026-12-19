@@ -10,7 +10,7 @@ Node.js 22以上。prototypeで `npm install`、`npm run dev`。
 VS Codeの拡張機能検証はビルド後、`code --extensionDevelopmentPath=<prototypeの絶対パス>`。
 別のウィンドウで既存JSONまたはMarkdownのコピーを開き、「エディターを再度開く」から totonou. Phase 1 を選択する。
 標準保存、Undo/Redo、外部テキスト編集、同一文書の複数表示、無効JSONを確認する。
-拡張機能の手動テストは未実施のまま合格としない。
+自動統合テストは Linux CI で `xvfb-run -a npm run test:vscode`。実際の TextDocument / WorkspaceEdit / 標準コマンドを検証する。Webview の実操作は手動確認も行う。
 
 ## コードの流れ
 

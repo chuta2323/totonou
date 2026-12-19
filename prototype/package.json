@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "node --experimental-strip-types --test tests/domain.test.mts",
-    "test:browser": "playwright test --config tests/playwright.config.mjs"
+    "test:browser": "playwright test --config tests/playwright.config.mjs",
+    "test:vscode": "node tests/vscode-run.mjs"
   },
   "dependencies": {
     "react": "19.2.3",
@@ -19,7 +20,8 @@
     "@types/node": "24.10.9",
     "typescript": "5.9.3",
     "vite": "7.3.1",
-    "@playwright/test": "1.56.1"
+    "@playwright/test": "1.56.1",
+    "@vscode/test-electron": "2.5.2"
   },
   "displayName": "totonou. Phase 1",
   "publisher": "chuta2323",

@@ -31,3 +31,25 @@ for(const path of ['roundtrip','recovery']){
     await expect(page.locator('#result')).toContainText('PASS',{timeout:45000});
   });
 }
+test('shared VS Code webview sends edits and renders authoritative responses',async({page})=>{
+  await page.addInitScript(()=>{
+    window.sent=[];
+    window.acquireVsCodeApi=()=>({postMessage(message){window.sent.push(message);
+      if(message.type==='ready')window.postMessage({type:'document',text:'# 文書\n- 項目\n',format:'markdown',version:1,dirty:false},'*');
+      if(message.type==='edit')window.postMessage({type:'document',text:message.text,format:'markdown',version:2,dirty:true},'*');
+    }});
+  });
+  await page.goto('/one/');
+  await page.getByRole('button',{name:'項目',exact:true}).click();
+  await page.getByRole('button',{name:'編集',exact:true}).click();
+  await page.getByRole('textbox',{name:'項目名'}).fill('変更');
+  await page.getByRole('button',{name:'確定'}).click();
+  await expect(page.getByRole('button',{name:'変更',exact:true})).toBeVisible();
+  const sent=await page.evaluate(()=>window.sent);
+  expect(sent.filter(message=>message.type==='edit')).toHaveLength(1);
+  expect(sent.find(message=>message.type==='edit').version).toBe(1);
+  expect(sent.find(message=>message.type==='edit').text).toContain('変更');
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.sent.some(message=>message.type==='save'))).toBe(true);
+  expect(await page.evaluate(()=>Object.keys(localStorage).length)).toBe(0);
+});

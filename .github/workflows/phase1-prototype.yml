@@ -23,4 +23,5 @@ jobs:
       - run: node --check extension/extension.cjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: xvfb-run -a npm run test:vscode
       - run: du -sh dist; find dist -type f -printf '%s %p\n'
