@@ -11,8 +11,9 @@ export function App({platform}:{platform:Platform}) {
   const [selected,setSelected]=useState(ROOT_ID);
   const [draft,setDraft]=useState<string|null>(null);
   const [error,setError]=useState('');
+  const [deleteTarget,setDeleteTarget]=useState<string|null>(null);
   const file=useRef<HTMLInputElement>(null);
-  useEffect(()=>{const stop=platform.subscribe(snapshot=>{setState(snapshot);setDraft(null);});platform.start();return stop;},[platform]);
+  useEffect(()=>{const stop=platform.subscribe(snapshot=>{setState(snapshot);setDraft(null);setDeleteTarget(null);});platform.start();return stop;},[platform]);
   if(!state)return <main>読み込み中…</main>;
   const doc=state.doc;
   const layout=Tree.layout(doc);
@@ -41,7 +42,7 @@ export function App({platform}:{platform:Platform}) {
         {layout.crossLinks.map((edge,index)=><path key={index} d={Tree.crossPath(edge)} className="arrow"/>)}
       </svg>
       {layout.nodes.map(node=><div key={node.id??ROOT_ID}>
-        <button className={'node'+(node.root?' root':'')+((node.id??ROOT_ID)===id?' selected':'')} style={{left:node.x,top:node.y,width:node.w,height:node.h}} onClick={()=>{setSelected(node.id??ROOT_ID);setDraft(null);}} onDoubleClick={()=>{setSelected(node.id??ROOT_ID);if(!state.busy&&(node.root||Tree.isTextNode(Tree.find(doc.roots,node.id!)!.item)))setDraft(node.text);}}>{node.image?<img src={node.image.src} alt={node.image.alt}/>:node.lines.join('\n')}</button>
+        <button className={'node'+(node.root?' root':'')+((node.id??ROOT_ID)===id?' selected':'')} style={{left:node.x,top:node.y,width:node.w,height:node.h}} onClick={()=>{setSelected(node.id??ROOT_ID);setDraft(null);setDeleteTarget(null);}} onDoubleClick={()=>{setSelected(node.id??ROOT_ID);if(!state.busy&&(node.root||Tree.isTextNode(Tree.find(doc.roots,node.id!)!.item)))setDraft(node.text);}}>{node.image?<img src={node.image.src} alt={node.image.alt}/>:node.lines.join('\n')}</button>
         {node.noteBox&&<small className="note" style={{left:node.noteBox.x,top:node.noteBox.y,width:node.noteBox.w,height:node.noteBox.h}}>{node.note}</small>}
       </div>)}
     </main>
@@ -49,8 +50,9 @@ export function App({platform}:{platform:Platform}) {
       {draft!==null?<form onSubmit={event=>{event.preventDefault();apply({kind:'rename',id,text:draft});}}><textarea aria-label="項目名" autoFocus value={draft} onChange={event=>setDraft(event.target.value)}/><button type="submit">確定</button><button type="button" onClick={()=>setDraft(null)}>取消</button></form>:<>
         <button disabled={!editable||state.busy} onClick={begin}>編集</button>
         <button disabled={!editable||state.busy} onClick={()=>apply({kind:'add',id})}>＋ 子項目</button>
-        <button disabled={target.root||state.busy} onClick={()=>{if(confirm('選択した項目、子項目、関連する矢印を削除しますか？'))apply({kind:'delete',id});}}>削除</button>
+        <button disabled={target.root||state.busy} onClick={()=>{setDeleteTarget(id);}}>削除</button>
       </>}
+      {deleteTarget!==null&&<><span>項目、子項目、関連する矢印を削除しますか？</span><button onClick={()=>{apply({kind:'delete',id:deleteTarget});setDeleteTarget(null);}}>削除を確定</button><button onClick={()=>setDeleteTarget(null)}>取消</button></>}
     </section>
     <footer role="status">{error||state.status} <span>{layout.nodes.length} 項目</span></footer>
   </div>;

@@ -83,3 +83,38 @@ test('JSON import/export, invalid input, theme changes and reference timing',asy
   await page.evaluate(()=>document.documentElement.style.setProperty('--surface','#ff0000'));
   await expect(page.getByRole('button',{name:'保存',exact:true})).toHaveCSS('background-color','rgb(255, 0, 0)');
 });
+
+test('updating one scope retains the old shell until clients close and leaves the other scope intact',async({page,context,request})=>{
+  await page.goto('/one/');
+  await page.evaluate(()=>navigator.serviceWorker.ready);
+  await page.reload();
+  const other=await context.newPage();
+  await other.goto('/two/');
+  await other.evaluate(()=>navigator.serviceWorker.ready);
+  await other.reload();
+  const before=await page.evaluate(()=>caches.keys());
+  const oldOne=before.find(key=>key.includes('/one/:'));
+  const oldTwo=before.find(key=>key.includes('/two/:'));
+  expect(oldOne).toBeTruthy();
+  expect(oldTwo).toBeTruthy();
+  await request.post('/__update');
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+  await expect.poll(()=>page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting))).toBe(true);
+  const during=await page.evaluate(()=>caches.keys());
+  expect(during).toContain(oldOne);
+  expect(during).toContain(oldTwo);
+  expect(during.some(key=>key.endsWith(':test-update'))).toBe(true);
+  await page.reload();
+  await expect(page).not.toHaveTitle(/ update$/);
+  await page.close();
+  await expect.poll(()=>other.evaluate(()=>caches.keys())).not.toContain(oldOne);
+  const finalKeys=await other.evaluate(()=>caches.keys());
+  expect(finalKeys).toContain(oldTwo);
+  expect(finalKeys.some(key=>key.endsWith(':test-update'))).toBe(true);
+  await context.setOffline(true);
+  const updated=await context.newPage();
+  await updated.goto('/one/');
+  await expect(updated).toHaveTitle(/ update$/);
+  await other.reload();
+  await expect(other).not.toHaveTitle(/ update$/);
+});
