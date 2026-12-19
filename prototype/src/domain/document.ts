@@ -27,7 +27,9 @@ export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */
 export type Format = 'json' | 'markdown';
 /** @brief A single logical edit. */
-export type Edit = {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string};
+export type Edit = {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
+  {kind: 'drop'; id: string; target: string; position: 'before' | 'after' | 'child'} |
+  {kind: 'arrow'; id: string; target: string};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 
 /** @brief Read using the existing parser.
@@ -165,6 +167,10 @@ export function editDocument(doc: Document, edit: Edit): Document {
     } else {
       delete node.note;
     }
+  } else if (edit.kind === 'arrow') {
+    if (!Tree.toggleArrow(next, edit.id, edit.target)) return doc;
+  } else if (edit.kind === 'drop') {
+    if (!Tree.move(next.roots, edit.id, edit.target, edit.position)) return doc;
   } else if (edit.kind === 'move') {
     if (!Tree.moveByArrow(next.roots, edit.id, edit.direction)) return doc;
   } else if (edit.kind === 'add') {

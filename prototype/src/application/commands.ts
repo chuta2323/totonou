@@ -4,7 +4,8 @@ import type {Platform, Snapshot} from '../platform/types.ts';
 
 /** @brief Validate a logical edit and send it to the host. */
 export function applyEdit(platform: Platform, snapshot: Snapshot, edit: Edit) {
-  return platform.commit(editDocument(snapshot.doc, edit), snapshot.revision);
+  const document = editDocument(snapshot.doc, edit);
+  if (document !== snapshot.doc) return platform.commit(document, snapshot.revision);
 }
 
 /** @brief Apply an intentional raw Markdown edit to a Markdown file. */

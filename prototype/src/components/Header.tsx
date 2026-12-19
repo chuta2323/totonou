@@ -42,14 +42,15 @@ export function Header({platform, state, editing, markdown, toggleView}: {
     {platform.exportFile && <select aria-label="書き出し形式" disabled={disabled} value=""
       onChange={event => {
         const format = event.target.value;
-        if (format === 'md' || format === 'opml' || format === 'svg') {
-          platform.exportFile?.(format);
+        if (format === 'md' || format === 'opml' || format === 'svg' || format === 'png') {
+          void platform.exportFile?.(format);
         }
       }}>
       <option value="" disabled>書き出す</option>
       <option value="md">Markdown</option>
       <option value="opml">OPML</option>
       <option value="svg">SVG</option>
+      <option value="png">PNG</option>
     </select>}
     <button disabled={disabled || state.canUndo === false} onClick={platform.undo}>Undo</button>
     <button disabled={disabled || state.canRedo === false} onClick={platform.redo}>Redo</button>

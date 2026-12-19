@@ -11,6 +11,6 @@ export interface Platform {
   save(): void;
   undo(): void;
   redo(): void;
-  exportFile?(format: 'md' | 'opml' | 'svg'): void;
+  exportFile?(format: 'md' | 'opml' | 'svg' | 'png'): Promise<void>;
   open?(file: File): Promise<void>;
 }

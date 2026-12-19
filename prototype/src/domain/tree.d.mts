@@ -17,6 +17,8 @@ declare const Tree: {
   toOpml(doc: Document): string;
   toSvg(doc: Document): string;
   remapArrows(before: Document, roots: Node[]): {lost: number; links: NonNullable<Document['crossLinks']>};
+  toggleArrow(doc: Document, from: string, to: string): boolean;
+  move(roots: Node[], id: string, target: string, position: 'before' | 'after' | 'child'): boolean;
   moveByArrow(roots: Node[], id: string, key: string): boolean;
   normalizeNote(value: string): string;
   layout(doc: Document, collapsed?: Set<string>): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};

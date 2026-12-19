@@ -1,5 +1,6 @@
 /** @file @brief Isolated browser persistence and logical edit history. */
 import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
+import ImageExport from './browser/image-export.mjs';
 import type {Platform, Snapshot} from './types.ts';
 
 /** @brief Create a browser host with a single recovery document.
@@ -72,8 +73,8 @@ export function browserPlatform(): Platform {
     }
   }
   /** @brief Download a locally generated file. */
-  function download(body: string, filename: string, mimeType: string) {
-    const url = URL.createObjectURL(new Blob([body], {type: mimeType}));
+  function download(body: string | Blob, filename: string, mimeType: string) {
+    const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([body], {type: mimeType}));
     const link = document.createElement('a');
     link.href = url;
     link.download = filename;
@@ -89,9 +90,13 @@ export function browserPlatform(): Platform {
     save() {
       download(writeDocument(state.doc, 'json'), 'totonou.json', 'application/json');
     },
-    exportFile(format) {
+    async exportFile(format) {
       try {
         const doc = state.doc;
+        if (format === 'png') {
+          download(await ImageExport.create(Tree.toSvg(doc)), 'totonou.png', 'image/png');
+          return;
+        }
         const exports = {
           md: () => [Tree.toMarkdown(doc), 'text/markdown'],
           opml: () => [Tree.toOpml(doc), 'text/xml'],

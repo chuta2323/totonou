@@ -21,6 +21,7 @@ export function App({platform}:{platform:Platform}) {
   const [sourceDraft, setSourceDraft] = useState<string>();
   const [draftRevision, setDraftRevision] = useState<number>();
   const [draftKind, setDraftKind] = useState<'rename' | 'note'>('rename');
+  const [arrowStart, setArrowStart] = useState<{id: string; revision: number}>();
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const layout = useMemo(() => state ? Tree.layout(state.doc, folded) : null, [state?.doc, folded]);
   useEffect(()=>{const stop=platform.subscribe(snapshot=>{setState(snapshot);});platform.start();return stop;},[platform]);
@@ -55,7 +56,16 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Keep drafts intact when the host sends a status update. */
   function select(nodeId: string) {
-    if (draft !== null) return;
+    if (draft !== null || !state || state.busy) return;
+    if (arrowStart) {
+      setArrowStart(undefined);
+      if (arrowStart.revision !== state.revision) {
+        setError('文書が更新されました。矢印の接続先を選び直してください。');
+        return;
+      }
+      void apply({kind: 'arrow', id: arrowStart.id, target: nodeId});
+      return;
+    }
     setSelected(nodeId);
     setDeleteTarget(null);
   }
@@ -122,17 +132,22 @@ export function App({platform}:{platform:Platform}) {
       source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
       change={changeSource} commit={saveSource} cancel={() => setSourceDraft(undefined)}/>
-      : <Mindmap layout={layout} selected={id} select={select} edit={begin}/>}
+      : <Mindmap layout={layout} selected={id} select={select} edit={begin}
+        disabled={Boolean(state.busy || draft !== null || arrowStart)}
+        move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
     {!markdown && <section className="actions" aria-label="編集操作">
       {draft!==null?<form onSubmit={event=>{event.preventDefault();apply({kind:draftKind,id,text:draft});}}><textarea aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} autoFocus value={draft} onChange={event=>setDraft(event.target.value)}/><button type="submit" disabled={state.busy}>確定</button><button type="button" onClick={()=>setDraft(null)}>取消</button></form>:<>
         <button disabled={!editable||state.busy} onClick={() => begin()}>編集</button>
         <button disabled={!editable || state.busy} onClick={editNote}>注釈</button>
+        <button disabled={state.format !== 'json' || state.busy} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
+          {arrowStart ? '矢印を取消' : '矢印'}
+        </button>
         <button disabled={!target.childCount} onClick={toggleFold}>{folded.has(id) ? '展開' : '折りたたむ'}</button>
         <button disabled={!editable||state.busy} onClick={()=>apply({kind:'add',id})}>＋ 子項目</button>
         <button disabled={target.root||state.busy} onClick={()=>{setDeleteTarget(id);}}>削除</button>
       </>}
       {deleteTarget!==null&&<><span>項目、子項目、関連する矢印を削除しますか？</span><button onClick={()=>{apply({kind:'delete',id:deleteTarget});setDeleteTarget(null);}}>削除を確定</button><button onClick={()=>setDeleteTarget(null)}>取消</button></>}
     </section>}
-    <Footer message={error || state.status} count={layout.nodes.length}/>
+    <Footer message={error || (arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={layout.nodes.length}/>
   </div>;
 }
