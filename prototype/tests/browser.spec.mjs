@@ -53,3 +53,33 @@ test('shared VS Code webview sends edits and renders authoritative responses',as
   await expect.poll(()=>page.evaluate(()=>window.sent.some(message=>message.type==='save'))).toBe(true);
   expect(await page.evaluate(()=>Object.keys(localStorage).length)).toBe(0);
 });
+
+test('JSON import/export, invalid input, theme changes and reference timing',async({page})=>{
+  const start=Date.now();
+  await page.goto('/one/');
+  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  console.log('Static initial navigation to visible node (ms):',Date.now()-start);
+  const source={schemaVersion:1,titleHeading:true,title:'既存',roots:[{text:'親',format:'list',note:'注釈',children:[{text:'子',format:'list',children:[]}]}],crossLinks:[{from:[],to:[0]}]};
+  await page.locator('input[type=file]').setInputFiles({name:'example.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(source))});
+  await expect(page.getByRole('button',{name:'親',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'親',exact:true}).click();
+  await page.getByRole('button',{name:'編集',exact:true}).click();
+  await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
+  const editStart=Date.now();
+  await page.getByRole('button',{name:'確定'}).click();
+  await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
+  console.log('Edit click to visible node (ms):',Date.now()-editStart);
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  const path=await (await download).path();
+  const {readFile}=await import('node:fs/promises');
+  const data=JSON.parse(await readFile(path,'utf8'));
+  expect(data.roots[0].note).toBe('注釈');
+  expect(data.crossLinks).toEqual(source.crossLinks);
+  expect(data.roots[0].children[0].text).toBe('子');
+  await page.locator('input[type=file]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{}')});
+  await expect(page.getByRole('status')).toContainText('JSON');
+  await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
+  await page.evaluate(()=>document.documentElement.style.setProperty('--surface','#ff0000'));
+  await expect(page.getByRole('button',{name:'保存',exact:true})).toHaveCSS('background-color','rgb(255, 0, 0)');
+});
