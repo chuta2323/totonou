@@ -1,7 +1,7 @@
-name: Phase 1 prototype checks
+name: totonou editor checks
 on:
   push:
-    branches: [prototype/phase1-react-vscode]
+    branches: [prototype/phase1-react-vscode, rebuild/totonou-phase3]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
       - run: node --check extension/extension.cjs

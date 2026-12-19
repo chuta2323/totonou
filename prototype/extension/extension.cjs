@@ -11,8 +11,19 @@ async function replaceDocument(document,version,text) {
   if(document.version!==version||typeof text!=='string'||text.length>24_000_000)throw Error('文書が更新されたか、サイズが上限を超えています。再操作してください。');
   if(text===document.getText())return;
   const edit=new vscode.WorkspaceEdit();
-  const range=new vscode.Range(document.positionAt(0),document.positionAt(document.getText().length));
-  edit.replace(document.uri,range,text);
+  const original = document.getText();
+  let start = 0;
+  let suffix = 0;
+  while (start < original.length && start < text.length && original[start] === text[start]) start++;
+  while (suffix < original.length - start && suffix < text.length - start &&
+      original[original.length - suffix - 1] === text[text.length - suffix - 1]) suffix++;
+
+  // TextDocument offsets cannot address the interior of a CRLF line ending.
+  if (original[start - 1] === '\r' && original[start] === '\n') start--;
+  const end = original.length - suffix;
+  if (original[end - 1] === '\r' && original[end] === '\n') suffix--;
+  const range = new vscode.Range(document.positionAt(start), document.positionAt(original.length - suffix));
+  edit.replace(document.uri, range, text.slice(start, text.length - suffix));
   if(!await vscode.workspace.applyEdit(edit))throw Error('変更を反映できませんでした。');
 }
 
@@ -27,16 +38,19 @@ function activate(context) {
       const format=/\.md$/i.test(document.uri.path)?'markdown':'json';
       /** @brief Send the authoritative text and version.
        * @param [in] error Optional error */
-      function publish(error) {
-        return panel.webview.postMessage({type:'document',text:document.getText(),version:document.version,format,name:document.fileName,dirty:document.isDirty,error});
+      function publish(error, requestId) {
+        return panel.webview.postMessage({type:'document',text:document.getText(),version:document.version,format,name:document.fileName,dirty:document.isDirty,error,requestId});
       }
-      let inFlight=false;
-      const change=vscode.workspace.onDidChangeTextDocument(event=>{if(event.document===document&&!inFlight)void publish();});
+      let pending = Promise.resolve();
+      let applying = false;
+      let disposed = false;
+      const change=vscode.workspace.onDidChangeTextDocument(event=>{if(event.document===document&&!applying)void publish();});
       const save=vscode.workspace.onDidSaveTextDocument(saved=>{if(saved===document)void publish();});
-      const receive=panel.webview.onDidReceiveMessage(async message=>{
-        if(inFlight)return;
-        inFlight=true;
-        try {
+      const receive = panel.webview.onDidReceiveMessage(message => {
+        pending = pending.then(async () => {
+          if (disposed) return;
+          applying = true;
+          try {
           if(message.type==='ready'){await publish();return;}
           if(message.type==='edit'){
             await replaceDocument(document,message.version,message.text);
@@ -46,11 +60,20 @@ function activate(context) {
             if(!panel.active)throw Error('対象エディターがアクティブではありません。');
             await vscode.commands.executeCommand(message.type);
           }
-          await publish();
-        } catch(error){await publish(String(error));}
-        finally{inFlight=false;}
+          await publish(undefined, message.requestId);
+          } catch (error) {
+            await publish(String(error), message.requestId);
+          } finally {
+            applying = false;
+          }
+        }).catch(error => console.error(error));
       });
-      panel.onDidDispose(()=>{change.dispose();save.dispose();receive.dispose();});
+      panel.onDidDispose(() => {
+        disposed = true;
+        change.dispose();
+        save.dispose();
+        receive.dispose();
+      });
       const html=await fs.readFile(vscode.Uri.joinPath(dist,'index.html').fsPath,'utf8');
       const csp=`default-src 'none'; script-src 'nonce-${nonce}' ${panel.webview.cspSource}; style-src ${panel.webview.cspSource} 'unsafe-inline'; img-src ${panel.webview.cspSource} data:; font-src ${panel.webview.cspSource};`;
       panel.webview.html=html.replace(/<link[^>]*rel="manifest"[^>]*>/g,'').replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="${csp}">`).replace(/(src|href)="\.\/([^"]+)"/g,(_,attr,path)=>`${attr}="${panel.webview.asWebviewUri(vscode.Uri.joinPath(dist,path))}"`).replace(/<script /g,`<script nonce="${nonce}" `);

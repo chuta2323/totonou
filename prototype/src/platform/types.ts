@@ -7,9 +7,10 @@ export interface Platform {
   kind: 'browser'|'vscode';
   subscribe(listener: (value: Snapshot) => void): () => void;
   start(): void;
-  commit(doc: Document, revision: number): void;
+  commit(doc: Document, revision: number): void | Promise<void>;
   save(): void;
   undo(): void;
   redo(): void;
+  exportFile?(format: 'md' | 'opml' | 'svg'): void;
   open?(file: File): Promise<void>;
 }

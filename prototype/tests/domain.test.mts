@@ -34,3 +34,28 @@ test('rejects invalid input and invalid edits',()=>{
   assert.throws(()=>editDocument(doc,{kind:'rename',id:doc.roots[0].id,text:''}));
   assert.throws(()=>editDocument(doc,{kind:'delete',id:ROOT_ID}));
 });
+
+test('title changes preserve Markdown paragraphs, line endings and list syntax', () => {
+  const source = '# Title\r\n\r\nFirst paragraph.\r\n\r\n* Item\r\n';
+  const document = readDocument(source, 'markdown');
+  const updated = editDocument(document, {kind: 'rename', id: ROOT_ID, text: 'Changed'});
+  assert.equal(writeDocument(updated, 'markdown'), source.replace('Title', 'Changed'));
+  assert.equal(writeDocument(document, 'markdown'), source);
+});
+
+test('unknown JSON metadata survives title and node edits', () => {
+  const source = '{"schemaVersion":1,"titleHeading":true,"title":"Title","metadata":{"id":"keep"},"roots":[{"text":"Node","children":[],"colour":"blue"}]}';
+  const document = readDocument(source, 'json');
+  const updated = editDocument(document, {kind: 'rename', id: document.roots[0].id, text: 'Changed'});
+  const result = JSON.parse(writeDocument(updated, 'json'));
+  assert.deepEqual(result.metadata, {id: 'keep'});
+  assert.equal(result.roots[0].colour, 'blue');
+  assert.equal(result.roots[0].text, 'Changed');
+});
+
+test('rejects a structural Markdown rewrite when source formatting would be lost', () => {
+  const source = '# Title\n\nA paragraph\n';
+  const document = readDocument(source, 'markdown');
+  assert.throws(() => editDocument(document, {kind: 'add', id: ROOT_ID}), /Markdown原文/);
+  assert.equal(writeDocument(document, 'markdown'), source);
+});

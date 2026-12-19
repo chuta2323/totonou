@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {App} from './App.tsx';
 import {browserPlatform} from './platform/browser.ts';
 import {vscodePlatform} from './platform/vscode.ts';
-import './style.css';
+import './styles/theme.css';
 
 const isWebview=typeof (window as unknown as {acquireVsCodeApi?:unknown}).acquireVsCodeApi==='function';
 const platform=isWebview?vscodePlatform():browserPlatform();

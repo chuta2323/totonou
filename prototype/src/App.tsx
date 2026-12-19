@@ -1,6 +1,11 @@
 /** @file @brief Shared editor shell and one logical edit per operation. */
-import {useEffect,useState,useRef} from 'react';
-import {editDocument, ROOT_ID, Tree, type Edit} from './domain/document.ts';
+import {useEffect,useMemo,useState, type KeyboardEvent} from 'react';
+import {ROOT_ID, Tree, type Edit} from './domain/document.ts';
+import {Header} from './components/Header.tsx';
+import {Footer} from './components/Footer.tsx';
+import {MarkdownEditor} from './components/Markdown/Editor.tsx';
+import {Mindmap} from './components/Mindmap.tsx';
+import {applyEdit, applyMarkdown} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
 /** @brief Display and edit a document independently of its storage.
@@ -12,48 +17,122 @@ export function App({platform}:{platform:Platform}) {
   const [draft,setDraft]=useState<string|null>(null);
   const [error,setError]=useState('');
   const [deleteTarget,setDeleteTarget]=useState<string|null>(null);
-  const file=useRef<HTMLInputElement>(null);
-  useEffect(()=>{const stop=platform.subscribe(snapshot=>{setState(snapshot);setDraft(null);setDeleteTarget(null);});platform.start();return stop;},[platform]);
-  if(!state)return <main>読み込み中…</main>;
+  const [markdown, setMarkdown] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState<string>();
+  const [draftRevision, setDraftRevision] = useState<number>();
+  const [draftKind, setDraftKind] = useState<'rename' | 'note'>('rename');
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const layout = useMemo(() => state ? Tree.layout(state.doc, folded) : null, [state?.doc, folded]);
+  useEffect(()=>{const stop=platform.subscribe(snapshot=>{setState(snapshot);});platform.start();return stop;},[platform]);
+  if(!state || !layout)return <main>読み込み中…</main>;
   const doc=state.doc;
-  const layout=Tree.layout(doc);
   const target=layout.nodes.find(node=>(node.id??ROOT_ID)===selected)??layout.nodes[0];
   const id=target.id??ROOT_ID;
   const editable=target.root||Tree.isTextNode(Tree.find(doc.roots,id)!.item);
   /** @brief Apply and forward an edit through the selected host.
    * @param [in] edit Logical edit */
-  function apply(edit:Edit) {
+  async function apply(edit:Edit) {
     if(!state||state.busy)return;
-    try {platform.commit(editDocument(state.doc,edit),state.revision);setDraft(null);setError('');}
+    try {
+      if (draft !== null && draftRevision !== state.revision) throw Error('文書が更新されました。入力内容を確認し、開き直してください。');
+      await applyEdit(platform, state, edit);
+      setDraft(null);
+      setDeleteTarget(null);
+      setError('');
+    }
     catch(error){setError(String(error));}
   }
   /** @brief Start editing the selection. */
-  function begin(){if(editable&&!state?.busy)setDraft(target.text);}
-  return <div className="shell">
-    <header><strong>&gt; totonou.</strong><span className="badge">Phase 1</span><div className="spacer"/>
-      {platform.open&&<><button onClick={()=>file.current?.click()}>開く</button><input ref={file} hidden type="file" accept=".json,.md" onChange={event=>{const selectedFile=event.target.files?.[0];if(selectedFile)void platform.open?.(selectedFile);event.target.value='';}}/></>}
-      <button disabled={state.busy||draft!==null} onClick={()=>platform.save()}>保存</button>
-      <button disabled={state.busy||draft!==null||state.canUndo===false} onClick={()=>platform.undo()}>Undo</button>
-      <button disabled={state.busy||draft!==null||state.canRedo===false} onClick={()=>platform.redo()}>Redo</button>
-    </header>
-    <main aria-label="マインドマップ">
-      <svg width={layout.width} height={layout.height} aria-label="接続線" className="edges">
-        {layout.edges.map((edge,index)=><path key={index} d={Tree.edgePath(edge)}/>)}
-        {layout.crossLinks.map((edge,index)=><path key={index} d={Tree.crossPath(edge)} className="arrow"/>)}
-      </svg>
-      {layout.nodes.map(node=><div key={node.id??ROOT_ID}>
-        <button className={'node'+(node.root?' root':'')+((node.id??ROOT_ID)===id?' selected':'')} style={{left:node.x,top:node.y,width:node.w,height:node.h}} onClick={()=>{setSelected(node.id??ROOT_ID);setDraft(null);setDeleteTarget(null);}} onDoubleClick={()=>{setSelected(node.id??ROOT_ID);if(!state.busy&&(node.root||Tree.isTextNode(Tree.find(doc.roots,node.id!)!.item)))setDraft(node.text);}}>{node.image?<img src={node.image.src} alt={node.image.alt}/>:node.lines.join('\n')}</button>
-        {node.noteBox&&<small className="note" style={{left:node.noteBox.x,top:node.noteBox.y,width:node.noteBox.w,height:node.noteBox.h}}>{node.note}</small>}
-      </div>)}
-    </main>
-    <section className="actions" aria-label="編集操作">
-      {draft!==null?<form onSubmit={event=>{event.preventDefault();apply({kind:'rename',id,text:draft});}}><textarea aria-label="項目名" autoFocus value={draft} onChange={event=>setDraft(event.target.value)}/><button type="submit">確定</button><button type="button" onClick={()=>setDraft(null)}>取消</button></form>:<>
-        <button disabled={!editable||state.busy} onClick={begin}>編集</button>
+  function begin(nodeId = id) {
+    if (!state || state.busy || draft !== null) return;
+    const node = Tree.find(state.doc.roots, nodeId)?.item;
+    if (nodeId !== ROOT_ID && (!node || !Tree.isTextNode(node))) return;
+    setSelected(nodeId);
+    setDraftKind('rename');
+    setDraft(node?.text ?? state.doc.title);
+    setDraftRevision(state.revision);
+  }
+
+  /** @brief Keep drafts intact when the host sends a status update. */
+  function select(nodeId: string) {
+    if (draft !== null) return;
+    setSelected(nodeId);
+    setDeleteTarget(null);
+  }
+
+  /** @brief Switch the view while retaining the selected document. */
+  function toggleView() {
+    setMarkdown(!markdown);
+    setError('');
+  }
+
+  /** @brief Validate a raw source edit against the version it started from. */
+  async function saveSource() {
+    if (!state || state.busy || sourceDraft === undefined) return;
+    try {
+      if (draftRevision !== state.revision) throw Error('文書が更新されました。原文と入力内容を確認してください。');
+      await applyMarkdown(platform, state, sourceDraft);
+      setSourceDraft(undefined);
+      setError('');
+    } catch (failure) {
+      setError(String(failure));
+    }
+  }
+  /** @brief Start editing the annotation on the selected node. */
+  function editNote() {
+    if (!state || state.busy) return;
+    const note = target.root ? state.doc.note : Tree.find(state.doc.roots, id)?.item.note;
+    setDraftKind('note');
+    setDraft(note ?? '');
+    setDraftRevision(state.revision);
+  }
+
+  /** @brief Fold or unfold the selected branch. */
+  function toggleFold() {
+    setFolded(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  /** @brief Move the selected branch using the existing keyboard shortcuts. */
+  function moveNode(event: KeyboardEvent) {
+    if (markdown || draft !== null || !event.ctrlKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    void apply({kind: 'move', id, direction: event.key});
+  }
+
+  /** @brief Capture the version when the raw Markdown draft begins. */
+  function changeSource(value: string) {
+    if (!state) return;
+    if (sourceDraft === undefined) {
+      setDraftRevision(state.revision);
+    }
+    setSourceDraft(value);
+  }
+
+  return <div className="shell" onKeyDown={moveNode}>
+    <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}/>
+    {markdown ? <MarkdownEditor
+      source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
+      disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
+      change={changeSource} commit={saveSource} cancel={() => setSourceDraft(undefined)}/>
+      : <Mindmap layout={layout} selected={id} select={select} edit={begin}/>}
+    {!markdown && <section className="actions" aria-label="編集操作">
+      {draft!==null?<form onSubmit={event=>{event.preventDefault();apply({kind:draftKind,id,text:draft});}}><textarea aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} autoFocus value={draft} onChange={event=>setDraft(event.target.value)}/><button type="submit" disabled={state.busy}>確定</button><button type="button" onClick={()=>setDraft(null)}>取消</button></form>:<>
+        <button disabled={!editable||state.busy} onClick={() => begin()}>編集</button>
+        <button disabled={!editable || state.busy} onClick={editNote}>注釈</button>
+        <button disabled={!target.childCount} onClick={toggleFold}>{folded.has(id) ? '展開' : '折りたたむ'}</button>
         <button disabled={!editable||state.busy} onClick={()=>apply({kind:'add',id})}>＋ 子項目</button>
         <button disabled={target.root||state.busy} onClick={()=>{setDeleteTarget(id);}}>削除</button>
       </>}
       {deleteTarget!==null&&<><span>項目、子項目、関連する矢印を削除しますか？</span><button onClick={()=>{apply({kind:'delete',id:deleteTarget});setDeleteTarget(null);}}>削除を確定</button><button onClick={()=>setDeleteTarget(null)}>取消</button></>}
-    </section>
-    <footer role="status">{error||state.status} <span>{layout.nodes.length} 項目</span></footer>
+    </section>}
+    <Footer message={error || state.status} count={layout.nodes.length}/>
   </div>;
 }

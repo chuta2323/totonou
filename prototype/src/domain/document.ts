@@ -4,15 +4,30 @@ import Tree from './tree.mjs';
 /** @brief Legacy node fields; retain additional fields when cloning. */
 export interface Node {id: string; text: string; children: Node[]; note?: string; [key: string]: unknown}
 /** @brief Existing in-memory document. */
-export interface Document {title: string; roots: Node[]; note?: string; crossLinks?: {from: string; to: string}[]; markdownSource?: string}
+export interface Document {title: string; roots: Node[]; note?: string; crossLinks?: {from: string; to: string}[]; markdownSource?: string; originalMarkdown?: string; jsonExtras?: JsonExtras}
+/** @brief JSON metadata attached to stable in-memory node IDs. */
+interface JsonExtras {
+  document: Record<string, unknown>;
+  nodes: Record<string, Record<string, unknown>>;
+}
+
+/** @brief JSON node shape used by the existing file format. */
+interface JsonNode {
+  children: JsonNode[];
+  [key: string]: unknown;
+}
+
+const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'roots', 'crossLinks', 'note', 'markdownSource']);
+const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
+
 /** @brief Legacy layout result. */
-export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
+export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; childCount: number; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
 /** @brief Layout edge. */
 export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */
 export type Format = 'json' | 'markdown';
 /** @brief A single logical edit. */
-export type Edit = {kind: 'rename'; id: string; text: string} | {kind: 'add' | 'delete'; id: string};
+export type Edit = {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 
 /** @brief Read using the existing parser.
@@ -21,24 +36,105 @@ export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
  * @param [in] name File name
  * @return Parsed document */
 export function readDocument(raw: string, format: Format, name = ''): Document {
-  return Tree.parse(raw, format, name);
+  const doc = Tree.parse(raw, format, name);
+  if (format === 'markdown') {
+    doc.originalMarkdown = raw;
+    return doc;
+  }
+
+  const json = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, unknown> & {roots: JsonNode[]};
+  const nodes: JsonExtras['nodes'] = {};
+  /** @brief Preserve fields the legacy parser does not model. */
+  function retainFields(source: JsonNode[], parsed: Node[]) {
+    parsed.forEach((node, index) => {
+      const original = source[index];
+      const extras = Object.fromEntries(Object.entries(original).filter(([key]) => !NODE_FIELDS.has(key)));
+      if (Object.keys(extras).length) {
+        nodes[node.id] = extras;
+      }
+      retainFields(original.children, node.children);
+    });
+  }
+  retainFields(json.roots, doc.roots);
+  doc.jsonExtras = {document: Object.fromEntries(Object.entries(json).filter(([key]) => !DOCUMENT_FIELDS.has(key))), nodes};
+  return doc;
 }
 /** @brief Serialize using the existing exporter.
  * @param [in] doc Document
  * @param [in] format File format
  * @return Serialized text */
 export function writeDocument(doc: Document, format: Format): string {
-  if (format === 'json') return Tree.toJson(doc);
+  if (format === 'json') {
+    const canonical = Tree.toJson(doc);
+    if (!doc.jsonExtras) return canonical;
+    const json = JSON.parse(canonical) as {roots: JsonNode[]};
+    /** @brief Restore metadata to the saved node, even after its path changes. */
+    function restoreFields(saved: JsonNode[], nodes: Node[]): JsonNode[] {
+      return saved.map((node, index) => ({
+        ...doc.jsonExtras?.nodes[nodes[index].id],
+        ...node,
+        children: restoreFields(node.children, nodes[index].children),
+      }));
+    }
+    return JSON.stringify({...doc.jsonExtras.document, ...json, roots: restoreFields(json.roots, doc.roots)}, null, 2) + '\n';
+  }
+
   if (doc.crossLinks?.length) throw Error('Markdownには矢印を保存できません。JSONを利用してください。');
+  if (doc.originalMarkdown !== undefined) return doc.originalMarkdown;
   const raw = Tree.toMarkdown(doc);
-  const reparsed = Tree.parse(raw, 'markdown');
-  const comparable = (model: Document) => {
+  if (!sameContent(Tree.parse(raw, 'markdown'), doc)) throw Error('Markdownで編集情報を保持できません。JSONを利用してください。');
+  return raw;
+}
+
+/** @brief Compare document meaning without generated IDs or raw text formatting. */
+function sameContent(first: Document, second: Document): boolean {
+  function comparable(model: Document) {
     const value = JSON.parse(Tree.toJson(Tree.parse(Tree.toJson(model), 'json')));
     delete value.markdownSource;
     return JSON.stringify(value);
-  };
-  if (comparable(reparsed) !== comparable(doc)) throw Error('Markdownで編集情報を保持できません。JSONを利用してください。');
-  return raw;
+  }
+  return comparable(first) === comparable(second);
+}
+
+/** @brief Change one unambiguous source line and validate the complete result. */
+function patchMarkdown(original: Document, edited: Document, edit: Edit): string {
+  if (edit.kind !== 'rename') {
+    const canonical = {...original};
+    delete canonical.markdownSource;
+    if (Tree.toMarkdown(canonical) === original.originalMarkdown) {
+      const raw = Tree.toMarkdown(edited);
+      if (sameContent(Tree.parse(raw, 'markdown'), edited)) return raw;
+    }
+    throw Error('この操作はMarkdown原文で行ってください。');
+  }
+  if (edit.text.includes('\n')) {
+    throw Error('この操作はMarkdown原文で行ってください。');
+  }
+  const source = original.originalMarkdown!;
+  const root = edit.id === ROOT_ID;
+  const previous = root ? original.title : Tree.find(original.roots, edit.id)!.item.text;
+  const replacement = root ? edited.title : edit.text;
+  const matches: string[] = [];
+  const lines = source.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g) ?? [];
+  let offset = 0;
+  for (const line of lines) {
+    const prefix = line.match(root ? /^\uFEFF?# +/ : /^\s*(?:(?:#{2,6}|[-+*]|\d+[.)]) +)?/)?.[0];
+    const content = prefix === undefined ? '' : line.slice(prefix.length).replace(/[ \t\r\n]+$/, '');
+    if (prefix !== undefined && content === previous) {
+      const start = offset + prefix.length;
+      const candidate = source.slice(0, start) + replacement + source.slice(start + previous.length);
+      try {
+        if (sameContent(Tree.parse(candidate, 'markdown', edited.title + '.md'), edited)) {
+          matches.push(candidate);
+        }
+      } catch {
+        // The candidate does not represent the requested edit.
+      }
+    }
+    offset += line.length;
+  }
+  if (matches.length !== 1) throw Error('原文の変更位置を特定できません。Markdown原文で編集してください。');
+  return matches[0];
 }
 /** @brief Apply one edit without mutating the input.
  * @param [in] doc Original document
@@ -46,8 +142,10 @@ export function writeDocument(doc: Document, format: Format): string {
  * @return Edited document */
 export function editDocument(doc: Document, edit: Edit): Document {
   const next = structuredClone(doc);
-  delete next.markdownSource;
   const root = edit.id === ROOT_ID;
+  if (!root || edit.kind !== 'rename') {
+    delete next.markdownSource;
+  }
   const found = root ? null : Tree.find(next.roots, edit.id);
   if (!root && !found) throw Error('対象が見つかりません。');
   if (edit.kind === 'rename') {
@@ -58,6 +156,17 @@ export function editDocument(doc: Document, edit: Edit): Document {
       if (edit.text.length > Tree.MAX_LABEL || !edit.text.trim()) throw Error('文字数または入力内容が不正です。');
       found.item.text = edit.text;
     }
+  } else if (edit.kind === 'note') {
+    const node = root ? next : found?.item;
+    if (!node || (found && !Tree.isTextNode(found.item))) throw Error('この項目には注釈を付けられません。');
+    const note = Tree.normalizeNote(edit.text);
+    if (note) {
+      node.note = note;
+    } else {
+      delete node.note;
+    }
+  } else if (edit.kind === 'move') {
+    if (!Tree.moveByArrow(next.roots, edit.id, edit.direction)) return doc;
   } else if (edit.kind === 'add') {
     if (!root && found && !Tree.isTextNode(found.item)) throw Error('この項目には追加できません。');
     (found?.item.children ?? next.roots).push(Tree.node('新しい項目', [], 'list'));
@@ -69,6 +178,9 @@ export function editDocument(doc: Document, edit: Edit): Document {
   Tree.normalize(next.roots, false);
   Tree.validateHeadings(next.roots);
   Tree.parse(Tree.toJson(next), 'json');
+  if (doc.originalMarkdown !== undefined) {
+    next.originalMarkdown = patchMarkdown(doc, next, edit);
+  }
   return next;
 }
 export {Tree};

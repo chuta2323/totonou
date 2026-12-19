@@ -11,7 +11,7 @@ http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     if(path==='/__update'&&req.method==='POST'){upgraded=true;res.writeHead(204).end();return;}
     const match=path.match(/^\/(one|two|legacy)\/(.*)$/);
-    if(!match){res.writeHead(404).end();return;}
+    if(!match || match[2] === 'web.config'){res.writeHead(404).end();return;}
     const base=match[1]==='legacy'?repo:root;
     const file=resolve(base, match[2]||'index.html');
     if(!file.startsWith(base+sep)){res.writeHead(404).end();return;}

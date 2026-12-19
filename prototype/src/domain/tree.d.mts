@@ -14,7 +14,12 @@ declare const Tree: {
   pruneArrows(doc: Document): void;
   isTextNode(item: Node): boolean;
   imageInfo(text: string): {src: string; alt: string} | null;
-  layout(doc: Document): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};
+  toOpml(doc: Document): string;
+  toSvg(doc: Document): string;
+  remapArrows(before: Document, roots: Node[]): {lost: number; links: NonNullable<Document['crossLinks']>};
+  moveByArrow(roots: Node[], id: string, key: string): boolean;
+  normalizeNote(value: string): string;
+  layout(doc: Document, collapsed?: Set<string>): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};
   edgePath(edge: Edge): string;
   crossPath(edge: Edge): string;
 };

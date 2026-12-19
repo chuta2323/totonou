@@ -36,7 +36,7 @@ test('shared VS Code webview sends edits and renders authoritative responses',as
     window.sent=[];
     window.acquireVsCodeApi=()=>({postMessage(message){window.sent.push(message);
       if(message.type==='ready')window.postMessage({type:'document',text:'# 文書\n- 項目\n',format:'markdown',version:1,dirty:false},'*');
-      if(message.type==='edit')window.postMessage({type:'document',text:message.text,format:'markdown',version:2,dirty:true},'*');
+      if(message.type==='edit')window.postMessage({type:'document',text:message.text,format:'markdown',version:2,dirty:true,requestId:message.requestId},'*');
     }});
   });
   await page.goto('/one/');
@@ -117,4 +117,35 @@ test('updating one scope retains the old shell until clients close and leaves th
   await expect(updated).toHaveTitle(/ update$/);
   await other.reload();
   await expect(other).not.toHaveTitle(/ update$/);
+});
+
+test('opens a legacy recovery document and leaves the recovery record intact', async ({page}) => {
+  const legacy = {version: 1, document: {schemaVersion: 1, titleHeading: true, title: '旧版', roots: [], crossLinks: []}};
+  await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(legacy));
+  await page.goto('/one/');
+  await expect(page.getByRole('button', {name: '旧版', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
+  const state = await page.evaluate(() => localStorage.getItem('totonou:recovery:/one/'));
+  expect(JSON.parse(state)).toEqual(legacy);
+});
+
+test('keeps the draft on rejected VS Code updates', async ({page}) => {
+  await page.addInitScript(() => {
+    const source = '# 旧見出し\n\n本文';
+    window.acquireVsCodeApi = () => ({postMessage(message) {
+      if (message.type === 'ready') {
+        window.postMessage({type: 'document', text: source, format: 'markdown', version: 1}, '*');
+      }
+      if (message.type === 'edit') {
+        window.postMessage({type: 'document', text: source, format: 'markdown', version: 1, error: '競合', requestId: message.requestId}, '*');
+      }
+    }});
+  });
+  await page.goto('/one/');
+  await page.getByRole('button', {name: '編集', exact: true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('入力中の見出し');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('status')).toContainText('競合');
+  await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('入力中の見出し');
 });

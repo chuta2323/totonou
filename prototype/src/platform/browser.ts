@@ -1,5 +1,5 @@
 /** @file @brief Isolated browser persistence and logical edit history. */
-import {readDocument,writeDocument,type Document} from '../domain/document.ts';
+import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
 import type {Platform, Snapshot} from './types.ts';
 
 /** @brief Create a browser host with a single recovery document.
@@ -8,12 +8,25 @@ export function browserPlatform(): Platform {
   const key = 'totonou-phase1:' + new URL('./', location.href).pathname + ':document';
   let baseline: string|null = null;
   let blocked = false;
-  let state: Snapshot = {doc:readDocument('# 無題\n- 項目\n','markdown'),revision:0,status:'検証版',format:'json'};
+  let state: Snapshot = {doc:readDocument('# 無題\n- 項目\n','markdown'),revision:0,status:'編集できます',format:'json'};
+  delete state.doc.originalMarkdown;
   const undo: Document[] = [], redo: Document[] = [];
+  const sizes = new WeakMap<Document, number>();
   let listener: (value:Snapshot)=>void = ()=>{};
   try {
     baseline = localStorage.getItem(key);
-    if (baseline !== null) state.doc = readDocument(baseline,'json');
+    if (baseline !== null) {
+      state.doc = readDocument(baseline, 'json');
+    } else if (!new URLSearchParams(location.search).has('no-recovery')) {
+      const previousKey = 'totonou:recovery:' + new URL('./', location.href).pathname;
+      const previous = localStorage.getItem(previousKey);
+      if (previous !== null) {
+        const record = JSON.parse(previous);
+        if (record.version !== 1 || !record.document) throw Error('現行版の復元データを読み取れません。');
+        state.doc = readDocument(JSON.stringify(record.document), 'json');
+        state.status = '現行版の保存文書を読み込みました。';
+      }
+    }
   } catch {
     blocked = true;
     state.status = '復元失敗。既存の保存データは上書きしません。';
@@ -49,17 +62,51 @@ export function browserPlatform(): Platform {
    * @param [in,out] list History
    * @param [in] doc Previous document */
   function remember(list: Document[], doc: Document) {
+    if (!sizes.has(doc)) {
+      sizes.set(doc, writeDocument(doc, 'json').length);
+    }
     list.push(doc);
-    while(list.length>60 || (list.length>1 && list.reduce((sum,item)=>sum+writeDocument(item,'json').length,0)>4_000_000)) list.shift();
+    let size = list.reduce((sum, item) => sum + sizes.get(item)!, 0);
+    while (list.length > 60 || (list.length > 1 && size > 4_000_000)) {
+      size -= sizes.get(list.shift()!)!;
+    }
   }
+  /** @brief Download a locally generated file. */
+  function download(body: string, filename: string, mimeType: string) {
+    const url = URL.createObjectURL(new Blob([body], {type: mimeType}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return {
     kind:'browser',
     subscribe(fn){listener=fn;publish();return ()=>{listener=()=>{};};},
     start(){},
     commit(doc,revision){if(revision!==state.revision)return;remember(undo,state.doc);redo.length=0;replace(doc);},
-    save(){
-      const url=URL.createObjectURL(new Blob([writeDocument(state.doc,'json')],{type:'application/json'}));
-      const a=document.createElement('a');a.href=url;a.download='totonou.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    save() {
+      download(writeDocument(state.doc, 'json'), 'totonou.json', 'application/json');
+    },
+    exportFile(format) {
+      try {
+        const doc = state.doc;
+        const exports = {
+          md: () => [Tree.toMarkdown(doc), 'text/markdown'],
+          opml: () => [Tree.toOpml(doc), 'text/xml'],
+          svg: () => [Tree.toSvg(doc), 'image/svg+xml'],
+        };
+        const [body, type] = exports[format]();
+        download(body, 'totonou.' + format, type);
+        if (format !== 'svg' && doc.crossLinks?.length) {
+          state.status = '書き出しました。矢印を残すにはJSONでも保存してください。';
+          publish();
+        }
+      } catch (error) {
+        state.status = String(error);
+        publish();
+      }
     },
     undo(){const prev=undo.pop();if(prev){remember(redo,state.doc);replace(prev);}},
     redo(){const next=redo.pop();if(next){remember(undo,state.doc);replace(next);}},
@@ -67,7 +114,11 @@ export function browserPlatform(): Platform {
       const revision=state.revision;
       try {
         const raw=await file.text();
-        const doc=readDocument(raw,/\.md$/i.test(file.name)?'markdown':'json',file.name);
+        const format = file.name.split('.').pop()?.toLowerCase();
+        const doc = format === 'opml' || format === 'mm' || format === 'txt'
+          ? Tree.parse(raw, format === 'mm' ? 'mindmap' : format === 'txt' ? 'outline' : 'opml', file.name)
+          : readDocument(raw, format === 'md' ? 'markdown' : 'json', file.name);
+        delete doc.originalMarkdown;
         if(revision!==state.revision)throw Error('読み込み中に変更されました。');
         remember(undo,state.doc);redo.length=0;replace(doc);
       } catch(error){state.status=String(error);publish();}

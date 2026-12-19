@@ -7,7 +7,7 @@ export default defineConfig({
   base:'./',
   plugins:[{name:'offline-shell',async closeBundle(){
     const root=resolve('dist');
-    const paths=(await readdir(root,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()&&entry.name!=='sw.js').map(entry=>resolve(entry.parentPath,entry.name)).sort();
+    const paths=(await readdir(root,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()&&!['sw.js', 'web.config', '.nojekyll'].includes(entry.name)).map(entry=>resolve(entry.parentPath,entry.name)).sort();
     const hash=createHash('sha256');
     for(const path of paths){hash.update(path.slice(root.length));hash.update(await readFile(path));}
     const version=hash.digest('hex').slice(0,16);
