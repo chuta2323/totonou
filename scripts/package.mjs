@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
 
 const manifest = JSON.parse(await readFile('package.json', 'utf8'));
-const stem = `${manifest.name}-${manifest.version}`;
+const stem = `${manifest.name.replace(/-editor$/, '')}-${manifest.version}`;
 const format = process.argv[2];
 const output = resolve('.pack');
 await stat('dist/sw.js');
