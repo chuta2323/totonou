@@ -1,5 +1,6 @@
 /** @file @brief Isolated browser persistence and logical edit history. */
 import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
+import {readLegacyDraft} from './browser/legacy-draft.ts';
 import ImageExport from './browser/image-export.mjs';
 import type {EditorDraft, Platform, Snapshot} from './types.ts';
 
@@ -9,6 +10,7 @@ export function browserPlatform(): Platform {
   const key = 'totonou-phase1:' + new URL('./', location.href).pathname + ':document';
   const draftKey = key + ':draft';
   let draftBaseline: string | null = null;
+  let legacyDraft: EditorDraft | undefined;
   const recoveryDisabled = new URLSearchParams(location.search).has('no-recovery');
   let documentStamp: {doc: Document; text: string} | undefined;
   let baseline: string|null = null;
@@ -33,6 +35,11 @@ export function browserPlatform(): Platform {
         if (record.version !== 1 || !record.document) throw Error('現行版の復元データを読み取れません。');
         state.doc = readDocument(JSON.stringify(record.document), 'json');
         state.status = '現行版の保存文書を読み込みました。';
+        try {
+          legacyDraft = readLegacyDraft(record, state.doc);
+        } catch {
+          state.status = '旧版の確定済み文書を読み込みました。入力途中の内容は旧版で確認してください。';
+        }
       }
     }
   } catch {
@@ -99,7 +106,8 @@ export function browserPlatform(): Platform {
 
   /** @brief Validate stored draft settings before restoring the draft. */
   function readDraft(): EditorDraft | undefined {
-    if (blocked || recoveryDisabled || draftBaseline === null) return;
+    if (blocked || recoveryDisabled) return;
+    if (draftBaseline === null) return legacyDraft;
     try {
       const record = JSON.parse(draftBaseline);
       const draft = record.draft as EditorDraft;
@@ -128,9 +136,16 @@ export function browserPlatform(): Platform {
         const raw = JSON.stringify({document: stampDocument(), draft});
         localStorage.setItem(draftKey, raw);
         draftBaseline = raw;
-      } else if (draftBaseline !== null) {
-        localStorage.removeItem(draftKey);
-        draftBaseline = null;
+      } else if ((draftBaseline !== null && draftBaseline !== '{"dismissed":true}') || legacyDraft) {
+        // Mark a migrated draft as dismissed without deleting the old editor's record.
+        if (legacyDraft) {
+          draftBaseline = JSON.stringify({dismissed: true});
+          localStorage.setItem(draftKey, draftBaseline);
+          legacyDraft = undefined;
+        } else {
+          localStorage.removeItem(draftKey);
+          draftBaseline = null;
+        }
       }
     } catch {
       state.status = '入力途中の内容を復元用に保存できませんでした。';

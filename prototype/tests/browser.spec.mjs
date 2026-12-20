@@ -206,3 +206,47 @@ test('two-finger pinch changes the map scale', async ({browser}) => {
     await context.close();
   }
 });
+
+test('migrates unfinished legacy Markdown without changing its recovery record', async ({page}) => {
+  const old = {
+    version: 1, view: 'markdown', path: [], title: '旧文書',
+    document: {schemaVersion: 1, titleHeading: true, title: '旧文書', roots: [], crossLinks: []},
+    markdown: '# 旧文書\n- 入力中', refs: [],
+  };
+  await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(old));
+  await page.goto('/one/');
+  await expect(page.getByRole('textbox', {name: 'Markdown原文'})).toHaveValue(old.markdown);
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('main', {name: 'Markdown', exact: true})).toContainText('入力中');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou:recovery:/one/')))).toEqual(old);
+  await page.reload();
+  await expect(page.getByRole('button', {name: '入力中', exact: true})).toBeVisible();
+});
+
+test('touch long press moves a branch into another node', async ({browser}) => {
+  const context = await browser.newContext({hasTouch: true, isMobile: true, viewport: {width: 650, height: 700}});
+  try {
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:4173/one/');
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'move.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+        schemaVersion: 1, titleHeading: true, title: '移動', roots: [{text: '移動する項目', children: []}, {text: '移動先', children: []}], crossLinks: [],
+      })),
+    });
+    const node = page.getByRole('button', {name: '移動する項目', exact: true});
+    const target = page.getByRole('button', {name: '移動先', exact: true});
+    await expect(node).toBeVisible();
+    const from = await node.boundingBox(), to = await target.boundingBox();
+    const client = await context.newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: from.x + from.width / 2, y: from.y + from.height / 2}]});
+    await expect(node).toHaveClass(/dragging/);
+    await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: to.x + to.width / 2, y: to.y + to.height / 2}]});
+    await expect(target).toHaveAttribute('data-drop', 'child');
+    await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    const state = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
+    expect(state.roots).toHaveLength(1);
+    expect(state.roots[0].children[0].text).toBe('移動する項目');
+  } finally {
+    await context.close();
+  }
+});
