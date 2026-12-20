@@ -1,9 +1,7 @@
 {
   "id": "./",
-  "name": "> totonou. — 思考が、整う。",
+  "name": "> totonou.",
   "short_name": "> totonou.",
-  "description": "Mindmapで広げ、Markdownで整え、残す。",
-  "lang": "ja",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -11,22 +9,14 @@
   "theme_color": "#F7F5EE",
   "icons": [
     {
-      "src": "icons/icon-192.png?v=6.0.1",
+      "src": "./icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
+      "type": "image/png"
     },
     {
-      "src": "icons/icon-512.png?v=6.0.1",
+      "src": "./icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icons/icon-maskable-512.png?v=6.0.1",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
+      "type": "image/png"
     }
   ]
 }

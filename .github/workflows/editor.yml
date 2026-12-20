@@ -1,0 +1,91 @@
+name: Verify editor and publish versioned builds
+on:
+  push:
+    branches: [main, rebuild/totonou-phase3]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: editor
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Check Pages matches the static build
+        run: |
+          test "$(cat ../VERSION)" = "$(node -p 'require("./package.json").version')"
+          cd dist
+          while read -r file; do cmp "$file" "../../$file"; done < <(find . -type f)
+      - run: npm test
+      - run: node --check extension/extension.cjs
+      - run: npx playwright install --with-deps chromium
+      - name: Restore reference tests from v6.0.1 history
+        run: |
+          mkdir -p tests/legacy
+          git archive afded868fedf411466b5be6f19f18c43aa092391 tests tree.js recovery.js | tar -x -C tests/legacy
+      - run: npm run test:browser
+      - run: xvfb-run -a npm run test:vscode
+      - name: Package the PWA and extension
+        run: |
+          name="totonou-$(cat ../VERSION)"
+          mkdir -p .pack
+          cp ../LICENSE .
+          npm exec --yes --package=@vscode/vsce@3.7.1 -- vsce package --no-dependencies --out ".pack/$name.vsix"
+          unzip -tq ".pack/$name.vsix"
+          unzip -Z1 ".pack/$name.vsix" | grep '^extension/dist/assets/.*[.]js$'
+          (cd dist && zip -q -r "../.pack/$name-pwa.zip" .)
+          cd .pack
+          sha256sum *.zip *.vsix > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: totonou-build
+          include-hidden-files: true
+          path: editor/.pack/
+          if-no-files-found: error
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: totonou-build
+          path: packages
+      - name: Verify live Pages and create the release once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          (cd packages && sha256sum -c SHA256SUMS.txt)
+          base="https://chuta2323.github.io/totonou/"
+          # Wait for the exact build, including the worker, before tagging it.
+          for attempt in {1..45}; do
+            if curl -fsSL "${base}?build=$GITHUB_SHA" -o /tmp/home && cmp -s index.html /tmp/home; then break; fi
+            sleep 10
+          done
+          cmp index.html /tmp/home
+          for file in sw.js manifest.webmanifest assets/* ; do
+            curl -fsSL --retry 4 "${base}${file}?build=$GITHUB_SHA" -o /tmp/live
+            cmp "$file" /tmp/live
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$tag" packages/* --target "$GITHUB_SHA" --title "> totonou. $tag" --notes-file RELEASE.md
