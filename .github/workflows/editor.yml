@@ -33,7 +33,7 @@ jobs:
       - name: Restore reference tests from v6.0.1 history
         run: |
           mkdir -p tests/legacy
-          git archive afded868fedf411466b5be6f19f18c43aa092391 tests tree.js recovery.js | tar -x -C tests/legacy
+          git -C .. archive afded868fedf411466b5be6f19f18c43aa092391 tests tree.js recovery.js | tar -x -C tests/legacy
       - run: npm run test:browser
       - run: xvfb-run -a npm run test:vscode
       - name: Package the PWA and extension
