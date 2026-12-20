@@ -3,6 +3,12 @@ import type {Document, Node, Position, Edge} from './document.ts';
 declare const Tree: {
   DOCUMENT_ROOT_ID: string;
   MAX_LABEL: number;
+  MAX_TABLE_ROWS: number;
+  MAX_TABLE_COLS: number;
+  MAX_CELL_LENGTH: number;
+  tableInfo(text: string): {rows: string[][]; align: string[]} | null;
+  tableText(rows: string[][], align?: string[]): string;
+  pathFor(roots: Node[], id: string): number[] | null;
   parse(source: string, format: string, filename?: string): Document;
   toJson(doc: Document): string;
   toMarkdown(doc: Document): string;

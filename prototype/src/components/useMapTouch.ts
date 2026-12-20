@@ -1,0 +1,146 @@
+/** @file @brief Touch branch movement while preserving scrolling and pinch zoom. */
+import {useEffect, useRef, useState, type RefObject} from 'react';
+
+/** @brief Relative drop placement used by both mouse and touch gestures. */
+export type DropPosition = 'before' | 'after' | 'child';
+
+/** @brief Choose a drop position from the pointer's vertical position within the target. */
+export function dropPosition(bounds: DOMRect, y: number): DropPosition {
+  const relative = (y - bounds.top) / bounds.height;
+  return relative < 0.25 ? 'before' : relative > 0.75 ? 'after' : 'child';
+}
+
+/** @brief Start touch dragging only after a stationary press on a movable node. */
+export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: boolean,
+  move: (id: string, target: string, position: DropPosition) => void, edit: (id: string) => void) {
+  const handlers = useRef({move, edit});
+  handlers.current = {move, edit};
+  const [destination, setDestination] = useState<{id: string; position: DropPosition}>();
+  const [active, setActive] = useState<string>();
+  useEffect(() => {
+    const target = viewport.current;
+    if (!target || disabled) return;
+    let finger: {id: string; movable: boolean; x: number; y: number; started: number} | undefined;
+    let dragging = false;
+    let timer: number | undefined;
+    let lastTap: {id: string; at: number} | undefined;
+    let suppressClick = false;
+
+    /** @brief Release any drag and its visual indicators. */
+    function reset() {
+      window.clearTimeout(timer);
+      finger = undefined;
+      dragging = false;
+      setActive(undefined);
+      setDestination(undefined);
+    }
+
+    /** @brief Identify a valid target inside this map. */
+    function locate(touch: Touch) {
+      const node = document.elementFromPoint(touch.clientX, touch.clientY)?.closest<HTMLElement>('[data-map-node]');
+      const id = node?.dataset.mapNode;
+      if (!node || !id || id === finger?.id || node.dataset.root === 'true' || !target!.contains(node)) return;
+      return {id, position: dropPosition(node.getBoundingClientRect(), touch.clientY)};
+    }
+
+    /** @brief Arm one-finger touch dragging without interfering with short taps. */
+    function start(event: TouchEvent) {
+      if (event.touches.length !== 1) {
+        reset();
+        lastTap = undefined;
+        return;
+      }
+      suppressClick = false;
+      const node = (event.target as Element).closest<HTMLElement>('[data-map-node]');
+      const id = node?.dataset.mapNode;
+      if (!id) return;
+      const touch = event.touches[0];
+      finger = {id, movable: node.dataset.root !== 'true', x: touch.clientX, y: touch.clientY, started: Date.now()};
+      if (finger.movable) {
+        timer = window.setTimeout(() => {
+          if (!finger) return;
+          dragging = true;
+          setActive(finger.id);
+        }, 340);
+      }
+    }
+
+    /** @brief Track a drop target while allowing ordinary swipes to scroll. */
+    function track(event: TouchEvent) {
+      if (!finger || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      if (!dragging) {
+        if (Math.hypot(touch.clientX - finger.x, touch.clientY - finger.y) > 9) {
+          reset();
+          lastTap = undefined;
+        }
+        return;
+      }
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+      setDestination(locate(touch));
+    }
+
+    /** @brief Commit the drop or use two short taps to edit the selected node. */
+    function end(event: TouchEvent) {
+      if (!finger || event.touches.length) return;
+      if (dragging) {
+        const next = locate(event.changedTouches[0]);
+        suppressClick = true;
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        if (next) {
+          handlers.current.move(finger.id, next.id, next.position);
+        }
+        lastTap = undefined;
+      } else if (Date.now() - finger.started < 340) {
+        const now = Date.now();
+        if (lastTap?.id === finger.id && now - lastTap.at < 350) {
+          suppressClick = true;
+          if (event.cancelable) {
+            event.preventDefault();
+          }
+          handlers.current.edit(finger.id);
+          lastTap = undefined;
+        } else {
+          lastTap = {id: finger.id, at: now};
+        }
+      }
+      reset();
+    }
+
+    /** @brief Cancel only the synthetic click immediately following a handled gesture. */
+    function click(event: MouseEvent) {
+      if (!suppressClick || event.detail === 0) return;
+      suppressClick = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }
+
+    /** @brief Suppress the native menu while this editor owns a node long press. */
+    function contextMenu(event: MouseEvent) {
+      if (finger?.movable) {
+        event.preventDefault();
+      }
+    }
+
+    target.addEventListener('touchstart', start, {passive: true});
+    target.addEventListener('touchmove', track, {passive: false});
+    target.addEventListener('touchend', end, {passive: false});
+    target.addEventListener('touchcancel', reset);
+    target.addEventListener('click', click, true);
+    target.addEventListener('contextmenu', contextMenu);
+    return () => {
+      window.clearTimeout(timer);
+      target.removeEventListener('touchstart', start);
+      target.removeEventListener('touchmove', track);
+      target.removeEventListener('touchend', end);
+      target.removeEventListener('touchcancel', reset);
+      target.removeEventListener('click', click, true);
+      target.removeEventListener('contextmenu', contextMenu);
+    };
+  }, [viewport, disabled]);
+  return {active: disabled ? undefined : active, destination: disabled ? undefined : destination};
+}

@@ -59,3 +59,15 @@ test('rejects a structural Markdown rewrite when source formatting would be lost
   assert.throws(() => editDocument(document, {kind: 'add', id: ROOT_ID}), /Markdown原文/);
   assert.equal(writeDocument(document, 'markdown'), source);
 });
+
+test('structured table and image edits preserve the existing JSON schema and metadata', () => {
+  const document = readDocument('{"schemaVersion":1,"titleHeading":true,"title":"Title","roots":[{"text":"Node","children":[],"custom":5}],"crossLinks":[]}', 'json');
+  const table = editDocument(document, {kind: 'table', id: document.roots[0].id, insert: true,
+    value: JSON.stringify({rows: [['Heading', 'Other'], ['a||b', 'Value']], align: ['right', 'left']})});
+  assert.deepEqual(Tree.tableInfo(table.roots[0].children[0].text), {rows: [['Heading', 'Other'], ['a\\|\\|b', 'Value']], align: ['right', 'left']});
+  assert.equal(JSON.parse(writeDocument(table, 'json')).roots[0].custom, 5);
+  const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=';
+  const result = editDocument(table, {kind: 'image', id: ROOT_ID, insert: true, value: JSON.stringify({src, alt: '図'})});
+  assert.deepEqual(Tree.imageInfo(result.roots.at(-1)?.text ?? ''), {src, alt: '図'});
+  assert.throws(() => editDocument(table, {kind: 'image', id: ROOT_ID, insert: true, value: JSON.stringify({src: 'https://example.invalid/', alt: ''})}));
+});

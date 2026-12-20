@@ -1,5 +1,12 @@
 /** @file @brief Shared editor-to-host interface. */
 import type {Document} from '../domain/document.ts';
+/** @brief Uncommitted editor state tied to the saved document. */
+export interface EditorDraft {
+  kind: 'markdown' | 'rename' | 'note' | 'image' | 'table';
+  value: string;
+  path: number[];
+  insert: boolean;
+}
 /** @brief Host document state. */
 export interface Snapshot {doc: Document; revision: number; status: string; busy?: boolean; canUndo?: boolean; canRedo?: boolean; format: 'json'|'markdown'}
 /** @brief Environment-dependent document operations. */
@@ -9,6 +16,8 @@ export interface Platform {
   start(): void;
   commit(doc: Document, revision: number): void | Promise<void>;
   save(): void;
+  readDraft?(): EditorDraft | undefined;
+  writeDraft?(draft: EditorDraft | undefined, revision: number): void;
   undo(): void;
   redo(): void;
   exportFile?(format: 'md' | 'opml' | 'svg' | 'png'): Promise<void>;

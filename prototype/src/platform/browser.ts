@@ -1,12 +1,16 @@
 /** @file @brief Isolated browser persistence and logical edit history. */
 import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
 import ImageExport from './browser/image-export.mjs';
-import type {Platform, Snapshot} from './types.ts';
+import type {EditorDraft, Platform, Snapshot} from './types.ts';
 
 /** @brief Create a browser host with a single recovery document.
  * @return Browser platform */
 export function browserPlatform(): Platform {
   const key = 'totonou-phase1:' + new URL('./', location.href).pathname + ':document';
+  const draftKey = key + ':draft';
+  let draftBaseline: string | null = null;
+  const recoveryDisabled = new URLSearchParams(location.search).has('no-recovery');
+  let documentStamp: {doc: Document; text: string} | undefined;
   let baseline: string|null = null;
   let blocked = false;
   let state: Snapshot = {doc:readDocument('# 無題\n- 項目\n','markdown'),revision:0,status:'編集できます',format:'json'};
@@ -16,9 +20,12 @@ export function browserPlatform(): Platform {
   let listener: (value:Snapshot)=>void = ()=>{};
   try {
     baseline = localStorage.getItem(key);
+    if (!recoveryDisabled) {
+      draftBaseline = localStorage.getItem(draftKey);
+    }
     if (baseline !== null) {
       state.doc = readDocument(baseline, 'json');
-    } else if (!new URLSearchParams(location.search).has('no-recovery')) {
+    } else if (!recoveryDisabled) {
       const previousKey = 'totonou:recovery:' + new URL('./', location.href).pathname;
       const previous = localStorage.getItem(previousKey);
       if (previous !== null) {
@@ -82,8 +89,59 @@ export function browserPlatform(): Platform {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /** @brief Identify the exact document a draft applies to. */
+  function stampDocument(): string {
+    if (documentStamp?.doc !== state.doc) {
+      documentStamp = {doc: state.doc, text: writeDocument(state.doc, 'json')};
+    }
+    return documentStamp.text;
+  }
+
+  /** @brief Validate stored draft settings before restoring the draft. */
+  function readDraft(): EditorDraft | undefined {
+    if (blocked || recoveryDisabled || draftBaseline === null) return;
+    try {
+      const record = JSON.parse(draftBaseline);
+      const draft = record.draft as EditorDraft;
+      if (record.document !== stampDocument() || !draft ||
+          !['markdown', 'rename', 'note', 'image', 'table'].includes(draft.kind) ||
+          typeof draft.value !== 'string' || typeof draft.insert !== 'boolean' ||
+          !Array.isArray(draft.path) || !draft.path.every(index => Number.isSafeInteger(index) && index >= 0)) return;
+      if (draft.kind === 'image' || draft.kind === 'table') {
+        const media = JSON.parse(draft.value);
+        if (draft.kind === 'image' && (typeof media.src !== 'string' || typeof media.alt !== 'string')) return;
+        if (draft.kind === 'table' && (!Array.isArray(media.rows) || !media.rows.length || !Array.isArray(media.align) ||
+            !media.rows.every((row: unknown) => Array.isArray(row) && row.length === media.align.length && row.every(cell => typeof cell === 'string')))) return;
+      }
+      return draft;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** @brief Store a draft without clobbering a newer one saved in another tab. */
+  function writeDraft(draft: EditorDraft | undefined, revision: number) {
+    if (blocked || recoveryDisabled || revision !== state.revision) return;
+    try {
+      if (localStorage.getItem(key) !== baseline || localStorage.getItem(draftKey) !== draftBaseline) return;
+      if (draft) {
+        const raw = JSON.stringify({document: stampDocument(), draft});
+        localStorage.setItem(draftKey, raw);
+        draftBaseline = raw;
+      } else if (draftBaseline !== null) {
+        localStorage.removeItem(draftKey);
+        draftBaseline = null;
+      }
+    } catch {
+      state.status = '入力途中の内容を復元用に保存できませんでした。';
+      publish();
+    }
+  }
+
   return {
     kind:'browser',
+    readDraft,
+    writeDraft,
     subscribe(fn){listener=fn;publish();return ()=>{listener=()=>{};};},
     start(){},
     commit(doc,revision){if(revision!==state.revision)return;remember(undo,state.doc);redo.length=0;replace(doc);},

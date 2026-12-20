@@ -3,12 +3,15 @@ import {useRef, type ChangeEvent} from 'react';
 import type {Platform, Snapshot} from '../platform/types.ts';
 
 /** @brief Render host commands without accessing any storage APIs. */
-export function Header({platform, state, editing, markdown, toggleView}: {
+export function Header({platform, state, editing, markdown, toggleView, print, zoom, changeZoom}: {
   platform: Platform;
   state: Snapshot;
   editing: boolean;
   markdown: boolean;
   toggleView: () => void;
+  print?: () => void;
+  zoom: number;
+  changeZoom: (value: number) => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const disabled = state.busy || editing;
@@ -33,12 +36,17 @@ export function Header({platform, state, editing, markdown, toggleView}: {
   return <header>
     <strong>&gt; totonou.</strong>
     <button disabled={disabled} onClick={toggleView}>{markdown ? 'Mindmapへ' : 'Markdownへ'}</button>
+    {!markdown && <label className="zoom-control">倍率 <input aria-label="倍率" type="range" min="25" max="250"
+      value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
+      <output>{Math.round(zoom * 100)}%</output>
+    </label>}
     <div className="spacer"/>
     {platform.open && <>
       <button disabled={disabled} onClick={openFile}>開く</button>
       <input ref={file} hidden type="file" accept=".json,.md,.opml,.mm,.txt" onChange={importFile}/>
     </>}
     <button disabled={disabled} onClick={saveDocument}>保存</button>
+    {print && <button disabled={disabled} onClick={print}>印刷</button>}
     {platform.exportFile && <select aria-label="書き出し形式" disabled={disabled} value=""
       onChange={event => {
         const format = event.target.value;

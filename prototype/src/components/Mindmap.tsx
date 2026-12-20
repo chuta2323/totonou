@@ -1,29 +1,35 @@
 /** @file @brief Interactive display of the current document layout. */
 import {useRef, type DragEvent} from 'react';
+import {dropPosition, useMapTouch} from './useMapTouch.ts';
+import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled}: {
+export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom}: {
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
   edit: (id: string) => void;
   move: (id: string, target: string, position: 'before' | 'after' | 'child') => void;
   disabled: boolean;
+  zoom: number;
+  changeZoom: (zoom: number) => void;
 }) {
+  const viewport = useMapZoom(zoom, changeZoom);
+  const touch = useMapTouch(viewport, disabled, move, edit);
   const dragged = useRef<string | null>(null);
 
   /** @brief Move within the map using one of three drop zones on a target. */
   function drop(event: DragEvent<HTMLButtonElement>, target: string) {
     if (disabled || !dragged.current || target === ROOT_ID) return;
     event.preventDefault();
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const relative = (event.clientY - bounds.top) / bounds.height;
-    move(dragged.current, target, relative < 0.25 ? 'before' : relative > 0.75 ? 'after' : 'child');
+    move(dragged.current, target, dropPosition(event.currentTarget.getBoundingClientRect(), event.clientY));
     dragged.current = null;
   }
 
-  return <main aria-label="マインドマップ">
+  return <main ref={viewport} className="map-viewport" aria-label="マインドマップ">
+    <div className="map-extent" style={{width: layout.width * zoom, height: layout.height * zoom}}>
+    <div className="map-canvas" style={{width: layout.width, height: layout.height, transform: `scale(${zoom})`}}>
     <svg width={layout.width} height={layout.height} aria-label="接続線" className="edges">
       {layout.edges.map((edge, index) => <path key={index} d={Tree.edgePath(edge)}/>)}
       {layout.crossLinks.map((edge, index) => <path key={index} d={Tree.crossPath(edge)} className="arrow"/>)}
@@ -31,7 +37,8 @@ export function Mindmap({layout, selected, select, edit, move, disabled}: {
     {layout.nodes.map(node => {
       const id = node.id ?? ROOT_ID;
       return <div key={id}>
-        <button className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '')}
+        <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : undefined}
+          className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
           style={{left: node.x, top: node.y, width: node.w, height: node.h}}
           onClick={() => select(id)} onDoubleClick={() => edit(id)}
           draggable={!disabled && !node.root}
@@ -47,10 +54,17 @@ export function Mindmap({layout, selected, select, edit, move, disabled}: {
             }
           }}
           onDrop={event => drop(event, id)}>
-          {node.image ? <img src={node.image.src} alt={node.image.alt}/> : node.lines.join('\n')}
+          {node.image ? <img src={node.image.src} alt={node.image.alt}/> : node.table
+            ? <span className="node-table" style={{gridTemplateColumns: `repeat(${node.table.align.length}, minmax(0, 1fr))`}}>
+                {node.table.rows.flatMap((row, rowIndex) => row.map((cell, col) =>
+                  <span key={rowIndex + ':' + col} className={rowIndex === 0 ? 'table-heading' : ''}
+                    style={{textAlign: node.table!.align[col] as 'left' | 'center' | 'right' || 'left'}}>{cell.replace(/\\\|/g, '|')}</span>))}
+              </span>
+            : node.lines.join('\n')}
         </button>
         {node.noteBox && <small className="note" style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</small>}
       </div>;
     })}
+    </div></div>
   </main>;
 }

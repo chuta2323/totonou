@@ -21,13 +21,14 @@ const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'root
 const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
 
 /** @brief Legacy layout result. */
-export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; childCount: number; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
+export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
 /** @brief Layout edge. */
 export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */
 export type Format = 'json' | 'markdown';
 /** @brief A single logical edit. */
-export type Edit = {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
+export type MediaKind = 'table' | 'image';
+export type Edit = {kind: MediaKind; id: string; value: string; insert: boolean} | {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
   {kind: 'drop'; id: string; target: string; position: 'before' | 'after' | 'child'} |
   {kind: 'arrow'; id: string; target: string};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
@@ -138,6 +139,21 @@ function patchMarkdown(original: Document, edited: Document, edit: Edit): string
   if (matches.length !== 1) throw Error('原文の変更位置を特定できません。Markdown原文で編集してください。');
   return matches[0];
 }
+/** @brief Serialize form values to the established Markdown node representation. */
+function mediaText(kind: MediaKind, value: string): string {
+  const data = JSON.parse(value);
+  if (kind === 'image') {
+    const label = '![' + data.alt + '](' + data.src + ')';
+    if (!Tree.imageInfo(label)) throw Error('代替テキストと画像形式を確認してください。');
+    return label;
+  }
+  // A pipe preceded by an even number of backslashes still needs escaping.
+  const rows = (data.rows as string[][]).map(row => row.map(cell => cell.replace(/\\*\|/g, token =>
+    token.length % 2 === 1 ? token.slice(0, -1) + '\\|' : token)));
+  const label = Tree.tableText(rows, data.align);
+  if (!Tree.tableInfo(label)) throw Error('表の行数、列数、セルの長さを確認してください。');
+  return label;
+}
 /** @brief Apply one edit without mutating the input.
  * @param [in] doc Original document
  * @param [in] edit Requested edit
@@ -157,6 +173,14 @@ export function editDocument(doc: Document, edit: Edit): Document {
       if (!found || !Tree.isTextNode(found.item)) throw Error('この項目は検証版では編集できません。');
       if (edit.text.length > Tree.MAX_LABEL || !edit.text.trim()) throw Error('文字数または入力内容が不正です。');
       found.item.text = edit.text;
+    }
+  } else if (edit.kind === 'image' || edit.kind === 'table') {
+    const label = mediaText(edit.kind, edit.value);
+    if (edit.insert) {
+      (found?.item.children ?? next.roots).push(Tree.node(label, [], 'list'));
+    } else {
+      if (!found) throw Error('画像または表の項目を選んでください。');
+      found.item.text = label;
     }
   } else if (edit.kind === 'note') {
     const node = root ? next : found?.item;

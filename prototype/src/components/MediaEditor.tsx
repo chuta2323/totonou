@@ -1,0 +1,93 @@
+/** @file @brief Structured table and embedded image controls. */
+import {useRef, useState, type ChangeEvent} from 'react';
+import {Tree} from '../domain/document.ts';
+
+/** @brief Editable table data in the same format as the tree model. */
+type Table = NonNullable<ReturnType<typeof Tree.tableInfo>>;
+const ALIGNMENTS = [['', '指定なし'], ['left', '左揃え'], ['center', '中央揃え'], ['right', '右揃え']];
+
+/** @brief Edit individual cells while preserving the table's column alignment. */
+export function TableFields({value, change, disabled}: {
+  value: string; change: (value: string) => void; disabled: boolean;
+}) {
+  const table: Table = JSON.parse(value);
+  const columns = table.rows[0].length;
+
+  /** @brief Resize the grid using the existing format limits. */
+  function resize(rows: number, width: number) {
+    const next = Array.from({length: rows}, (_, row) =>
+      Array.from({length: width}, (_, col) => table.rows[row]?.[col] ?? ''));
+    change(JSON.stringify({rows: next, align: Array.from({length: width}, (_, col) => table.align[col] ?? '')}));
+  }
+
+  return <fieldset disabled={disabled} className="table-fields">
+    <legend>表を編集</legend>
+    <div className="table-scroll"><table><tbody>
+      <tr>{table.align.map((align, col) => <td key={col}>
+        <select aria-label={`${col + 1}列目の揃え方`} value={align} onChange={event => {
+          table.align[col] = event.target.value;
+          change(JSON.stringify(table));
+        }}>
+          {ALIGNMENTS.map(([code, label]) => <option value={code} key={code}>{label}</option>)}
+        </select>
+      </td>)}</tr>
+      {table.rows.map((row, index) => <tr key={index}>{row.map((cell, col) => <td key={col}>
+        <input aria-label={`${index + 1}行${col + 1}列`} maxLength={Tree.MAX_CELL_LENGTH}
+          value={cell} onChange={event => {
+            table.rows[index][col] = event.target.value;
+            change(JSON.stringify(table));
+          }}/>
+      </td>)}</tr>)}
+    </tbody></table></div>
+    <div className="media-controls">
+      <button type="button" disabled={table.rows.length >= Tree.MAX_TABLE_ROWS} onClick={() => resize(table.rows.length + 1, columns)}>行を追加</button>
+      <button type="button" disabled={table.rows.length <= 1} onClick={() => resize(table.rows.length - 1, columns)}>末尾行を削除</button>
+      <button type="button" disabled={columns >= Tree.MAX_TABLE_COLS} onClick={() => resize(table.rows.length, columns + 1)}>列を追加</button>
+      <button type="button" disabled={columns <= 1} onClick={() => resize(table.rows.length, columns - 1)}>末尾列を削除</button>
+    </div>
+  </fieldset>;
+}
+
+/** @brief Select a local image or change its alternative text. */
+export function ImageFields({value, change, disabled}: {
+  value: string; change: (value: string) => void; disabled: boolean;
+}) {
+  const image: {src: string; alt: string} = JSON.parse(value);
+  const latest = useRef(image);
+  latest.current = image;
+  const [error, setError] = useState('');
+  const [reading, setReading] = useState(false);
+
+  /** @brief Read a supported image locally and enforce the document size limit. */
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setError('');
+    if (file.size > 180_000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setError('180 KB以下のPNG、JPEG、WebPを選んでください。');
+      return;
+    }
+    const reader = new FileReader();
+    setReading(true);
+    reader.onloadend = () => {
+      setReading(false);
+      const src = reader.result;
+      if (typeof src !== 'string' || !Tree.imageInfo('![](' + src + ')')) {
+        setError('画像を読み込めませんでした。');
+        return;
+      }
+      change(JSON.stringify({...latest.current, src}));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  return <fieldset disabled={disabled} className="image-fields">
+    <legend>画像を編集</legend>
+    {image.src && <img src={image.src} alt={image.alt}/>}
+    <label>画像ファイル <input type="file" accept="image/png,image/jpeg,image/webp" disabled={reading} onChange={chooseFile}/></label>
+    <label>代替テキスト <input aria-label="代替テキスト" maxLength={100} value={image.alt}
+      onChange={event => change(JSON.stringify({...image, alt: event.target.value}))}/></label>
+    {error && <span role="alert">{error}</span>}
+  </fieldset>;
+}

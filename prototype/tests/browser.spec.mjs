@@ -149,3 +149,60 @@ test('keeps the draft on rejected VS Code updates', async ({page}) => {
   await expect(page.getByRole('status')).toContainText('競合');
   await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('入力中の見出し');
 });
+
+test('table and text drafts survive reload without entering undo history before confirmation', async ({page}) => {
+  await page.goto('/one/');
+  await page.getByRole('button', {name: '編集', exact: true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('保存前タイトル');
+  await page.reload();
+  await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('保存前タイトル');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('button', {name: '保存前タイトル', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: '表を追加', exact: true}).click();
+  await page.getByRole('textbox', {name: '1行1列', exact: true}).fill('科目');
+  await page.getByRole('button', {name: '行を追加', exact: true}).click();
+  await page.getByRole('textbox', {name: '3行1列', exact: true}).fill('数学');
+  await page.reload();
+  await expect(page.getByRole('textbox', {name: '3行1列', exact: true})).toHaveValue('数学');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('button', {name: /科目.*数学/})).toBeVisible();
+  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await expect(page.getByRole('button', {name: /科目.*数学/})).toHaveCount(0);
+});
+
+test('loads a local image and prepares full-document print content', async ({page}) => {
+  await page.addInitScript(() => { window.print = () => { window.printed = true; }; });
+  await page.goto('/one/');
+  await page.getByRole('button', {name: '画像を追加'}).click();
+  await page.locator('.image-fields input[type=file]').setInputFiles({
+    name: 'one.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=', 'base64'),
+  });
+  await expect(page.locator('.image-fields img')).toHaveCount(1);
+  await page.getByRole('textbox', {name: '代替テキスト'}).fill('サンプル画像');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('img', {name: 'サンプル画像'})).toBeVisible();
+  await page.getByRole('button', {name: '印刷', exact: true}).click();
+  await expect.poll(() => page.evaluate(() => window.printed)).toBe(true);
+  await page.emulateMedia({media: 'print'});
+  await expect(page.locator('.print-view img')).toBeVisible();
+  await expect(page.getByRole('button', {name: '保存', exact: true})).toBeHidden();
+});
+
+test('two-finger pinch changes the map scale', async ({browser}) => {
+  const context = await browser.newContext({hasTouch: true, isMobile: true});
+  try {
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:4173/one/');
+    await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('100');
+    const bounds = await page.locator('.map-viewport').boundingBox();
+    const client = await context.newCDPSession(page);
+    const y = bounds.y + 60;
+    await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 100, y, id: 1}, {x: 200, y, id: 2}]});
+    await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 65, y, id: 1}, {x: 235, y, id: 2}]});
+    await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('170');
+  } finally {
+    await context.close();
+  }
+});
