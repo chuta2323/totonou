@@ -599,6 +599,33 @@ test('pasted outline supports explicit format and cancels replacement', async ({
   await expect(page.getByRole('button', {name: '置き換え', exact: true})).toHaveCount(0);
 });
 
+/** @brief Protect a recovered edit and allow replacement after a JSON backup. */
+test('replacement distinguishes a recovered edit from a JSON backup', async ({page}) => {
+  await page.goto('/one/');
+  const file = page.locator('input[type=file]');
+  const loadMarkdown = (name, text) => file.setInputFiles({
+    name, mimeType: 'text/markdown', buffer: Buffer.from(text),
+  });
+  await loadMarkdown('first.md', '# 計画\n- 先に残す\n');
+  const original = page.getByRole('button', {name: '先に残す', exact: true});
+  await expect(original).toBeVisible();
+  await page.reload();
+  const warning = page.waitForEvent('dialog');
+  const pendingImport = loadMarkdown('second.md', '# 別の計画\n- 新しい項目\n');
+  const dialog = await warning;
+  expect(dialog.message()).toContain('JSONに保存していない変更');
+  await dialog.dismiss();
+  await pendingImport;
+  await expect(original).toBeVisible();
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name: '保存', exact: true}).click();
+  expect((await download).suggestedFilename()).toBe('計画.json');
+  await page.reload();
+  await loadMarkdown('second.md', '# 別の計画\n- 新しい項目\n');
+  await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
+});
+
 /** @brief Keep original image bytes in Markdown and show a bounded edit field. */
 test('Markdown compacts embedded images without changing saved bytes', async ({page}) => {
   const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=';

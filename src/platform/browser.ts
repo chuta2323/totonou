@@ -10,6 +10,7 @@ import type {EditorDraft, ImportFormat, Platform, Snapshot} from './types.ts';
 export function browserPlatform(): Platform {
   const path = new URL('./', location.href).pathname;
   const key = 'totonou-phase1:' + path + ':document';
+  const backupKey = key + ':file-backup';
   const widthKey = 'totonou:node-width:' + path;
   const spacingKey = 'totonou:aligned-layout:' + path;
   const mapViewKey = key + ':map-view';
@@ -24,6 +25,7 @@ export function browserPlatform(): Platform {
   let blocked = false;
   let state: Snapshot = {doc:readDocument('# 無題\n- 項目\n','markdown'),revision:0,status:recoveryDisabled ? '自動保存なし' : '編集できます',format:'json'};
   delete state.doc.originalMarkdown;
+  let backedUpDocument: string | undefined = stampDocument();
   const undo: Document[] = [], redo: Document[] = [];
   const sizes = new WeakMap<Document, number>();
   let listener: (value:Snapshot)=>void = ()=>{};
@@ -33,7 +35,9 @@ export function browserPlatform(): Platform {
       draftBaseline = localStorage.getItem(draftKey);
       mapViewBaseline = localStorage.getItem(mapViewKey);
       if (baseline !== null) {
+        backedUpDocument = undefined;
         state.doc = readDocument(baseline, 'json');
+        if (localStorage.getItem(backupKey) === baseline) backedUpDocument = stampDocument();
       } else {
         const previousKey = 'totonou:recovery:' + path;
         const previous = localStorage.getItem(previousKey);
@@ -41,6 +45,7 @@ export function browserPlatform(): Platform {
           const record = JSON.parse(previous);
           if (record.version !== 1 || !record.document) throw Error('現行版の復元データを読み取れません。');
           state.doc = readDocument(JSON.stringify(record.document), 'json');
+          backedUpDocument = record.exported === true ? stampDocument() : undefined;
           state.status = '現行版の保存文書を読み込みました。';
           legacyView = parseMapView(record.mapViewport, record.folded);
           try {
@@ -69,8 +74,11 @@ export function browserPlatform(): Platform {
       }
       const raw = stampDocument();
       if (raw.length>8_000_000) throw Error('保存容量の上限です。');
-      localStorage.setItem(key,raw);
-      baseline = raw;
+      if (raw !== baseline) {
+        localStorage.removeItem(backupKey);
+        localStorage.setItem(key,raw);
+        baseline = raw;
+      }
       state.status = '自動保存済み';
     } catch {
       state.status = '自動保存不可。JSONを出力してください。';
@@ -126,6 +134,17 @@ export function browserPlatform(): Platform {
       sizes.set(state.doc, documentStamp.text.length);
     }
     return documentStamp.text;
+  }
+
+  /** @brief Associate a JSON backup with the current browser recovery record. */
+  function markJsonBackup() {
+    backedUpDocument = stampDocument();
+    if (recoveryDisabled || blocked || baseline !== backedUpDocument) return;
+    try {
+      if (localStorage.getItem(key) === baseline) localStorage.setItem(backupKey, backedUpDocument);
+    } catch {
+      // The JSON file is still available if browser storage is full.
+    }
   }
 
   /** @brief Validate stored draft settings before restoring the draft. */
@@ -215,13 +234,17 @@ export function browserPlatform(): Platform {
       const json = format === 'json' || (format === 'auto' && (/\.json$/i.test(name) ||
         (!/\.(md|markdown|opml|mm|txt|xml)$/i.test(name) && /^\s*\{\s*"schemaVersion"/.test(raw))));
       const doc = json ? readDocument(raw, 'json', name) : Tree.parse(raw, format, name);
-      const warning = doc.warning;
-      if (typeof warning === 'string' && !window.confirm(warning + '\n読み込みますか？')) return;
-      if (state.revision > 0 && !window.confirm('現在の文書を置き換えますか？ 必要なら先にJSONで保存してください。')) return;
+      const warnings = [];
+      if (typeof doc.warning === 'string') warnings.push(doc.warning);
+      if (stampDocument() !== backedUpDocument) {
+        warnings.push('JSONに保存していない変更を置き換えます。');
+      }
+      if (warnings.length > 0 && !window.confirm(warnings.join('\n') + '\n読み込みますか？')) return;
       delete doc.originalMarkdown;
       remember(undo, state.doc);
       redo.length = 0;
       replace(doc);
+      if (json && name) markJsonBackup();
     } catch (error) {
       state.status = String(error);
       publish();
@@ -270,6 +293,7 @@ export function browserPlatform(): Platform {
     },
     save() {
       download(stampDocument(), filename(state.doc.title, 'json'), 'application/json');
+      markJsonBackup();
     },
     async exportFile(format) {
       try {
