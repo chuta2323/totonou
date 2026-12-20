@@ -33,5 +33,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: totonou-packages
-          path: .pack/
+          path: |
+            .pack/*.zip
+            .pack/*.vsix
+            .pack/SHA256SUMS.txt
+          include-hidden-files: true
           if-no-files-found: error
