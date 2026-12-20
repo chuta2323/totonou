@@ -1,5 +1,7 @@
 name: Verify and package
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -24,12 +26,21 @@ jobs:
       - run: xvfb-run -a npm run test:vscode
       - run: npm run package:pwa
       - run: npm run package:vscode
+      - name: Rehearse the Pages check with the unpacked ZIP
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          unzip -q .pack/*-pwa.zip -d "$RUNNER_TEMP/site/totonou"
+          python3 -m http.server 4175 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" &
+          trap 'kill $!' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:4175/totonou/ >/dev/null
+          node scripts/check-site.mjs http://127.0.0.1:4175/totonou/
       - run: |
           cd .pack
           sha256sum *.zip *.vsix > SHA256SUMS.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+          include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
           name: totonou-packages
@@ -39,3 +50,82 @@ jobs:
             .pack/SHA256SUMS.txt
           include-hidden-files: true
           if-no-files-found: error
+  site:
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      pages: read
+      contents: read
+    steps:
+      - name: Check Pages source and current release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mode=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          echo "Pages source = $mode"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$mode" = workflow
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[] | select(.name | endswith("-pwa.zip")) | [.browser_download_url, .digest] | @tsv')
+          read -r url digest <<< "$asset"
+          curl -fsSL --retry 3 "$url" -o rollback.zip
+          echo "${digest#sha256:}  rollback.zip" | sha256sum -c -
+          unzip -tq rollback.zip
+          echo "Rollback: $url $digest" >> "$GITHUB_STEP_SUMMARY"
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, site]
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and main before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(node -p "require('./package.json').version")
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$tags"; then exit 1; fi
+      - id: publish
+        uses: actions/deploy-pages@v4
+  release:
+    needs: deploy
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: totonou-packages
+          path: packages
+      - run: |
+          cd packages
+          sha256sum -c SHA256SUMS.txt
+          unzip -q *-pwa.zip -d ../dist
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/check-site.mjs
+      - name: Release verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(node -p "require('./package.json').version")
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$tag" packages/* --target "$GITHUB_SHA" --title "> totonou. $tag" --notes-file RELEASE.md

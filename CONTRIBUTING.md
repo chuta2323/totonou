@@ -34,3 +34,11 @@ PRのCIでは配布ファイルを生成します。公開時はPagesの配信�
 ## 項目名を変更したとき
 
 `src/App.tsx` の `confirmText` が確定操作を受け、`src/application/node-entry.ts` の `renameText` で文書を更新してホストの `commit` に渡します。PWAは `src/platform/browser.ts` でブラウザに自動保存し、VS Codeは `extension/extension.ts` から標準の文書編集を適用します。
+
+## 公開と復旧
+
+公開前に `package.json` とロックファイルの版を合わせ、`RELEASE.md` を更新します。PRの `site` ジョブで直前の配布ZIPと照合値を確認し、Pagesの配信元がGitHub Actionsになってからmainにマージします。mainへのpushでのみ、未使用のタグを確認してPagesに公開します。手動実行は検証のみです。
+
+Pages用成果物は隠しファイルの `.nojekyll` も含めます。公開後、ZIPと配信ファイルの一致、起動、オフライン再読込を確認してから同じコミットのReleaseを作成します。IIS設定と `.nojekyll` はHTTP照合の対象外です。
+
+公開後に障害が発生したら、直前の正常なPages実行のdeployジョブだけを再実行します。初回移行時や成果物の期限切れ時は、siteジョブに記録したZIPをSHA-256で照合し、展開した内容をPages用成果物として再配信します。ブラウザ保存を削除せず、オンラインで開き直し、全タブを閉じてから再起動し、旧版のワーカーと文書の復元を確認します。
