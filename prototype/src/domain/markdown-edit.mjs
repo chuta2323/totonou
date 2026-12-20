@@ -1,4 +1,5 @@
 /** @file @brief Markdownソースの箇条書き編集。 */
+import Tree from './tree.mjs';
 'use strict';
 const MarkdownEdit = (() => {
   const INDENT = 2;

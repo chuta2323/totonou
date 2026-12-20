@@ -1,7 +1,7 @@
 /** @file @brief Convert unfinished input from the existing browser recovery record. */
 import {ROOT_ID, Tree, type Document} from '../../domain/document.ts';
 import type {EditorDraft} from '../types.ts';
-import MarkdownEdit from './markdown-edit.mjs';
+import MarkdownEdit from '../../domain/markdown-edit.mjs';
 
 /** @brief Subset of the old editor recovery record used to recover uncommitted input. */
 interface LegacyRecord {

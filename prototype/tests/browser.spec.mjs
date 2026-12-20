@@ -250,3 +250,17 @@ test('touch long press moves a branch into another node', async ({browser}) => {
     await context.close();
   }
 });
+
+test('Markdown list commands and inline styles update the source without changing the saved document prematurely', async ({page}) => {
+  await page.goto('/one/');
+  await page.getByRole('button', {name: 'Markdownへ'}).click();
+  const source = page.getByRole('textbox', {name: 'Markdown原文'});
+  await source.fill('# 文書\n- 一つ');
+  await source.press('End');
+  await source.press('Enter');
+  await expect(source).toHaveValue('# 文書\n- 一つ\n- ');
+  await source.evaluate(element => element.setSelectionRange(7, 9));
+  await page.getByRole('button', {name: '太字', exact: true}).click();
+  await expect(source).toHaveValue('# 文書\n- **一つ**\n- ');
+  expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
+});
