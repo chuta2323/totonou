@@ -24,6 +24,8 @@ test('edit, history, persistence, isolation and offline restart',async({page,con
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.goto('/two/');
   await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await page.goto('/one/?no-recovery');
+  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
 });
 /** @brief Recovery-disabled sessions must leave all stored records untouched. */
 test('no-recovery isolates the document, history and draft from storage', async ({page}) => {
@@ -492,7 +494,7 @@ test('narrow map opens secondary actions from the menu and the node context menu
   await page.setViewportSize({width: 420, height: 700});
   await page.goto('/one/');
   const menu = page.getByRole('button', {name: 'その他の編集操作'});
-  const note = page.getByRole('button', {name: '注釈', exact: true});
+  const note = page.getByRole('button', {name: '表を追加', exact: true});
   await expect(note).toHaveCount(0);
   await menu.click();
   await expect(note).toBeVisible();
@@ -644,4 +646,114 @@ test('Markdown compacts embedded images without changing saved bytes', async ({p
   await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document:draft'))).toContain(expected);
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toContain(expected);
+});
+
+test('large JSON retains draft recovery after the browser records a file backup', async ({page}) => {
+  await page.goto('/one/');
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 202;
+    const context = canvas.getContext('2d');
+    const pixels = context.createImageData(202, 202);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      pixels.data[i] = Math.random() * 255;
+      pixels.data[i + 1] = Math.random() * 255;
+      pixels.data[i + 2] = Math.random() * 255;
+      pixels.data[i + 3] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL();
+  });
+  const document = {schemaVersion: 1, title: '画像入り', titleHeading: true, roots: [
+    {text: '準備', children: []},
+    ...Array.from({length: 7}, (_, i) => ({text: '![画像' + i + '](' + png + ')', children: []})),
+  ]};
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'large.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(document)),
+  });
+  const subject = page.getByRole('button', {name: '準備', exact: true});
+  await subject.dblclick();
+  await page.getByRole('textbox', {name: '項目名'}).fill('入力途中');
+  await page.reload();
+  await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('入力途中');
+});
+
+test('protects a draft owned by another tab and offers export for a mismatched record', async ({page, context}) => {
+  const key = 'totonou-phase1:/one/:document';
+  await page.goto('/one/');
+  const other = await context.newPage();
+  await other.goto(page.url());
+  const node = tab => tab.getByRole('button', {name: '項目', exact: true});
+  const draft = tab => tab.getByRole('textbox', {name: '項目名'});
+  await node(page).dblclick();
+  await draft(page).fill('最初の下書き');
+  await node(other).dblclick();
+  await draft(other).fill('別タブの入力');
+  await other.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(other.getByRole('status')).toContainText('別のタブに入力途中');
+  const original = await page.evaluate(key => localStorage.getItem(key + ':draft'), key);
+  expect(original).toContain('最初の下書き');
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    schemaVersion: 1, titleHeading: true, title: '外部で更新', roots: [], crossLinks: [],
+  })), key);
+  await page.reload();
+  await expect(draft(page)).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name: '下書きを書き出す'}).click();
+  const {readFile} = await import('node:fs/promises');
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(original);
+  expect(await page.evaluate(key => localStorage.getItem(key + ':draft'), key)).toBe(original);
+});
+
+test('floating toolbar leaves the parent node clickable', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('/one/');
+  await page.getByRole('combobox', {name: 'ノードの最大幅'}).selectOption('400');
+  await page.getByRole('button', {name: '等間隔'}).click();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      schemaVersion: 1, titleHeading: true, title: '計画', roots: [
+        {text: '準備', note: '確認事項', children: [{text: '調査', children: []}]},
+        {text: '**実施**', children: []},
+      ],
+    })),
+  });
+  await page.getByRole('button', {name: '準備', exact: true}).click();
+  const root = page.getByRole('button', {name: '計画', exact: true});
+  await root.click();
+  await expect(root).toHaveClass(/selected/);
+  await expect(page.getByRole('status')).toContainText('3 項目');
+});
+
+test('auto detects pasted JSON regardless of its first property', async ({page}) => {
+  await page.goto('/one/');
+  await page.getByRole('button', {name: '貼り付けて開く'}).click();
+  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill(JSON.stringify({
+    custom: '保持', schemaVersion: 1, titleHeading: true, title: '計画', roots: [{text: '準備', children: []}],
+  }, null, 2));
+  await page.getByRole('button', {name: '読み込む', exact: true}).click();
+  await expect(page.getByRole('button', {name: '準備', exact: true})).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')).custom)).toBe('保持');
+});
+
+test('VS Code save shortcut commits the draft before requesting the file save', async ({page}) => {
+  await page.addInitScript(() => {
+    window.operations = [];
+    window.acquireVsCodeApi = () => ({postMessage(message) {
+      window.operations.push(message.type);
+      if (message.type === 'ready') {
+        window.postMessage({type: 'document', text: '# 計画\n- 項目\n', format: 'markdown', version: 1, dirty: false}, '*');
+      }
+      if (message.type === 'edit') {
+        window.postMessage({type: 'document', text: message.text, format: 'markdown', version: 2, dirty: true, requestId: message.requestId}, '*');
+      }
+    }});
+  });
+  await page.goto('/one/');
+  await page.getByRole('button', {name: '項目', exact: true}).dblclick();
+  await page.getByRole('textbox', {name: '項目名'}).fill('変更後');
+  await expect(page.getByRole('status')).toContainText('未確定');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByRole('button', {name: '変更後', exact: true})).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.operations)).toEqual(['ready', 'edit', 'save']);
 });

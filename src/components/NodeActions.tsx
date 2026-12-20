@@ -12,24 +12,33 @@ export function NodeActions({id, wide, children}: {id: string; wide: boolean; ch
     const shell = panel?.closest<HTMLElement>('.shell');
     const viewport = shell?.querySelector<HTMLElement>('.map-viewport');
     if (!panel || !shell || !viewport || !wide) return;
+    const toolbar = panel;
+    const editor = shell;
+    const map = viewport;
     let frame = 0;
 
     /** @brief Move the dock after scroll, resize, or a layout update. */
     function place() {
-      const node = viewport!.querySelector<HTMLElement>('[data-map-node="' + CSS.escape(id) + '"]');
+      const node = map.querySelector('[data-map-node="' + CSS.escape(id) + '"]');
       if (!node) return;
       const box = node.getBoundingClientRect();
-      const bounds = viewport!.getBoundingClientRect();
-      const base = shell!.getBoundingClientRect();
-      const width = panel!.offsetWidth;
-      const height = panel!.offsetHeight;
+      const bounds = map.getBoundingClientRect();
+      const base = editor.getBoundingClientRect();
+      const width = toolbar.offsetWidth;
+      const height = toolbar.offsetHeight;
       const x = Math.max(bounds.left + 8, Math.min(box.x + box.width / 2 - width / 2, bounds.right - width - 8));
-      const below = box.bottom + 10;
-      const y = Math.max(bounds.top + 6, Math.min(
-        below + height <= bounds.bottom - 6 ? below : box.top - height - 10, bounds.bottom - height - 6,
-      ));
-      panel!.style.left = x - base.left + 'px';
-      panel!.style.top = y - base.top + 'px';
+      const obstacles = Array.from(map.querySelectorAll('[data-map-node], .note, .node-branch-control'), item => item.getBoundingClientRect())
+        .filter(item => item.right > x - 4 && item.left < x + width + 4);
+      const bottom = bounds.bottom + (toolbar.classList.contains('docked') ? height : 0);
+      const candidates = [box.bottom + 10, box.top - height - 10, bounds.top + 6, bottom - height - 6,
+        ...obstacles.map(item => item.bottom + 6)];
+      const y = candidates.find(top => top >= bounds.top + 6 && top + height <= bottom - 6 &&
+        obstacles.every(item => item.bottom <= top - 4 || item.top >= top + height + 4));
+      toolbar.classList.toggle('docked', y === undefined);
+      if (y !== undefined) {
+        toolbar.style.left = x - base.left + 'px';
+        toolbar.style.top = y - base.top + 'px';
+      }
     }
 
     /** @brief Consolidate multiple geometry changes in a browser frame. */
@@ -50,6 +59,7 @@ export function NodeActions({id, wide, children}: {id: string; wide: boolean; ch
       cancelAnimationFrame(frame);
       resize.disconnect();
       viewport.removeEventListener('scroll', schedule);
+      panel.classList.remove('docked');
       panel.style.removeProperty('left');
       panel.style.removeProperty('top');
     };

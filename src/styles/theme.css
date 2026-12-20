@@ -89,7 +89,7 @@
   .brand-row { min-height: 42px; flex-wrap: wrap; }
   .tagline { display: none; }
   .map-controls, .map-tools { gap: 3px; }
-  .map-tools .zoom-control input { width: min(14vw, 5rem); }
+  .map-tools .zoom-control input { width: clamp(18px, 6vw, 46px); }
   .node-actions { bottom: 46px; left: 8px; right: 8px; max-height: 35%; overflow: auto; }
 }
 @media print { .node-actions { display: none; } }
@@ -106,3 +106,6 @@
 }
 #shortcutPanel dl { display: grid; grid-template-columns: 1fr auto; gap: .35rem .8rem; margin: 4px; }
 #shortcutPanel dd { margin: 0; }
+
+.node-actions.docked { position: relative; inset: auto !important; flex-shrink: 0; align-self: center; }
+.zoom-control { display: flex; align-items: center; gap: 4px; }

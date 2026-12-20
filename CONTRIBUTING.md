@@ -27,10 +27,10 @@ VS Codeの試験はエディターの起動が必要です。Linux CIではXvfb�
 
 IISではZIPの中身をそのまま任意のフォルダーに展開し、HTTPSと静的コンテンツ、既定のドキュメントを有効にします。Node.jsの実行は不要です。URLの末尾に `/` を付け、初回はオンラインで開きます。
 
-`web.config` でmanifestのMIMEとキャッシュを設定します。設定がサーバーでロックされている場合は、同等の設定を適用します。更新前にはJSONでバックアップし、ファイルを一式入れ替えます。オンラインで開いてから、そのアプリのタブとウィンドウをすべて閉じ、開き直します。
+`web.config` でmanifestのMIMEとキャッシュを設定します。ハッシュ付きの `assets/` のみ最大365日キャッシュし、HTML、サービスワーカー、マニフェストは再検証します。設定がサーバーでロックされている場合は、同等の設定を適用します。更新前にはJSONでバックアップし、ファイルを一式入れ替えます。オンラインで開いてから、そのアプリのタブとウィンドウをすべて閉じ、開き直します。
 
 PRのCIでは配布ファイルを生成します。公開時はPagesの配信元をGitHub Actionsに設定し、確認済みのコミットを対象に公開します。
 
 ## 項目名を変更したとき
 
-`src/App.tsx` の確定操作から `src/application/commands.ts` の `applyEdit` が呼ばれます。`src/domain/document.ts` で文書を更新し、ホストの `commit` に渡します。PWAは `src/platform/browser.ts` でブラウザに自動保存し、VS Codeは `extension/extension.ts` から標準の文書編集を適用します。
+`src/App.tsx` の `confirmText` が確定操作を受け、`src/application/node-entry.ts` の `renameText` で文書を更新してホストの `commit` に渡します。PWAは `src/platform/browser.ts` でブラウザに自動保存し、VS Codeは `extension/extension.ts` から標準の文書編集を適用します。

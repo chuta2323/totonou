@@ -10,4 +10,6 @@
 
 初回のオンライン読み込みが済むとオフラインでも利用できます。VS CodeではVSIXをインストールし、JSONまたはMarkdownを「エディターを再度開く」から totonou. で開きます。保存とUndo/RedoはVS Codeの標準操作です。
 
+VS Codeで入力途中の内容は「確定」してから保存します。復元できない下書きがある場合は、表示されたボタンで書き出せます。Markdown・OPMLでは保持できる情報に制限があります。
+
 自分のサーバーではReleaseのPWA ZIPをHTTPSで静的配信できます。[IISの設定と開発手順](CONTRIBUTING.md)

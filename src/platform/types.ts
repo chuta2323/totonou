@@ -10,7 +10,7 @@ export interface EditorDraft {
   placement?: Insertion;
 }
 /** @brief Host document state. */
-export interface Snapshot {doc: Document; revision: number; status: string; busy?: boolean; canUndo?: boolean; canRedo?: boolean; format: 'json'|'markdown'}
+export interface Snapshot {doc: Document; revision: number; status: string; recoveryDraft?: boolean; busy?: boolean; canUndo?: boolean; canRedo?: boolean; format: 'json'|'markdown'}
 /** @brief Accepted formats for importing a browser document. */
 export type ImportFormat = 'auto' | 'json' | 'markdown' | 'opml' | 'mindmap' | 'outline';
 
@@ -22,6 +22,8 @@ export interface Platform {
   commit(doc: Document, revision: number): void | Promise<void>;
   save(): void;
   newDocument?(): void;
+  exportRecoveryDraft?(): void;
+  discardRecoveryDraft?(): void;
   readDraft?(): EditorDraft | undefined;
   writeDraft?(draft: EditorDraft | undefined, revision: number): void;
   readMapPreferences?(): {nodeWidth: number; evenSpacing: boolean};

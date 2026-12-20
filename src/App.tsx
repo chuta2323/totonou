@@ -1,14 +1,12 @@
 /** @file @brief Shared editor shell and one logical edit per operation. */
 import {EditorIcon} from './components/EditorIcon.tsx';
 import {NodeActions} from './components/NodeActions.tsx';
-import {useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
+import {lazy, Suspense, useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
 import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {useEditorHeight} from './components/useEditorHeight.ts';
 import {Header} from './components/Header.tsx';
-import {PrintView} from './components/PrintView.tsx';
 import {Footer} from './components/Footer.tsx';
-import {MarkdownEditor} from './components/Markdown/Editor.tsx';
 import {Mindmap} from './components/Mindmap.tsx';
 import {useBranchClipboard} from './application/useBranchClipboard.ts';
 import {useMapRecovery} from './application/useMapRecovery.ts';
@@ -16,6 +14,9 @@ import {nodeAtPath} from './domain/map-view.ts';
 import {insertText, renameText} from './application/node-entry.ts';
 import {applyEdit, applyMarkdown, UnmatchedArrows} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
+
+const MarkdownEditor = lazy(async () => ({default: (await import('./components/Markdown/Editor.tsx')).MarkdownEditor}));
+const PrintView = lazy(async () => ({default: (await import('./components/PrintView.tsx')).PrintView}));
 
 /** @brief Display and edit a document independently of its storage.
  * @param [in] props Host adapter
@@ -135,7 +136,7 @@ export function App({platform}:{platform:Platform}) {
   const editable = target.root || Boolean(selectedNode && Tree.isTextNode(selectedNode));
   /** @brief Apply and forward an edit through the selected host.
    * @param [in] edit Logical edit */
-  async function apply(edit:Edit) {
+  async function apply(edit:Edit, save = false) {
     if(!state||state.busy)return;
     try {
       if (draft !== null && draftRevision !== state.revision) throw Error('文書が更新されました。入力内容を確認し、開き直してください。');
@@ -155,6 +156,7 @@ export function App({platform}:{platform:Platform}) {
           return next;
         });
       }
+      if (save) platform.save();
       setDraft(null);
       setDeleteTarget(null);
       setError('');
@@ -208,7 +210,7 @@ export function App({platform}:{platform:Platform}) {
   }
 
   /** @brief Commit one text edit and optionally continue at its sibling or child. */
-  async function confirmText(next?: Insertion, selection?: string) {
+  async function confirmText(next?: Insertion, selection?: string, save = false) {
     if (!state || state.busy || draft === null || composing.current || writingText.current) return;
     if (draftRevision !== state.revision) {
       setError('文書が更新されました。入力内容を確認し、開き直してください。');
@@ -216,6 +218,7 @@ export function App({platform}:{platform:Platform}) {
     }
     const text = draft.trim();
     if (draftKind === 'new-node' && !text) {
+      if (save) platform.save();
       setDraft(null);
       if (selection) {
         setSelected(selection);
@@ -229,6 +232,7 @@ export function App({platform}:{platform:Platform}) {
       if (entry.document !== doc) {
         await platform.commit(entry.document, state.revision);
       }
+      if (save) platform.save();
       const latest = currentSnapshot.current ?? state;
       const path = selectedPath ?? entry.path;
       const anchor = path.length ? nodeAtPath(latest.doc.roots, path)?.id : ROOT_ID;
@@ -254,14 +258,14 @@ export function App({platform}:{platform:Platform}) {
   }
 
   /** @brief Dispatch the active editor's draft as one history operation. */
-  function commitDraft() {
+  function commitDraft(save = false) {
     if (draft === null || composing.current) return;
     if (draftKind === 'image' || draftKind === 'table' || draftKind === 'block') {
-      void apply({kind: draftKind, id, value: draft, insert: insertMedia});
+      void apply({kind: draftKind, id, value: draft, insert: insertMedia}, save);
     } else if (draftKind === 'note') {
       void apply({kind: 'note', id, text: draft});
     } else {
-      void confirmText();
+      void confirmText(undefined, undefined, save);
     }
   }
 
@@ -316,11 +320,12 @@ export function App({platform}:{platform:Platform}) {
   }
 
   /** @brief Validate a raw source edit against the version it started from. */
-  async function saveSource(allowArrowRemoval = false) {
+  async function saveSource(allowArrowRemoval = false, save = false) {
     if (!state || state.busy || sourceDraft === undefined) return;
     try {
       if (draftRevision !== state.revision) throw Error('文書が更新されました。原文と入力内容を確認してください。');
       await applyMarkdown(platform, state, sourceDraft, allowArrowRemoval);
+      if (save) platform.save();
       setArrowLoss(0);
       setSourceDraft(undefined);
       setError('');
@@ -397,6 +402,13 @@ export function App({platform}:{platform:Platform}) {
   function editorKey(event: KeyboardEvent) {
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
     const shortcut = event.ctrlKey || event.metaKey;
+    if (platform.kind === 'vscode' && shortcut && event.key.toLowerCase() === 's' &&
+        (draft !== null || sourceDraft !== undefined)) {
+      event.preventDefault();
+      if (sourceDraft !== undefined) void saveSource(false, true);
+      else commitDraft(true);
+      return;
+    }
     const input = event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches('input, textarea, select'));
     if (!markdown && draft !== null) {
       if (event.key === 'Escape') {
@@ -563,12 +575,12 @@ export function App({platform}:{platform:Platform}) {
       </dl>
       <button type="button" onClick={() => setShortcutHelp(false)}>閉じる</button>
     </section>}
-    {printing && <PrintView doc={doc} markdown={markdown} finish={finishPrint}/>}
-    {markdown ? <MarkdownEditor
+    {printing && <Suspense fallback={null}><PrintView doc={doc} markdown={markdown} finish={finishPrint}/></Suspense>}
+    {markdown ? <Suspense fallback={<main aria-busy="true"/>}><MarkdownEditor
       source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
       change={changeSource} commit={() => saveSource()} cancel={() => {setSourceDraft(undefined); setArrowLoss(0);}}
-      arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/>
+      arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/></Suspense>
       : <Mindmap addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
         foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
         folded={folded} inlineEdit={inlineEdit} editNote={editNote} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
@@ -597,6 +609,12 @@ export function App({platform}:{platform:Platform}) {
     </section> : <NodeActions id={id} wide={wide}>
         <button disabled={!editable||state.busy} aria-label="編集" title="編集" onClick={() => begin()}><EditorIcon name="edit"/></button>
         <button disabled={!editable || state.busy} aria-label="＋ 子項目" title="＋ 子項目" onClick={() => apply({kind:'add',id})}><EditorIcon name="add"/></button>
+        {state.format === 'json' && <>
+          <button disabled={!canClipboard || target.root} aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
+          <button disabled={!canClipboard} aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
+        </>}
+        <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
+        <button disabled={target.root||state.busy} aria-label="削除" title="削除" onClick={()=>{setDeleteTarget(id);}}><EditorIcon name="remove"/></button>
         {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
@@ -604,12 +622,7 @@ export function App({platform}:{platform:Platform}) {
           <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'ブロックを編集' : 'コードブロックを追加'} title={block ? 'ブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
           <button disabled={state.busy || (!editable && !image)} aria-label={image ? '画像を編集' : '画像を追加'} title={image ? '画像を編集' : '画像を追加'} onClick={() => beginMedia('image')}><EditorIcon name="image"/></button>
         </>}
-        {state.format === 'json' && <>
-          <button disabled={!canClipboard || target.root} aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
-          <button disabled={!canClipboard} aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
-          {copied && <button disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
-        </>}
-        <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
+        {state.format === 'json' && copied && <button disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
         {state.format === 'json' && editable && !target.root && ([
           ['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目'],
         ] as const).map(([format, label]) =>
@@ -622,9 +635,13 @@ export function App({platform}:{platform:Platform}) {
         </button>
         <button disabled={!target.childCount} title={folded.has(id) ? '展開' : '折りたたむ'}
           aria-label={folded.has(id) ? '展開' : '折りたたむ'} onClick={() => toggleFold()}><EditorIcon name="fold"/></button>
-        <button disabled={target.root||state.busy} aria-label="削除" title="削除" onClick={()=>{setDeleteTarget(id);}}><EditorIcon name="remove"/></button>
         </>}
     </NodeActions>)}
-    <Footer message={error || (arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount}/>
+    {state.recoveryDraft && <aside className="actions" aria-label="下書きの復元">
+      <span>この文書に適用できない下書きが残っています。</span>
+      <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
+      <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
+    </aside>}
+    <Footer message={error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount}/>
   </div>;
 }

@@ -23,7 +23,7 @@ self.addEventListener('fetch',event=>{
   const url=new URL(event.request.url);
   if(!url.href.startsWith(self.registration.scope))return;
   const shell=new URL('./index.html',self.registration.scope);
-  if(event.request.mode==='navigate'&&(url.href===self.registration.scope||url.href===shell.href)){
+  if(event.request.mode==='navigate'&&(url.pathname===new URL(self.registration.scope).pathname||url.pathname===shell.pathname)){
     event.respondWith(caches.open(CACHE).then(cache=>cache.match(shell.href)).then(hit=>hit||fetch(event.request)));return;
   }
   if(ASSETS.some(path=>new URL(path,self.registration.scope).href===url.href)){

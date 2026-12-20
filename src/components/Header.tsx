@@ -131,10 +131,10 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
     </div>
     {!markdown && <div className="map-tools">
       {mapControls}
-      <label className="zoom-control"><input aria-label="倍率" type="range" min="5" max="200"
+      <div className="zoom-control"><button aria-label="縮小" onClick={() => changeZoom(Math.max(.05, zoom - .1))}>−</button><input aria-label="倍率" type="range" min="5" max="200"
         value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
         <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
-      </label>
+      <button aria-label="拡大" onClick={() => changeZoom(Math.min(2, zoom + .1))}>＋</button></div>
     </div>}
   </header>;
 }
