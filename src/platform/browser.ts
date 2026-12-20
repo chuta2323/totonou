@@ -25,9 +25,9 @@ export function browserPlatform(): Platform {
   let blocked = false;
   let state: Snapshot = {doc:readDocument('# 無題\n- 項目\n','markdown'),revision:0,status:recoveryDisabled ? '自動保存なし' : '編集できます',format:'json'};
   delete state.doc.originalMarkdown;
-  let backedUpDocument: string | undefined = stampDocument();
   const undo: Document[] = [], redo: Document[] = [];
   const sizes = new WeakMap<Document, number>();
+  let backedUpDocument: string | undefined = stampDocument();
   let listener: (value:Snapshot)=>void = ()=>{};
   if (!recoveryDisabled) {
     try {
