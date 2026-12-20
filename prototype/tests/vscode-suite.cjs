@@ -41,7 +41,8 @@ async function verifyWebview(folder) {
     const root = frame.locator('[data-root=true]');
     await root.dblclick({timeout:10000});
     await frame.getByLabel('項目名', {exact:true}).fill('AfterWebview', {timeout:10000});
-    await frame.getByRole('button', {name:'確定', exact:true}).click({timeout:10000});
+    // VS Code startup notifications can cover the bottom row in a small CI window.
+    await frame.getByRole('button', {name:'確定', exact:true}).press('Space', {timeout:10000});
     await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
     await frame.getByRole('button', {name:'保存', exact:true}).click({timeout:10000});
     await waitFor(async () => {
