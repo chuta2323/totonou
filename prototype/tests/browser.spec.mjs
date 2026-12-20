@@ -433,3 +433,36 @@ test('Markdown retains matched arrows and waits for explicit consent before remo
   await expect(choice).toHaveCount(0);
   expect((await read()).crossLinks).toEqual([{from: [], to: [0]}]);
 });
+
+test('arrow navigation and Shift+Enter insert a sibling above the focused node', async ({page}) => {
+  await page.goto('/one/');
+  const root = page.getByRole('button', {name: '無題', exact: true});
+  const first = page.getByRole('button', {name: '項目', exact: true});
+  await root.focus();
+  await root.press('ArrowRight');
+  await expect(first).toBeFocused();
+  await first.press('Shift+Enter');
+  await page.getByRole('textbox', {name: '項目名'}).fill('上の項目');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
+  expect(saved.roots.map(node => node.text)).toEqual(['上の項目', '項目']);
+});
+
+test('an active map drag auto-scrolls near the viewport boundary and stops at drag end', async ({page}) => {
+  await page.setViewportSize({width: 950, height: 400});
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({name: 'long.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({schemaVersion: 1, title: '長いマップ', titleHeading: true,
+      roots: Array.from({length: 30}, (_, index) => ({text: '項目' + index, children: []})), crossLinks: []}))});
+  const node = page.getByRole('button', {name: '項目0', exact: true});
+  const viewport = page.locator('.map-viewport');
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await node.dispatchEvent('dragstart', {dataTransfer});
+  const bounds = await viewport.boundingBox();
+  await viewport.dispatchEvent('dragover', {dataTransfer, clientX: bounds.x + 70, clientY: bounds.y + bounds.height - 3});
+  await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeGreaterThan(30);
+  await node.dispatchEvent('dragend', {dataTransfer});
+  const stopped = await viewport.evaluate(element => element.scrollTop);
+  await viewport.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await viewport.evaluate(element => element.scrollTop)).toBe(stopped);
+});

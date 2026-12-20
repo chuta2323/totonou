@@ -335,6 +335,35 @@ export function App({platform}:{platform:Platform}) {
     }
   }
 
+  /** @brief Navigate the visible map using parent, child, or nearest same-depth node. */
+  function navigateMap(nodeId: string, key: string) {
+    if (!layout) return;
+    const node = Tree.find(doc.roots, nodeId);
+    let next: string | undefined;
+    if (key === 'ArrowLeft' && node) {
+      next = node.parent?.id ?? ROOT_ID;
+    } else if (key === 'ArrowRight') {
+      next = (node ? node.item.children : doc.roots)[0]?.id;
+    } else if (node) {
+      const current = layout.nodes.find(item => item.id === nodeId);
+      if (!current) return;
+      const direction = key === 'ArrowUp' ? -1 : 1;
+      const center = current.y + current.h / 2;
+      let distance = Infinity;
+      for (const item of layout.nodes) {
+        const delta = (item.y + item.h / 2 - center) * direction;
+        if (item.depth === current.depth && item.id && delta > 0 && delta < distance) {
+          next = item.id;
+          distance = delta;
+        }
+      }
+    }
+    if (!next || !layout.nodes.some(item => (item.id ?? ROOT_ID) === next)) return;
+    select(next);
+    const destination = window.document.querySelector<HTMLElement>(`[data-map-node="${CSS.escape(next)}"]`);
+    destination?.focus();
+  }
+
   /** @brief Route the map keyboard shortcuts without intercepting native text shortcuts. */
   function editorKey(event: KeyboardEvent) {
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
@@ -364,6 +393,33 @@ export function App({platform}:{platform:Platform}) {
       return;
     }
     if (input || sourceDraft !== undefined) return;
+    const nodeId = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-map-node]')?.dataset.mapNode : undefined;
+    if (!markdown && nodeId && !shortcut && !event.altKey && !arrowStart) {
+      const arrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+      if (!event.shiftKey && arrows.includes(event.key)) {
+        event.preventDefault();
+        navigateMap(nodeId, event.key);
+        return;
+      }
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        select(nodeId);
+        setMoreActions(true);
+        return;
+      }
+      if (state?.format === 'json' && (event.key === 'Enter' || event.key === 'Tab') &&
+          (nodeId === id || (event.key === 'Enter' && event.shiftKey)) && !(event.key === 'Tab' && event.shiftKey)) {
+        event.preventDefault();
+        if (nodeId === ROOT_ID && event.key === 'Enter') {
+          if (!event.shiftKey) {
+            begin(nodeId);
+          }
+        } else {
+          startEntry(nodeId, event.key === 'Tab' ? 'child' : event.shiftKey ? 'before' : 'after', state.revision);
+        }
+        return;
+      }
+    }
     if (shortcut && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
       event.preventDefault();
       if (event.key.toLowerCase() === 'y' || event.shiftKey) {
@@ -373,7 +429,7 @@ export function App({platform}:{platform:Platform}) {
       }
     } else if (!markdown && event.key === 'F2') {
       event.preventDefault();
-      begin();
+      begin(nodeId ?? id);
     } else if (!markdown && event.key === 'Delete' && id !== ROOT_ID && !shortcut) {
       event.preventDefault();
       setDeleteTarget(id);
@@ -427,7 +483,7 @@ export function App({platform}:{platform:Platform}) {
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
       change={changeSource} commit={() => saveSource()} cancel={() => {setSourceDraft(undefined); setArrowLoss(0);}}
       arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/>
-      : <Mindmap addChild={state.format === 'json' && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
+      : <Mindmap addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
         foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
         folded={folded} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
         ? (node, checked, body) => void apply({kind: 'rename', id: node, text: (checked ? '[ ] ' : '[x] ') + body})

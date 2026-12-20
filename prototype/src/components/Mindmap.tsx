@@ -110,6 +110,7 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     </svg>
     {layout.nodes.map(node => {
       const id = node.id ?? ROOT_ID;
+      const showFold = node.childCount > 0 && Boolean(foldBranch);
       return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
         <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
@@ -142,12 +143,12 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
               </span>
             : node.lines.join('\n')}
         </button>
-        {(node.childCount > 0 ? foldBranch : addChild) && <button type="button" className="node-branch-control"
+        {(showFold || addChild) && <button type="button" className="node-branch-control"
           disabled={zoom < 0.7}
-          aria-label={node.childCount > 0 ? (folded.has(id) ? 'この枝を展開' : 'この枝を折りたたむ') : 'この項目の子を入力'}
+          aria-label={showFold ? (folded.has(id) ? 'この枝を展開' : 'この枝を折りたたむ') : 'この項目の子を入力'}
           style={{left: node.x + node.w, top: node.y + (node.h - 26) / 2}}
-          onClick={() => node.childCount > 0 ? foldBranch?.(id) : addChild?.(id)}>
-          {node.childCount > 0 && !folded.has(id) ? '−' : '＋'}
+          onClick={() => showFold ? foldBranch?.(id) : addChild?.(id)}>
+          {showFold && !folded.has(id) ? '−' : '＋'}
         </button>}
         {node.task && toggleTask && <button type="button" className="task-toggle" disabled={disabled || zoom < 0.7}
           aria-label={node.task.checked ? 'チェックを外す' : '完了にする'} aria-pressed={node.task.checked}

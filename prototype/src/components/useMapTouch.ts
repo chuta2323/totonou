@@ -116,6 +116,12 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
         } else {
           lastTap = {id: finger.id, at: now};
         }
+      } else if (Math.hypot(event.changedTouches[0].clientX - finger.x, event.changedTouches[0].clientY - finger.y) <= 9) {
+        suppressClick = true;
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        handlers.current.menu(finger.id);
       }
       reset();
     }

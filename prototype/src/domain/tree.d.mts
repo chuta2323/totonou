@@ -16,7 +16,7 @@ declare const Tree: {
   toJson(doc: Document): string;
   toMarkdown(doc: Document): string;
   node(text: string, children?: Node[], format?: string): Node;
-  find(roots: Node[], id: string): {item: Node; siblings: Node[]; index: number} | null;
+  find(roots: Node[], id: string): {item: Node; parent: Node | null; siblings: Node[]; index: number} | null;
   reconcileLinks(before: Node[], after: Node[], beforeTitle: string, afterTitle?: string): void;
   rootsKey(roots: Node[]): string;
   normalize(roots: Node[], copy?: boolean): Node[];
