@@ -36,7 +36,7 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
   return <header>
     <strong>&gt; totonou.</strong>
     <button disabled={disabled} onClick={toggleView}>{markdown ? 'Mindmapへ' : 'Markdownへ'}</button>
-    {!markdown && <label className="zoom-control">倍率 <input aria-label="倍率" type="range" min="25" max="250"
+    {!markdown && <label className="zoom-control">倍率 <input aria-label="倍率" type="range" min="5" max="250"
       value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
       <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
     </label>}

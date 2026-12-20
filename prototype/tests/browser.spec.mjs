@@ -264,3 +264,62 @@ test('Markdown list commands and inline styles update the source without changin
   await expect(source).toHaveValue('# 文書\n- **一つ**\n- ');
   expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
 });
+
+test('structured clipboard copies a branch in one undo step without dropping its metadata', async ({page}) => {
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'branch.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      schemaVersion: 1, titleHeading: true, title: '文書', roots: [{text: '親', custom: 5, children: [{text: '子', children: []}]}],
+      crossLinks: [{from: [0], to: [0, 0]}],
+    })),
+  });
+  const parent = page.getByRole('button', {name: '親', exact: true});
+  await parent.click();
+  const clipboard = await parent.evaluateHandle(element => {
+    const data = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', {clipboardData: data, bubbles: true, cancelable: true}));
+    return data;
+  });
+  const root = page.getByRole('button', {name: '文書', exact: true});
+  await root.click();
+  await root.evaluate((element, data) => element.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})), clipboard);
+  await expect(parent).toHaveCount(2);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
+  expect(saved.roots[1].custom).toBe(5);
+  expect(saved.crossLinks).toHaveLength(2);
+  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await expect(parent).toHaveCount(1);
+});
+
+test('restores a legacy code block draft and opens a dedicated editor on double click', async ({page}) => {
+  const legacy = {version: 1, path: [], document: {schemaVersion: 1, titleHeading: true, title: '文書', roots: [], crossLinks: []},
+    dialog: {kind: 'block', existing: false, language: 'js', body: 'const x = 1;'}};
+  await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(legacy));
+  await page.goto('/one/');
+  await expect(page.getByRole('textbox', {name: '内容', exact: true})).toHaveValue('const x = 1;');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  const codeNode = page.getByRole('button', {name: /const x = 1/});
+  await codeNode.dblclick();
+  await page.getByRole('textbox', {name: '内容', exact: true}).fill('const x = 2;');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('button', {name: /const x = 2/})).toBeVisible();
+});
+
+test('migrates legacy zoom, scroll and collapsed branches without altering the old record', async ({page}) => {
+  await page.setViewportSize({width: 420, height: 680});
+  const legacy = {version: 1, mapViewport: {zoom: 1.7, left: 125, top: 0}, folded: [[0]],
+    document: {schemaVersion: 1, titleHeading: true, title: '旧版', roots: [
+      {text: '親', children: [{text: '一時非表示', children: []}]},
+      {text: '別の枝', children: [{text: '表示中', children: []}]},
+    ], crossLinks: []}};
+  await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(legacy));
+  await page.goto('/one/');
+  await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('170');
+  await expect(page.getByRole('button', {name: '一時非表示', exact: true})).toHaveCount(0);
+  await expect.poll(() => page.locator('.map-viewport').evaluate(element => element.scrollLeft)).toBe(125);
+  await page.locator('.map-viewport').evaluate(element => { element.scrollLeft = 190; });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document:map-view'))?.view.left)).toBe(190);
+  await page.reload();
+  await expect.poll(() => page.locator('.map-viewport').evaluate(element => element.scrollLeft)).toBe(190);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou:recovery:/one/')))).toEqual(legacy);
+});

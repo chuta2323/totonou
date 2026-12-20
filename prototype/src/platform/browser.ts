@@ -1,5 +1,6 @@
 /** @file @brief Isolated browser persistence and logical edit history. */
 import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
+import {parseMapView, type MapView} from '../domain/map-view.ts';
 import {readLegacyDraft} from './browser/legacy-draft.ts';
 import ImageExport from './browser/image-export.mjs';
 import type {EditorDraft, Platform, Snapshot} from './types.ts';
@@ -8,6 +9,9 @@ import type {EditorDraft, Platform, Snapshot} from './types.ts';
  * @return Browser platform */
 export function browserPlatform(): Platform {
   const key = 'totonou-phase1:' + new URL('./', location.href).pathname + ':document';
+  const mapViewKey = key + ':map-view';
+  let mapViewBaseline: string | null = null;
+  let legacyView: MapView | undefined;
   const draftKey = key + ':draft';
   let draftBaseline: string | null = null;
   let legacyDraft: EditorDraft | undefined;
@@ -24,6 +28,7 @@ export function browserPlatform(): Platform {
     baseline = localStorage.getItem(key);
     if (!recoveryDisabled) {
       draftBaseline = localStorage.getItem(draftKey);
+      mapViewBaseline = localStorage.getItem(mapViewKey);
     }
     if (baseline !== null) {
       state.doc = readDocument(baseline, 'json');
@@ -35,6 +40,7 @@ export function browserPlatform(): Platform {
         if (record.version !== 1 || !record.document) throw Error('現行版の復元データを読み取れません。');
         state.doc = readDocument(JSON.stringify(record.document), 'json');
         state.status = '現行版の保存文書を読み込みました。';
+        legacyView = parseMapView(record.mapViewport, record.folded);
         try {
           legacyDraft = readLegacyDraft(record, state.doc);
         } catch {
@@ -112,7 +118,7 @@ export function browserPlatform(): Platform {
       const record = JSON.parse(draftBaseline);
       const draft = record.draft as EditorDraft;
       if (record.document !== stampDocument() || !draft ||
-          !['markdown', 'rename', 'note', 'image', 'table'].includes(draft.kind) ||
+          !['markdown', 'rename', 'note', 'image', 'table', 'block'].includes(draft.kind) ||
           typeof draft.value !== 'string' || typeof draft.insert !== 'boolean' ||
           !Array.isArray(draft.path) || !draft.path.every(index => Number.isSafeInteger(index) && index >= 0)) return;
       if (draft.kind === 'image' || draft.kind === 'table') {
@@ -153,8 +159,37 @@ export function browserPlatform(): Platform {
     }
   }
 
+  /** @brief Read map settings only for the document they were recorded with. */
+  function readMapView(): MapView | undefined {
+    if (blocked || recoveryDisabled) return;
+    if (!mapViewBaseline) return legacyView;
+    try {
+      const record = JSON.parse(mapViewBaseline);
+      if (record.document !== stampDocument()) return legacyView;
+      return parseMapView(record.view, record.view?.folded);
+    } catch {
+      return legacyView;
+    }
+  }
+
+  /** @brief Preserve map settings without creating an undo step. */
+  function writeMapView(view: MapView, revision: number) {
+    if (blocked || recoveryDisabled || revision !== state.revision) return;
+    try {
+      if (localStorage.getItem(key) !== baseline || localStorage.getItem(mapViewKey) !== mapViewBaseline) return;
+      const raw = JSON.stringify({document: stampDocument(), view});
+      if (raw === mapViewBaseline) return;
+      localStorage.setItem(mapViewKey, raw);
+      mapViewBaseline = raw;
+    } catch {
+      // Map settings are optional; a quota error must not affect document saving.
+    }
+  }
+
   return {
     kind:'browser',
+    readMapView,
+    writeMapView,
     readDraft,
     writeDraft,
     subscribe(fn){listener=fn;publish();return ()=>{listener=()=>{};};},

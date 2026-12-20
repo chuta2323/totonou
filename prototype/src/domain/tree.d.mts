@@ -1,5 +1,5 @@
 /** @file @brief Existing Tree API boundary used by the prototype. */
-import type {Document, Node, Position, Edge} from './document.ts';
+import type {Document, Node, Position, Edge, Block} from './document.ts';
 declare const Tree: {
   DOCUMENT_ROOT_ID: string;
   MAX_LABEL: number;
@@ -20,6 +20,12 @@ declare const Tree: {
   pruneArrows(doc: Document): void;
   isTextNode(item: Node): boolean;
   imageInfo(text: string): {src: string; alt: string} | null;
+  blockInfo(text: string): Block | null;
+  nodeBlock(item: Node): Block | null;
+  blockNode(text: string): Node;
+  appendListItem(children: Node[], item: Node): void;
+  copyBranch(doc: Document, id: string): {item: Node; links: NonNullable<Document['crossLinks']>} | null;
+  pasteBranch(doc: Document, parentId: string, branch: {item: Node; links: NonNullable<Document['crossLinks']>}): string | null;
   toOpml(doc: Document): string;
   toSvg(doc: Document): string;
   remapArrows(before: Document, roots: Node[]): {lost: number; links: NonNullable<Document['crossLinks']>};

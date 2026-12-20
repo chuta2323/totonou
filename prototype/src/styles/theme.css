@@ -40,3 +40,6 @@
 .node[data-drop="child"] { outline: 2px dashed var(--signal); outline-offset: 2px; }
 .node[data-drop="before"] { border-top: 3px solid var(--signal); }
 .node[data-drop="after"] { border-bottom: 3px solid var(--signal); }
+.block-fields { min-width: 0; flex-basis: 100%; display: grid; gap: var(--gap); border: 1px solid var(--line); border-radius: var(--radius); }
+.block-fields label { display: flex; gap: var(--gap); align-items: start; }
+.block-fields textarea { font-family: monospace; }

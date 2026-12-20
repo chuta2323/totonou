@@ -1,6 +1,6 @@
 /** @file @brief Structured table and embedded image controls. */
 import {useRef, useState, type ChangeEvent} from 'react';
-import {Tree} from '../domain/document.ts';
+import {Tree, type Block} from '../domain/document.ts';
 
 /** @brief Editable table data in the same format as the tree model. */
 type Table = NonNullable<ReturnType<typeof Tree.tableInfo>>;
@@ -89,5 +89,25 @@ export function ImageFields({value, change, disabled}: {
     <label>代替テキスト <input aria-label="代替テキスト" maxLength={100} value={image.alt}
       onChange={event => change(JSON.stringify({...image, alt: event.target.value}))}/></label>
     {error && <span role="alert">{error}</span>}
+  </fieldset>;
+}
+
+/** @brief Edit Markdown block content using fields suited to the block type. */
+export function BlockFields({value, change, disabled}: {
+  value: string; change: (value: string) => void; disabled: boolean;
+}) {
+  const block = JSON.parse(value) as Block;
+  return <fieldset disabled={disabled} className="block-fields">
+    <legend>ブロックを編集</legend>
+    <label>種類 <select value={block.kind} onChange={event =>
+      change(JSON.stringify({...block, kind: event.target.value}))}>
+      <option value="codeBlock">コードブロック</option>
+      <option value="quote">引用</option>
+      <option value="rule">水平線</option>
+    </select></label>
+    {block.kind === 'codeBlock' && <label>言語 <input value={block.language ?? ''} maxLength={32} placeholder="typescript"
+      onChange={event => change(JSON.stringify({...block, language: event.target.value}))}/></label>}
+    {block.kind !== 'rule' && <label>内容 <textarea value={block.body} rows={6} autoFocus
+      onChange={event => change(JSON.stringify({...block, body: event.target.value}))}/></label>}
   </fieldset>;
 }

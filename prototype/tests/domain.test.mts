@@ -71,3 +71,26 @@ test('structured table and image edits preserve the existing JSON schema and met
   assert.deepEqual(Tree.imageInfo(result.roots.at(-1)?.text ?? ''), {src, alt: '図'});
   assert.throws(() => editDocument(table, {kind: 'image', id: ROOT_ID, insert: true, value: JSON.stringify({src: 'https://example.invalid/', alt: ''})}));
 });
+
+test('block edits choose a fence that does not collide with the body', () => {
+  const document = readDocument('{"schemaVersion":1,"titleHeading":true,"title":"Title","roots":[]}', 'json');
+  const body = ['let x = 1', '\x60\x60\x60', 'let y = 2'].join('\n');
+  const edited = editDocument(document, {kind: 'block', id: ROOT_ID, insert: true,
+    value: JSON.stringify({kind: 'codeBlock', language: 'js', body})});
+  assert.equal(edited.roots[0].text.split('\n')[0], '\x60\x60\x60\x60js');
+  assert.deepEqual(Tree.nodeBlock(edited.roots[0]), {kind: 'codeBlock', language: 'js', body});
+  assert.equal(readDocument(writeDocument(edited, 'json'), 'json').roots[0].block, true);
+});
+
+test('pasting a branch recreates its internal arrows and retains its metadata', () => {
+  const branch = readDocument(JSON.stringify({
+    schemaVersion: 1, titleHeading: true, title: 'Branch', roots: [{text: 'Parent', info: 5, children: [{text: 'Child', children: []}]}],
+    crossLinks: [{from: [0], to: [0, 0]}],
+  }), 'json');
+  const result = editDocument(branch, {kind: 'paste', id: ROOT_ID, branch});
+  const output = JSON.parse(writeDocument(result, 'json'));
+  assert.equal(output.roots.length, 2);
+  assert.equal(output.roots[1].info, 5);
+  assert.equal(output.roots[1].children[0].text, 'Child');
+  assert.deepEqual(output.crossLinks, [{from: [0], to: [0, 0]}, {from: [1], to: [1, 0]}]);
+});

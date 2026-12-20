@@ -12,7 +12,7 @@ interface LegacyRecord {
   node?: string;
   markdown?: string;
   refs?: [string, string][];
-  dialog?: {kind: string; text?: string; existing?: boolean; rows?: number; cols?: number; cells?: string[][]};
+  dialog?: {kind: string; text?: string; existing?: boolean; rows?: number; cols?: number; cells?: string[][]; language?: string; body?: string};
 }
 
 /** @brief Preserve supported legacy drafts without changing their source record. */
@@ -42,6 +42,14 @@ export function readLegacyDraft(record: LegacyRecord, doc: Document): EditorDraf
     const node = Tree.find(doc.roots, id)?.item;
     const align = node ? Tree.tableInfo(node.text)?.align : undefined;
     return {kind: 'table', value: JSON.stringify({rows: saved, align: Array.from({length: cols}, (_, i) => align?.[i] ?? '')}), path, insert: !dialog.existing};
+  }
+  if (dialog?.kind === 'block' && typeof dialog.language === 'string' && typeof dialog.body === 'string') {
+    const node = Tree.find(doc.roots, id)?.item;
+    const previous = node ? Tree.nodeBlock(node) : null;
+    if (!dialog.existing || previous) {
+      return {kind: 'block', value: JSON.stringify({kind: previous?.kind ?? 'codeBlock', language: dialog.language, body: dialog.body}),
+        path, insert: !dialog.existing};
+    }
   }
   if (dialog?.kind === 'note' && typeof dialog.text === 'string') {
     return {kind: 'note', value: dialog.text, path, insert: false};

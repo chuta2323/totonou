@@ -1,8 +1,9 @@
 /** @file @brief Shared editor-to-host interface. */
+import type {MapView} from '../domain/map-view.ts';
 import type {Document} from '../domain/document.ts';
 /** @brief Uncommitted editor state tied to the saved document. */
 export interface EditorDraft {
-  kind: 'markdown' | 'rename' | 'note' | 'image' | 'table';
+  kind: 'markdown' | 'rename' | 'note' | 'image' | 'table' | 'block';
   value: string;
   path: number[];
   insert: boolean;
@@ -18,6 +19,8 @@ export interface Platform {
   save(): void;
   readDraft?(): EditorDraft | undefined;
   writeDraft?(draft: EditorDraft | undefined, revision: number): void;
+  readMapView?(): MapView | undefined;
+  writeMapView?(view: MapView, revision: number): void;
   undo(): void;
   redo(): void;
   exportFile?(format: 'md' | 'opml' | 'svg' | 'png'): Promise<void>;

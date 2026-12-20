@@ -1,11 +1,11 @@
 /** @file @brief Interactive display of the current document layout. */
-import {useRef, type DragEvent} from 'react';
+import {useLayoutEffect, useRef, type DragEvent} from 'react';
 import {dropPosition, useMapTouch} from './useMapTouch.ts';
 import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom}: {
+export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll}: {
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
@@ -14,10 +14,15 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   disabled: boolean;
   zoom: number;
   changeZoom: (zoom: number) => void;
+  initialScroll: {left: number; top: number};
+  onScroll: (left: number, top: number) => void;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
   const touch = useMapTouch(viewport, disabled, move, edit);
   const dragged = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    viewport.current?.scrollTo(initialScroll.left, initialScroll.top);
+  }, []);
 
   /** @brief Move within the map using one of three drop zones on a target. */
   function drop(event: DragEvent<HTMLButtonElement>, target: string) {
@@ -27,7 +32,8 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     dragged.current = null;
   }
 
-  return <main ref={viewport} className="map-viewport" aria-label="マインドマップ">
+  return <main ref={viewport} className="map-viewport" aria-label="マインドマップ"
+    onScroll={event => onScroll(event.currentTarget.scrollLeft, event.currentTarget.scrollTop)}>
     <div className="map-extent" style={{width: layout.width * zoom, height: layout.height * zoom}}>
     <div className="map-canvas" style={{width: layout.width, height: layout.height, transform: `scale(${zoom})`}}>
     <svg width={layout.width} height={layout.height} aria-label="接続線" className="edges">

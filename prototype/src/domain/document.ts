@@ -27,10 +27,12 @@ export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */
 export type Format = 'json' | 'markdown';
 /** @brief A single logical edit. */
-export type MediaKind = 'table' | 'image';
+export type MediaKind = 'table' | 'image' | 'block';
+/** @brief Existing Markdown block structure. */
+export interface Block {kind: 'codeBlock' | 'quote' | 'rule'; language?: string; body: string}
 export type Edit = {kind: MediaKind; id: string; value: string; insert: boolean} | {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
   {kind: 'drop'; id: string; target: string; position: 'before' | 'after' | 'child'} |
-  {kind: 'arrow'; id: string; target: string};
+  {kind: 'arrow'; id: string; target: string} | {kind: 'paste'; id: string; branch: Document};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 
 /** @brief Read using the existing parser.
@@ -147,6 +149,23 @@ function mediaText(kind: MediaKind, value: string): string {
     if (!Tree.imageInfo(label)) throw Error('代替テキストと画像形式を確認してください。');
     return label;
   }
+  if (kind === 'block') {
+    const block = data as Block;
+    const body = block.body.replace(/\r\n?/g, '\n');
+    let label;
+    if (block.kind === 'codeBlock') {
+      const language = block.language?.trim() ?? '';
+      if (!/^[A-Za-z0-9_+#.-]{0,32}$/.test(language)) throw Error('言語名の記号と長さを確認してください。');
+      const fence = '\x60'.repeat(Math.max(3, ...Array.from(body.matchAll(/\x60+/g), match => match[0].length + 1)));
+      label = fence + language + '\n' + body + '\n' + fence;
+    } else if (block.kind === 'quote') {
+      label = body.split('\n').map(line => '> ' + line).join('\n');
+    } else if (block.kind === 'rule') {
+      label = '***';
+    }
+    if (!label || !Tree.blockInfo(label)) throw Error('ブロックの書式・行数・長さを確認してください。');
+    return label;
+  }
   // A pipe preceded by an even number of backslashes still needs escaping.
   const rows = (data.rows as string[][]).map(row => row.map(cell => cell.replace(/\\*\|/g, token =>
     token.length % 2 === 1 ? token.slice(0, -1) + '\\|' : token)));
@@ -174,13 +193,17 @@ export function editDocument(doc: Document, edit: Edit): Document {
       if (edit.text.length > Tree.MAX_LABEL || !edit.text.trim()) throw Error('文字数または入力内容が不正です。');
       found.item.text = edit.text;
     }
-  } else if (edit.kind === 'image' || edit.kind === 'table') {
+  } else if (edit.kind === 'image' || edit.kind === 'table' || edit.kind === 'block') {
     const label = mediaText(edit.kind, edit.value);
     if (edit.insert) {
-      (found?.item.children ?? next.roots).push(Tree.node(label, [], 'list'));
+      const children = found?.item.children ?? next.roots;
+      Tree.appendListItem(children, edit.kind === 'block' ? Tree.blockNode(label) : Tree.node(label, [], 'list'));
     } else {
-      if (!found) throw Error('画像または表の項目を選んでください。');
+      if (!found) throw Error('編集対象の項目を選んでください。');
       found.item.text = label;
+      if (edit.kind === 'block') {
+        found.item.block = true;
+      }
     }
   } else if (edit.kind === 'note') {
     const node = root ? next : found?.item;
@@ -190,6 +213,24 @@ export function editDocument(doc: Document, edit: Edit): Document {
       node.note = note;
     } else {
       delete node.note;
+    }
+  } else if (edit.kind === 'paste') {
+    const item = edit.branch.roots[0];
+    if (edit.branch.roots.length !== 1 || !item) throw Error('枝の形式が正しくありません。');
+    const pastedId = Tree.pasteBranch(next, edit.id, {item, links: edit.branch.crossLinks ?? []});
+    const pasted = pastedId && Tree.find(next.roots, pastedId)?.item;
+    if (!pasted) throw Error('枝を貼り付けられませんでした。');
+    const extras = edit.branch.jsonExtras?.nodes;
+    if (extras) {
+      const saved = next.jsonExtras ??= {document: {}, nodes: {}};
+      /** @brief Attach copied metadata to the regenerated IDs. */
+      function transfer(source: Node, target: Node) {
+        if (extras![source.id]) {
+          saved.nodes[target.id] = structuredClone(extras![source.id]);
+        }
+        source.children.forEach((child, index) => transfer(child, target.children[index]));
+      }
+      transfer(item, pasted);
     }
   } else if (edit.kind === 'arrow') {
     if (!Tree.toggleArrow(next, edit.id, edit.target)) return doc;
