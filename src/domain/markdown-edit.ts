@@ -1,12 +1,20 @@
 /** @file @brief Markdownソースの箇条書き編集。 */
-import Tree from './tree.mjs';
-'use strict';
+import Tree from './tree.ts';
+/** @brief Commands available for Markdown list editing. */
+export type ListCommand = 'enter' | 'break' | 'indent' | 'outdent' | 'up' | 'down';
+/** @brief Supported inline text formats. */
+export type InlineCommand = 'bold' | 'italic' | 'strike' | 'code';
+/** @brief Options for a recognized list line. */
+interface ListItem {depth: number; marker: string; body: string; continuation?: boolean}
+/** @brief Formattable segment of a single line. */
+interface InlineSelection {source: string; from: number; to: number; text: string; kind: string}
+
 const MarkdownEdit = (() => {
   const INDENT = 2;
   /** @brief 行の箇条書き情報を取得する。
    * @param [in] line 行
    * @return インデント幅・記号・本文、またはnull */
-  function item(line) {
+  function item(line: string): ListItem | null {
     const m = line.match(/^([ \t]*)([-+*]|\d{1,9}[.)])(?:[ \t]+(.*)|$)/);
     return m ? {depth:m[1].replace(/\t/g,'  ').length, marker:m[2], body:m[3] ?? ''} : null;
   }
@@ -16,7 +24,7 @@ const MarkdownEdit = (() => {
    * @param [in] end 選択終了
    * @param [in] command enter/indent/outdent/up/down
    * @return 編集結果、またはnull */
-  function apply(source, start, end, command) {
+  function apply(source: string, start: number, end: number, command: ListCommand) {
     const lines = source.split('\n');
     let first = source.slice(0, start).split('\n').length - 1;
     const last = source.slice(0, end > start && source[end - 1] === '\n' ? end - 1 : end).split('\n').length - 1;
@@ -26,11 +34,11 @@ const MarkdownEdit = (() => {
     for (const table of blocks) {
       if (!info[table.start]) continue;
       for (let i = table.start + 1; i < table.end; i++) {
-        const depth = info[table.start].depth+info[table.start].marker.length+1;
+        const depth = info[table.start]!.depth+info[table.start]!.marker.length+1;
         info[i] = {depth, body:lines[i].slice(depth), marker:'', continuation:true};
       }
     }
-    const continuations = new Map();
+    const continuations = new Map<number, number>();
     for (let i=0;i<lines.length;i++) {
       if (!info[i] || blocks.some(block=>i>=block.start&&i<block.end) || noteLines.has(i)) continue;
       const hard=Tree.readHardBreak(lines,i);
@@ -55,7 +63,7 @@ const MarkdownEdit = (() => {
       const hard = Tree.readHardBreak(lines,owner);
       const markerPrefix = lines[owner].match(/^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*/)?.[0] ?? '';
       const contentIndent = markerPrefix.replace(/\t/g,'  ').length;
-      const bodyStart = first===owner ? markerPrefix.length : Math.min(contentIndent,lines[first].match(/^[ \t]*/)[0].length);
+      const bodyStart = first===owner ? markerPrefix.length : Math.min(contentIndent,(lines[first].match(/^[ \t]*/)?.[0].length ?? 0));
       if (start-prefix<bodyStart) return same();
       const left = source.slice(prefix,start), right = source.slice(end,prefix+lines[first].length);
       if (command==='break') {
@@ -79,28 +87,28 @@ const MarkdownEdit = (() => {
     first=owner;
     // Include descendants, but never consume the next unrelated block.
     let stop = first+1;
-    while (stop < lines.length && info[stop] && (info[stop].depth > current.depth || (stop <= last && info[stop].depth === current.depth))) {
+    while (stop < lines.length && info[stop] && (info[stop]!.depth > current.depth || (stop <= last && info[stop]!.depth === current.depth))) {
       stop++;
     }
     if (last >= stop) return same();
     let prev = first-1;
-    while (prev >= 0 && info[prev] && info[prev].depth > current.depth) {
+    while (prev >= 0 && info[prev] && info[prev]!.depth > current.depth) {
       prev--;
     }
     const previous = info[prev];
     let delta=0, destination=first;
     if (command === 'indent') {
       if (!previous || previous.depth !== current.depth) return same();
-      delta=info[prev+1]?.depth > current.depth ? info[prev+1].depth-current.depth : previous.marker.length+1;
+      delta=(info[prev+1]?.depth ?? 0) > current.depth ? info[prev+1]!.depth-current.depth : previous.marker.length+1;
     } else if (command === 'outdent') {
       let parent=first-1;
-      while (parent >= 0 && info[parent] && info[parent].depth >= current.depth) {
+      while (parent >= 0 && info[parent] && info[parent]!.depth >= current.depth) {
         parent--;
       }
       if (current.depth===0 || !info[parent]) return same();
-      delta=info[parent].depth-current.depth;
+      delta=info[parent]!.depth-current.depth;
       let tail=stop;
-      while (tail < lines.length && info[tail] && info[tail].depth > info[parent].depth) {
+      while (tail < lines.length && info[tail] && info[tail]!.depth > info[parent]!.depth) {
         tail++;
       }
       destination=tail-(stop-first);
@@ -108,16 +116,16 @@ const MarkdownEdit = (() => {
       if (!previous || previous.depth!==current.depth) return same();
       destination=prev;
     } else if (command === 'down') {
-      if (!info[stop] || info[stop].depth!==current.depth) return same();
+      if (!info[stop] || info[stop]!.depth!==current.depth) return same();
       let tail=stop+1;
-      while (tail<lines.length && info[tail] && info[tail].depth>current.depth) {
+      while (tail<lines.length && info[tail] && info[tail]!.depth>current.depth) {
         tail++;
       }
       destination=tail-(stop-first);
     } else {
       return null;
     }
-    const block=lines.splice(first,stop-first).map((line,i) => delta ? ' '.repeat(Math.max(0,info[first+i].depth+delta))+(info[first+i].continuation ? info[first+i].body : line.trimStart()) : line);
+    const block=lines.splice(first,stop-first).map((line,i) => delta ? ' '.repeat(Math.max(0,info[first+i]!.depth+delta))+(info[first+i]!.continuation ? info[first+i]!.body : line.trimStart()) : line);
     lines.splice(destination,0,...block);
     const newPrefix=lines.slice(0,destination).reduce((n,line)=>n+line.length+1,0);
     const relativeLine = caretLine-first;
@@ -130,7 +138,7 @@ const MarkdownEdit = (() => {
    * @param [in] before 編集前の文字列
    * @param [in] after 編集後の文字列
    * @return 編集前の範囲と置換文字列 */
-  function changedRange(before, after) {
+  function changedRange(before: string, after: string) {
     let start = 0;
     const limit = Math.min(before.length, after.length);
     while (start < limit && before[start] === after[start]) {
@@ -159,7 +167,7 @@ const MarkdownEdit = (() => {
    * @param [in] refs 既存の画像参照
    * @param [in] imageInfo 画像の検証関数
    * @return 短縮ソースと更新した参照 */
-  function compactImages(source, refs, imageInfo) {
+  function compactImages(source: string, refs: Map<string, string>, imageInfo: typeof Tree.imageInfo) {
     const next = new Map(refs);
     const known = new Map(Array.from(next, ([id, src]) => [src, id]));
     let total = Array.from(next.values()).reduce((sum, src) => sum + src.length, 0);
@@ -186,9 +194,9 @@ const MarkdownEdit = (() => {
    * @param [in] refs 画像参照
    * @param [in] partial 選択範囲のコピー用の復元か
    * @return 画像データを含むMarkdown */
-  function expandImages(source, refs, partial = false, protectedSelection = null) {
+  function expandImages(source: string, refs: Map<string, string>, partial = false, protectedSelection?: (offset: number) => boolean) {
     let length = source.length;
-    const expand = (match, prefix, id, suffix) => {
+    const expand = (match: string, prefix: string, id: string, suffix: string) => {
       const value = refs.get(id);
       if (value === undefined) return match;
       const replacement = prefix + value + suffix;
@@ -213,15 +221,15 @@ const MarkdownEdit = (() => {
   /** @brief コードと脚注本文を画像置換・装飾の対象から除く。未閉鎖コードも保護する。
    * @param [in] lines ソース行
    * @return 保護対象の行番号 */
-  function literalBlockLines(lines) {
+  function literalBlockLines(lines: string[]) {
     const {code,notes} = protectedLineKinds(lines);
     return new Set([...code,...notes]);
   }
   /** @brief コードと脚注本文を区別して保護範囲を取得する。
    * @param [in] lines ソース行
    * @return コード・脚注の行番号集合 */
-  function protectedLineKinds(lines) {
-    const protectedLines = new Set(), notes = new Set();
+  function protectedLineKinds(lines: string[]) {
+    const protectedLines = new Set<number>(), notes = new Set<number>();
     for (let i=0;i<lines.length;i++) {
       if (/^ {0,3}\[\^[A-Za-z0-9_-]{1,64}\]:/.test(lines[i])) {
         notes.add(i);
@@ -246,7 +254,7 @@ const MarkdownEdit = (() => {
   /** @brief 完成した表・特殊ブロックの行範囲を取得する。
    * @param [in] lines ソース行
    * @return 表の範囲 */
-  function tableBlocks(lines) {
+  function tableBlocks(lines: string[]) {
     const blocks = [], notes = protectedLineKinds(lines).notes;
     for (let i = 0; i < lines.length; i++) {
       if (notes.has(i)) continue;
@@ -266,7 +274,7 @@ const MarkdownEdit = (() => {
    * @param [in] cursor カーソル位置
    * @param [in] label 画像参照
    * @return 編集結果 */
-  function insertImage(source, cursor, label, markerOverride = null) {
+  function insertImage(source: string, cursor: number, label: string, markerOverride?: string) {
     const lines = source.split('\n');
     let first = source.slice(0, cursor).split('\n').length - 1;
     if (protectedLineKinds(lines).notes.has(first)) throw Error('注釈の外に挿入してください。');
@@ -276,14 +284,14 @@ const MarkdownEdit = (() => {
       first = currentTable.start;
     }
     for (let i=0;i<=first;i++) {
-      if (Tree.readHardBreak(lines,i)?.end>first) {
+      if ((Tree.readHardBreak(lines,i)?.end ?? 0)>first) {
         first=i; break;
       }
     }
     const line = lines[first], current = item(line);
     let destination = currentTable?.end ?? Tree.readHardBreak(lines,first)?.end ?? first + 1;
     if (current && current.body.trim()) {
-      while (destination < lines.length && item(lines[destination])?.depth > current.depth) {
+      while (destination < lines.length && (item(lines[destination])?.depth ?? 0) > current.depth) {
         destination = blocks.find(value => value.start === destination)?.end ?? Tree.readHardBreak(lines,destination)?.end ?? destination+1;
       }
     }
@@ -306,7 +314,7 @@ const MarkdownEdit = (() => {
    * @param [in] end 選択終了
    * @param [in] markdown Markdown文書全体か
    * @return 原文・本文・既存装飾の範囲、またはnull */
-  function inlineSelection(source, start, end, markdown = false) {
+  function inlineSelection(source: string, start: number, end: number, markdown = false): InlineSelection | null {
     if (start >= end || /[\r\n]/.test(source.slice(start,end))) return null;
     const lineStart = source.lastIndexOf('\n', start-1)+1;
     const next = source.indexOf('\n',end);
@@ -316,7 +324,7 @@ const MarkdownEdit = (() => {
       const line = source.slice(lineStart,lineEnd);
       const lineNo = source.slice(0,lineStart).split('\n').length-1;
       if (literalBlockLines(source.split('\n')).has(lineNo) || /^\s*(?:[-+*]|\d+[.)])?\s*\|/.test(line)) return null;
-      const prefix = line.match(/^[ \t]*(?:(?:#{1,6}|[-+*]|\d{1,9}[.)]|>)[ \t]+)?(?:\[[ xX]\][ \t]+)?/)[0];
+      const prefix = line.match(/^[ \t]*(?:(?:#{1,6}|[-+*]|\d{1,9}[.)]|>)[ \t]+)?(?:\[[ xX]\][ \t]+)?/)?.[0] ?? '';
       bodyStart += prefix.length;
       if (start < bodyStart || !line.slice(prefix.length).trim()) return null;
       if (/^(?:!\[|[-*_]{3,}\s*$)/.test(line.slice(prefix.length))) return null;
@@ -342,10 +350,10 @@ const MarkdownEdit = (() => {
    * @param [in] selection 装飾可能な選択範囲
    * @param [in] command bold/italic/strike/code
    * @return 編集結果、またはnull */
-  function formatInline(selection, command) {
+  function formatInline(selection: InlineSelection, command: InlineCommand) {
     if (!selection || !['bold','italic','strike','code'].includes(command)) return null;
     const {source,from,to,text,kind} = selection;
-    let next = kind === command ? 'text' : command;
+    let next: InlineCommand | 'text' | 'boldItalic' = kind === command ? 'text' : command;
     if (kind === 'boldItalic' && ['bold','italic'].includes(command)) {
       next = command === 'bold' ? 'italic' : 'bold';
     } else if ((kind === 'bold' && command === 'italic') || (kind === 'italic' && command === 'bold')) {

@@ -67,3 +67,42 @@
 .node .run-italic, .node .run-boldItalic { font-style: italic; }
 .node .run-strike { text-decoration: line-through; }
 .node .run-code { font-family: monospace; }
+
+.shell { position: relative; }
+.editor-header { display: block; padding: 0; flex: none; }
+.brand-row, .document-line, .view-tools, .map-tools { display: flex; align-items: center; gap: 6px; }
+.brand-row { padding: 6px 14px; min-height: 52px; }
+.brand-row .brand { font-family: Georgia, serif; font-weight: 400; white-space: nowrap; }
+.brand-row .brand span { color: var(--signal); }
+.tagline, .document-line span { color: var(--muted); font-size: 12px; }
+.document-line { background: var(--soft); justify-content: space-between; padding: 5px 14px; overflow: hidden; }
+.document-line strong, .document-line span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-tools, .map-tools { padding: 3px 14px; border-top: 1px solid var(--line); }
+.map-tools { justify-content: space-between; }
+.editor-header button, .node-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 34px; padding: 3px 5px; }
+.editor-header button.primary { font-weight: 650; }
+.node-actions { position: absolute; z-index: 5; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 14px #33281820; width: max-content; max-width: calc(100% - 16px); padding: 4px; gap: 3px; background: var(--surface); }
+.node-actions button { border-color: transparent; }
+.node-actions button:hover:not(:disabled) { background: var(--soft); }
+@media (max-width: 760px) {
+  .brand-row, .document-line, .view-tools, .map-tools { padding-inline: 8px; }
+  .brand-row { min-height: 42px; flex-wrap: wrap; }
+  .tagline { display: none; }
+  .map-controls, .map-tools { gap: 3px; }
+  .map-tools .zoom-control input { width: min(14vw, 5rem); }
+  .node-actions { bottom: 46px; left: 8px; right: 8px; max-height: 35%; overflow: auto; }
+}
+@media print { .node-actions { display: none; } }
+
+.map-viewport.viewport-dragging { cursor: grabbing; user-select: none; }
+
+.document-line input { flex: 1; min-width: 4em; border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--ink); }
+#shortcutPanel { position: absolute; z-index: 10; top: 120px; right: 12px; max-width: calc(100% - 24px); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 14px #33281820; }
+
+@media (max-width: 760px) {
+  footer { padding: 5px 8px; gap: 2px 8px; }
+  footer .footer-status { flex: 1 0 100%; }
+  #shortcutPanel { top: 100px; }
+}
+#shortcutPanel dl { display: grid; grid-template-columns: 1fr auto; gap: .35rem .8rem; margin: 4px; }
+#shortcutPanel dd { margin: 0; }

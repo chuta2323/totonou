@@ -1,9 +1,10 @@
 /** @file @brief Shared document commands and view selection. */
 import {useRef, useState, type ChangeEvent} from 'react';
+import {EditorIcon} from './EditorIcon.tsx';
 import type {ImportFormat, Platform, Snapshot} from '../platform/types.ts';
 
 /** @brief Render host commands without accessing any storage APIs. */
-export function Header({platform, state, editing, markdown, toggleView, print, zoom, changeZoom, mapControls}: {
+export function Header({platform, state, editing, markdown, toggleView, print, zoom, changeZoom, mapControls, renameTitle}: {
   platform: Platform;
   state: Snapshot;
   editing: boolean;
@@ -13,6 +14,7 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
   zoom: number;
   changeZoom: (value: number) => void;
   mapControls?: React.ReactNode;
+  renameTitle: (title: string, revision: number) => void;
 }) {
   const importDialog = useRef<HTMLDialogElement>(null);
   const [source, setSource] = useState('');
@@ -43,26 +45,22 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
     platform.save();
   }
 
-  return <header>
-    <strong>&gt; totonou.</strong>
-    <button disabled={disabled} onClick={toggleView}>{markdown ? 'Mindmapへ' : 'Markdownへ'}</button>
-    {!markdown && <label className="zoom-control">倍率 <input aria-label="倍率" type="range" min="5" max="200"
-      value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
-      <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
-    </label>}
-    {!markdown && mapControls}
+  return <header className="editor-header">
+    <div className="brand-row">
+    <strong className="brand"><span>&gt;</span> totonou<span>.</span></strong>
+    <span className="tagline">思考が、整う。</span>
     <div className="spacer"/>
-    {platform.newDocument && <button disabled={disabled} onClick={newDocument}>新規</button>}
+    {platform.newDocument && <button disabled={disabled} onClick={newDocument} title="新規作成" aria-label="新規"><EditorIcon name="new"/></button>}
     {platform.open && <>
-      <button disabled={disabled} onClick={openFile}>開く</button>
+      <button disabled={disabled} onClick={openFile} title="開く" aria-label="開く"><EditorIcon name="open"/></button>
       <input ref={file} hidden type="file" accept=".json,.md,.markdown,.opml,.mm,.txt,.xml" onChange={importFile}/>
     </>}
     {platform.importText && <>
-      <button disabled={disabled} onClick={() => {
+      <button disabled={disabled} className="paste-import" title="貼り付けて開く" aria-label="貼り付けて開く" onClick={() => {
         setSource('');
         setFormat('auto');
         importDialog.current?.showModal();
-      }}>貼り付けて開く</button>
+      }}><EditorIcon name="paste"/></button>
       <dialog ref={importDialog} aria-label="文書の読み込み">
         <form className="import-form" onSubmit={event => {
           event.preventDefault();
@@ -85,8 +83,8 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
         </form>
       </dialog>
     </>}
-    <button disabled={disabled} onClick={saveDocument}>保存</button>
-    {print && <button disabled={disabled} onClick={print}>印刷</button>}
+    <button disabled={disabled} className="primary" onClick={saveDocument} title="保存" aria-label="保存"><EditorIcon name="save"/></button>
+    {print && <button disabled={disabled} onClick={print} title="印刷・PDF保存" aria-label="印刷"><EditorIcon name="print"/></button>}
     {platform.exportFile && <select aria-label="書き出し形式" disabled={disabled} value=""
       onChange={event => {
         const format = event.target.value;
@@ -100,7 +98,43 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
       <option value="svg">SVG</option>
       <option value="png">PNG</option>
     </select>}
-    <button disabled={disabled || state.canUndo === false} onClick={platform.undo}>Undo</button>
-    <button disabled={disabled || state.canRedo === false} onClick={platform.redo}>Redo</button>
+    </div>
+    <div className="document-line">
+      <input key={state.doc.title} aria-label="ドキュメント名" defaultValue={state.doc.title} maxLength={120} disabled={disabled}
+        onFocus={event => {event.currentTarget.dataset.revision = String(state.revision);}}
+        onBlur={event => {
+          const field = event.currentTarget;
+          const title = field.value.trim();
+          if (title && title !== state.doc.title) {
+            renameTitle(title, Number(field.dataset.revision));
+          }
+          field.value = state.doc.title;
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Escape') {
+            event.currentTarget.value = state.doc.title;
+            event.currentTarget.blur();
+          } else if (event.key === 'Enter') {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}/>
+      <span>{editing ? '編集中' : state.status}</span>
+    </div>
+    <div className="view-tools">
+      <button disabled={disabled} title={markdown ? 'Mindmap（発散）' : 'Markdown（整理・保存）'}
+        aria-label={markdown ? 'Mindmapへ' : 'Markdownへ'} onClick={toggleView}><EditorIcon name={markdown ? 'map' : 'markdown'}/></button>
+      <div className="spacer"/>
+    <button disabled={disabled || state.canUndo === false} title="元に戻す" aria-label="Undo" onClick={platform.undo}><EditorIcon name="undo"/></button>
+    <button disabled={disabled || state.canRedo === false} title="やり直す" aria-label="Redo" onClick={platform.redo}><EditorIcon name="redo"/></button>
+    </div>
+    {!markdown && <div className="map-tools">
+      {mapControls}
+      <label className="zoom-control"><input aria-label="倍率" type="range" min="5" max="200"
+        value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
+        <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
+      </label>
+    </div>}
   </header>;
 }

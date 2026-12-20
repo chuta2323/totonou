@@ -1,4 +1,6 @@
 /** @file @brief Shared editor shell and one logical edit per operation. */
+import {EditorIcon} from './components/EditorIcon.tsx';
+import {NodeActions} from './components/NodeActions.tsx';
 import {useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
 import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
@@ -137,7 +139,22 @@ export function App({platform}:{platform:Platform}) {
     if(!state||state.busy)return;
     try {
       if (draft !== null && draftRevision !== state.revision) throw Error('文書が更新されました。入力内容を確認し、開き直してください。');
-      await applyEdit(platform, state, edit);
+      const document = await applyEdit(platform, state, edit);
+      if (document && (edit.kind === 'drop' || edit.kind === 'move')) {
+        setFolded(previous => {
+          const next = new Set(previous);
+          return Tree.expandAncestors(document.roots, edit.id, next) ? next : previous;
+        });
+        setSelected(edit.id);
+      }
+      if (document && edit.kind === 'add') {
+        setFolded(previous => {
+          if (!previous.has(edit.id)) return previous;
+          const next = new Set(previous);
+          next.delete(edit.id);
+          return next;
+        });
+      }
       setDraft(null);
       setDeleteTarget(null);
       setError('');
@@ -464,7 +481,8 @@ export function App({platform}:{platform:Platform}) {
       if (!event.repeat) {
         toggleFocus();
       }
-    } else if (!markdown && event.ctrlKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    } else if (!markdown && ((event.ctrlKey && !event.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) ||
+      (event.altKey && !shortcut && ['ArrowUp', 'ArrowDown'].includes(event.key)))) {
       event.preventDefault();
       void apply({kind: 'move', id, direction: event.key});
     }
@@ -508,19 +526,41 @@ export function App({platform}:{platform:Platform}) {
 
   return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
     <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
-      zoom={zoom} changeZoom={setZoom} mapControls={<div className="map-controls" aria-label="表示設定">
-        <button onClick={() => fitMap.current?.()}>全体表示</button>
-        <button type="button" aria-label="キーボードショートカット" aria-expanded={shortcutHelp}
-          onClick={() => setShortcutHelp(value => !value)}>?</button>
+      zoom={zoom} changeZoom={setZoom} renameTitle={(title, revision) => {
+        if (revision !== state.revision) {
+          setError('文書が更新されました。タイトルを入力し直してください。');
+        } else {
+          void apply({kind: 'rename', id: ROOT_ID, text: title});
+        }
+      }} mapControls={<div className="map-controls" aria-label="表示設定">
+        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
+        <button type="button" aria-label="キーボードショートカット" aria-expanded={shortcutHelp} aria-controls="shortcutPanel"
+          onClick={() => setShortcutHelp(value => !value)}><EditorIcon name="keyboard"/></button>
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
           onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>
           {Tree.NODE_WIDTH_OPTIONS.map(width => <option value={width} key={width}>{width} px</option>)}
         </select></label>
-        {wide && <button aria-pressed={evenSpacing} onClick={() => changePreferences(nodeWidth, !evenSpacing)}>等間隔</button>}
-        <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} onClick={toggleFocus}>フォーカス</button>
+        {wide && <button aria-pressed={evenSpacing} aria-label="等間隔" title="等間隔" onClick={() => changePreferences(nodeWidth, !evenSpacing)}><EditorIcon name="align"/></button>}
+        <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} aria-label="フォーカス" title="フォーカス" onClick={toggleFocus}><EditorIcon name="focus"/></button>
       </div>} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
-    {shortcutHelp && <section className="actions" aria-label="キーボードショートカット">
-      <span>F2 編集・確定 / Ctrl＋矢印で枝を移動 / Ctrl＋Zで元に戻す / Escで取消</span>
+    {shortcutHelp && <section id="shortcutPanel" className="actions" aria-label="キーボードショートカット">
+      <dl>
+        {markdown ? <>
+          <dt>箇条書きを続ける</dt><dd><kbd>Enter</kbd></dd>
+          <dt>箇条書き内で改行</dt><dd><kbd>Shift + Enter</kbd></dd>
+          <dt>階層を変える</dt><dd><kbd>Tab / Shift + Tab</kbd></dd>
+          <dt>項目の順序変更</dt><dd><kbd>Alt + ↑ / ↓</kbd></dd>
+        </> : <>
+          <dt>編集・確定</dt><dd><kbd>F2</kbd></dd>
+          <dt>子項目を追加</dt><dd><kbd>Tab</kbd></dd>
+          <dt>兄弟を追加</dt><dd><kbd>Enter / Shift + Enter</kbd></dd>
+          <dt>枝の順序・階層を変更</dt><dd><kbd>Ctrl + ↑ ↓ ← →</kbd></dd>
+          <dt>兄弟の順序変更</dt><dd><kbd>Alt + ↑ / ↓</kbd></dd>
+          <dt>フォーカスを切替</dt><dd><kbd>Ctrl + Space</kbd></dd>
+        </>}
+        <dt>元に戻す／やり直す</dt><dd><kbd>Ctrl・⌘ + Z / Shift + Z</kbd></dd>
+        <dt>編集を取り消す／一覧を閉じる</dt><dd><kbd>Esc</kbd></dd>
+      </dl>
       <button type="button" onClick={() => setShortcutHelp(false)}>閉じる</button>
     </section>}
     {printing && <PrintView doc={doc} markdown={markdown} finish={finishPrint}/>}
@@ -536,7 +576,7 @@ export function App({platform}:{platform:Platform}) {
         : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={layout} selected={id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
         move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
-    {!markdown && <section className="actions" aria-label="編集操作">
+    {!markdown && (draft !== null || deleteTarget !== null ? <section className="actions" aria-label="編集中の操作">
       {draft !== null ? <form className="draft-form" onSubmit={event => {
         event.preventDefault();
         commitDraft();
@@ -551,36 +591,40 @@ export function App({platform}:{platform:Platform}) {
           <button type="button" disabled={state.busy} onClick={() => confirmText('before')}>上に追加</button>}
         <button type="submit" disabled={state.busy}>確定</button>
         <button type="button" disabled={state.busy} onClick={() => {composing.current = false; setDraft(null);}}>取消</button>
-      </form> : <>
-        <button disabled={!editable||state.busy} onClick={() => begin()}>編集</button>
-        <button disabled={!editable || state.busy} onClick={() => apply({kind:'add',id})}>＋ 子項目</button>
+      </form> : <><span>項目、子項目、関連する矢印を削除しますか？</span>
+        <button onClick={() => {if (deleteTarget !== null) void apply({kind:'delete', id:deleteTarget});}}>削除を確定</button>
+        <button onClick={() => setDeleteTarget(null)}>取消</button></>}
+    </section> : <NodeActions id={id} wide={wide}>
+        <button disabled={!editable||state.busy} aria-label="編集" title="編集" onClick={() => begin()}><EditorIcon name="edit"/></button>
+        <button disabled={!editable || state.busy} aria-label="＋ 子項目" title="＋ 子項目" onClick={() => apply({kind:'add',id})}><EditorIcon name="add"/></button>
         {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
-          <button disabled={state.busy || (!editable && !table)} onClick={() => beginMedia('table')}>{table ? '表を編集' : '表を追加'}</button>
-          <button disabled={state.busy || (!editable && !block)} onClick={() => beginMedia('block')}>{block ? 'ブロックを編集' : 'コードブロックを追加'}</button>
-          <button disabled={state.busy || (!editable && !image)} onClick={() => beginMedia('image')}>{image ? '画像を編集' : '画像を追加'}</button>
+          <button disabled={state.busy || (!editable && !table)} aria-label={table ? '表を編集' : '表を追加'} title={table ? '表を編集' : '表を追加'} onClick={() => beginMedia('table')}><EditorIcon name="table"/></button>
+          <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'ブロックを編集' : 'コードブロックを追加'} title={block ? 'ブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
+          <button disabled={state.busy || (!editable && !image)} aria-label={image ? '画像を編集' : '画像を追加'} title={image ? '画像を編集' : '画像を追加'} onClick={() => beginMedia('image')}><EditorIcon name="image"/></button>
         </>}
         {state.format === 'json' && <>
-          <button disabled={!canClipboard || target.root} onClick={copySelection}>枝をコピー</button>
-          <button disabled={!canClipboard} onClick={pasteDevice}>貼り付け</button>
+          <button disabled={!canClipboard || target.root} aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
+          <button disabled={!canClipboard} aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
           {copied && <button disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
         </>}
-        <button disabled={!editable || state.busy} onClick={() => editNote()}>注釈</button>
+        <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
         {state.format === 'json' && editable && !target.root && ([
           ['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目'],
         ] as const).map(([format, label]) =>
-          <button key={format} disabled={state.busy} onClick={() => apply({kind: 'format', id, format})}>{label}</button>)}
+          <button key={format} disabled={state.busy} title={label} aria-label={label}
+            onClick={() => apply({kind: 'format', id, format})}><EditorIcon name={format}/></button>)}
 
-        <button disabled={state.format !== 'json' || state.busy} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
-          {arrowStart ? '矢印を取消' : '矢印'}
+        <button disabled={state.format !== 'json' || state.busy} title="矢印"
+          aria-label={arrowStart ? '矢印を取消' : '矢印'} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
+          <EditorIcon name="arrow"/>
         </button>
-        <button disabled={!target.childCount} onClick={() => toggleFold()}>{folded.has(id) ? '展開' : '折りたたむ'}</button>
-        <button disabled={target.root||state.busy} onClick={()=>{setDeleteTarget(id);}}>削除</button>
+        <button disabled={!target.childCount} title={folded.has(id) ? '展開' : '折りたたむ'}
+          aria-label={folded.has(id) ? '展開' : '折りたたむ'} onClick={() => toggleFold()}><EditorIcon name="fold"/></button>
+        <button disabled={target.root||state.busy} aria-label="削除" title="削除" onClick={()=>{setDeleteTarget(id);}}><EditorIcon name="remove"/></button>
         </>}
-      </>}
-      {deleteTarget!==null&&<><span>項目、子項目、関連する矢印を削除しますか？</span><button onClick={()=>{apply({kind:'delete',id:deleteTarget});setDeleteTarget(null);}}>削除を確定</button><button onClick={()=>setDeleteTarget(null)}>取消</button></>}
-    </section>}
+    </NodeActions>)}
     <Footer message={error || (arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount}/>
   </div>;
 }

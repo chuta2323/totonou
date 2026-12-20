@@ -2,6 +2,7 @@
 import {useEffect, useLayoutEffect, useState, useRef, type DragEvent, Fragment} from 'react';
 import {dropPosition, useMapTouch} from './useMapTouch.ts';
 import {createEdgeScroll} from './map-edge-scroll.ts';
+import {useViewportPan} from './useViewportPan.ts';
 import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
@@ -29,6 +30,7 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   fitRef: React.RefObject<(() => void) | undefined>;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
+  useViewportPan(viewport, !disabled);
   const touch = useMapTouch(viewport, disabled, move, edit, openActions);
   const dragged = useRef<string | null>(null);
   const scroll = useRef<ReturnType<typeof createEdgeScroll> | undefined>(undefined);
@@ -86,7 +88,7 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
 
   return <main ref={viewport} className="map-viewport" aria-label="マインドマップ"
     onClick={event => {
-      if (event.target instanceof Element && !event.target.closest('button, a')) {
+      if (event.target instanceof Element && !event.target.closest('button, a, textarea, input, select, [contenteditable]')) {
         finishOnBackground();
       }
     }}

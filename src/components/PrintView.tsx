@@ -1,7 +1,7 @@
 /** @file @brief Print the complete document without editor chrome. */
 import {useEffect, useRef} from 'react';
 import {Tree, type Document} from '../domain/document.ts';
-import Preview from './Markdown/preview.mjs';
+import Preview from './Markdown/preview.ts';
 
 /** @brief Prepare print content before invoking the browser print dialog. */
 export function PrintView({doc, markdown, finish}: {doc: Document; markdown: boolean; finish: () => void}) {

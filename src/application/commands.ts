@@ -5,7 +5,9 @@ import type {Platform, Snapshot} from '../platform/types.ts';
 /** @brief Validate a logical edit and send it to the host. */
 export function applyEdit(platform: Platform, snapshot: Snapshot, edit: Edit) {
   const document = editDocument(snapshot.doc, edit);
-  if (document !== snapshot.doc) return platform.commit(document, snapshot.revision);
+  if (document !== snapshot.doc) {
+    return Promise.resolve(platform.commit(document, snapshot.revision)).then(() => document);
+  }
 }
 
 /** @brief Report how many existing arrows could not be matched to the edited Markdown. */

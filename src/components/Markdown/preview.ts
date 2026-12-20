@@ -1,6 +1,5 @@
-import Tree from '../../domain/tree.mjs';
 /** @file @brief 安全なローカルMarkdownプレビュー（共通データへの書き込みなし）。 */
-'use strict';
+import Tree, {type TextRun} from '../../domain/tree.ts';
 const Preview = (() => {
   const MAX_SOURCE_LENGTH = 3_000_000;
   const MAX_LINES = 3000;
@@ -9,16 +8,17 @@ const Preview = (() => {
    * @param [in,out] parent 出力先
    * @param [in] runs 装飾付き文字列
    * @param [in] interactive リンクをクリック可能にするか */
-  function appendRuns(parent, runs, interactive = true) {
+  function appendRuns(parent: ParentNode, runs: TextRun[], interactive = true) {
     for (const run of runs) {
       if (run.kind === 'text') {
         parent.append(document.createTextNode(run.text));
         continue;
       }
+      if (run.kind === 'task') continue;
       const tag = {code:'code', bold:'strong', italic:'em', boldItalic:'strong', strike:'del', link:interactive ? 'a' : 'span'}[run.kind];
       const element = document.createElement(tag);
       if (run.kind === 'link') {
-        if (interactive) {
+        if (interactive && element instanceof HTMLAnchorElement && run.url) {
           element.href = run.url;
           if (run.url.startsWith('#')) {
             const anchor = Tree.fragmentId(run.url);
@@ -26,7 +26,7 @@ const Preview = (() => {
               event.preventDefault();
               if (anchor === null) return;
               const preview = element.closest('[data-markdown-preview]');
-              const heading = Array.from(preview?.querySelectorAll('[data-heading-anchor]') ?? []).find(node=>node.dataset.headingAnchor===anchor);
+              const heading = Array.from(preview?.querySelectorAll<HTMLElement>('[data-heading-anchor]') ?? []).find(node=>node.dataset.headingAnchor===anchor);
               heading?.scrollIntoView({block:'start'});
             });
           } else {
@@ -50,7 +50,7 @@ const Preview = (() => {
   /** @brief インラインMarkdownをDOMへ追加する。
    * @param [in,out] parent 出力先
    * @param [in] source Markdown文字列 */
-  function appendInline(parent, source) {
+  function appendInline(parent: ParentNode, source: string) {
     const info = Tree.imageInfo(source);
     if (info) {
       const image = document.createElement('img');
@@ -72,7 +72,7 @@ const Preview = (() => {
    * @param [in,out] parent 出力先
    * @param [in] info 表の情報
    * @param [in] compact ノード用省略表示か */
-  function appendTable(parent, info, compact = false) {
+  function appendTable(parent: ParentNode, info: NonNullable<ReturnType<typeof Tree.tableInfo>>, compact = false) {
     const table = document.createElement('table');
     const head = document.createElement('thead'), body = document.createElement('tbody');
     for (const [i,row] of info.rows.entries()) {
@@ -96,7 +96,7 @@ const Preview = (() => {
   /** @brief 特殊ブロックを安全なDOMで表示する。
    * @param [in,out] parent 出力先
    * @param [in] block ブロック情報 */
-  function appendBlock(parent,block) {
+  function appendBlock(parent: ParentNode,block: NonNullable<ReturnType<typeof Tree.readBlock>>) {
     if (block.kind === 'table') {
       appendTable(parent,block);
     } else if (block.kind === 'rule') {
@@ -122,7 +122,7 @@ const Preview = (() => {
   /** @brief タスク項目を読み取り専用のチェック状態で表示する。
    * @param [in,out] parent 出力先
    * @param [in] label 項目文字列 */
-  function appendListLabel(parent,label) {
+  function appendListLabel(parent: ParentNode,label: string) {
     const task = Tree.taskInfo(label);
     if (task) {
       const checkbox = document.createElement('input');
@@ -137,7 +137,7 @@ const Preview = (() => {
    * @param [in,out] parent 出力先
    * @param [in] entry 脚注情報
    * @param [in] numbers 脚注表示番号 */
-  function appendNoteReference(parent, entry, numbers) {
+  function appendNoteReference(parent: ParentNode, entry: {text: string; id?: string}, numbers: Map<string, number>) {
     if (!entry.id) return;
     const sup = document.createElement('sup'), link = document.createElement('a');
     link.href = '#'; link.textContent = '['+numbers.get(entry.id)+']';
@@ -145,7 +145,7 @@ const Preview = (() => {
     link.addEventListener('click', event => {
       event.preventDefault();
       const preview = link.closest('[data-markdown-preview]');
-      Array.from(preview?.querySelectorAll('[data-note-id]') ?? []).find(element => element.dataset.noteId === entry.id)?.scrollIntoView({block:'start'});
+      Array.from(preview?.querySelectorAll<HTMLElement>('[data-note-id]') ?? []).find(element => element.dataset.noteId === entry.id)?.scrollIntoView({block:'start'});
     });
     sup.append(link); parent.append(sup);
   }
@@ -154,7 +154,7 @@ const Preview = (() => {
    * @param [in] source 編集中のソース
    * @retval true 全文の描画に成功
    * @retval false 表示上限または形式エラー */
-  function render(target, source) {
+  function render(target: HTMLElement, source: string) {
     const fragment = document.createDocumentFragment();
     if (source.length > MAX_SOURCE_LENGTH) {
       target.textContent = 'プレビューの表示上限を超えています。編集・ファイル操作は引き続き利用できます。';
@@ -165,11 +165,12 @@ const Preview = (() => {
       const extracted = Tree.extractNotes(source);
       source = extracted.source; notes = extracted.notes;
     } catch (error) {
-      target.textContent = error.message;
+      target.textContent = error instanceof Error ? error.message : String(error);
       return false;
     }
     const noteNumbers = new Map(Array.from(notes.keys(), (id, index) => [id, index+1]));
-    const stack = [], nextAnchor = Tree.createHeadingAnchor();
+    const stack: {indent: number; ordered: boolean; list: HTMLOListElement | HTMLUListElement; last: HTMLLIElement | null}[] = [];
+    const nextAnchor = Tree.createHeadingAnchor();
     let count = 0, images = 0, imageTotal = 0;
     const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
     const hasTitle = /^ {0,3}#[ \t]+\S/.test(lines.find(line => line.trim()) || '');
@@ -195,7 +196,7 @@ const Preview = (() => {
       try {
         entry = table ? {text:rawLabel} : Tree.splitNote(rawLabel, notes);
       } catch (error) {
-        target.textContent = error.message;
+        target.textContent = error instanceof Error ? error.message : String(error);
         return false;
       }
       const label = entry.text;
@@ -227,16 +228,16 @@ const Preview = (() => {
       }
       const indent = item[1].replace(/\t/g, '  ').length;
       const ordered = /^\d/.test(item[2]);
-      while (stack.length && stack.at(-1).indent > indent) {
+      while (stack.length && stack.at(-1)!.indent > indent) {
         stack.pop();
       }
-      if (stack.at(-1)?.indent === indent && stack.at(-1).ordered !== ordered) {
+      if (stack.at(-1)?.indent === indent && stack.at(-1)!.ordered !== ordered) {
         stack.pop();
       }
       let frame = stack.at(-1);
       if (!frame || frame.indent !== indent) {
         const list = document.createElement(ordered ? 'ol' : 'ul');
-        if (ordered) {
+        if (list instanceof HTMLOListElement) {
           list.start = Number.parseInt(item[2], 10);
         }
         (frame?.last ?? fragment).append(list);

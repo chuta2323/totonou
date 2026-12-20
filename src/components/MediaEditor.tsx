@@ -5,7 +5,7 @@ import {Tree, type Block} from '../domain/document.ts';
 
 /** @brief Editable table data in the same format as the tree model. */
 type Table = NonNullable<ReturnType<typeof Tree.tableInfo>>;
-const ALIGNMENTS = [['', '指定なし'], ['left', '左揃え'], ['center', '中央揃え'], ['right', '右揃え']];
+const ALIGNMENTS = [['', '指定なし'], ['left', '左揃え'], ['center', '中央揃え'], ['right', '右揃え']] as const;
 
 /** @brief Edit individual cells while preserving the table's column alignment. */
 export function TableFields({value, change, disabled}: {
@@ -26,7 +26,9 @@ export function TableFields({value, change, disabled}: {
     <div className="table-scroll"><table><tbody>
       <tr>{table.align.map((align, col) => <td key={col}>
         <select aria-label={`${col + 1}列目の揃え方`} value={align} onChange={event => {
-          table.align[col] = event.target.value;
+          const alignment = ALIGNMENTS.find(([key]) => key === event.target.value);
+          if (!alignment) return;
+          table.align[col] = alignment[0];
           change(JSON.stringify(table));
         }}>
           {ALIGNMENTS.map(([code, label]) => <option value={code} key={code}>{label}</option>)}

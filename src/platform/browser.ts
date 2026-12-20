@@ -2,7 +2,7 @@
 import {readDocument,writeDocument,Tree,type Document} from '../domain/document.ts';
 import {parseMapView, type MapView} from '../domain/map-view.ts';
 import {readLegacyDraft} from './browser/legacy-draft.ts';
-import ImageExport from './browser/image-export.mjs';
+import ImageExport from './browser/image-export.ts';
 import type {EditorDraft, ImportFormat, Platform, Snapshot} from './types.ts';
 
 /** @brief Create a browser host with a single recovery document.
@@ -104,6 +104,19 @@ export function browserPlatform(): Platform {
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /** @brief Derive a filesystem-safe name from the document title.
+   * @param [in] title Document title.
+   * @param [in] extension Requested suffix.
+   * @return Suggested filename.
+   */
+  function filename(title: string, extension: string): string {
+    let base = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().replace(/[. ]+$/, '');
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(base)) {
+      base = '_' + base;
+    }
+    return (base || 'untitled') + '.' + extension;
   }
 
   /** @brief Identify the exact document a draft applies to. */
@@ -256,13 +269,13 @@ export function browserPlatform(): Platform {
       replace({title: '無題', roots: [], crossLinks: []});
     },
     save() {
-      download(writeDocument(state.doc, 'json'), 'totonou.json', 'application/json');
+      download(stampDocument(), filename(state.doc.title, 'json'), 'application/json');
     },
     async exportFile(format) {
       try {
         const doc = state.doc;
         if (format === 'png') {
-          download(await ImageExport.create(Tree.toSvg(doc)), 'totonou.png', 'image/png');
+          download(await ImageExport.create(Tree.toSvg(doc)), filename(doc.title, 'png'), 'image/png');
           return;
         }
         const exports = {
@@ -271,7 +284,7 @@ export function browserPlatform(): Platform {
           svg: () => [Tree.toSvg(doc), 'image/svg+xml'],
         };
         const [body, type] = exports[format]();
-        download(body, 'totonou.' + format, type);
+        download(body, filename(doc.title, format), type);
         if (format !== 'svg' && doc.crossLinks?.length) {
           state.status = '書き出しました。矢印を残すにはJSONでも保存してください。';
           publish();

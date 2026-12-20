@@ -1,8 +1,8 @@
 /** @file @brief Document operations using the existing Tree model and converters. */
-import Tree from './tree.mjs';
+import Tree, {type TextRun} from './tree.ts';
 
 /** @brief Legacy node fields; retain additional fields when cloning. */
-export interface Node {id: string; text: string; children: Node[]; note?: string; [key: string]: unknown}
+export interface Node {id: string; text: string; children: Node[]; note?: string; format?: 'list' | 'ordered' | 'heading'; block?: boolean; number?: number; [key: string]: unknown}
 /** @brief Existing in-memory document. */
 export interface Document {warning?: string; title: string; roots: Node[]; note?: string; crossLinks?: {from: string; to: string}[]; markdownSource?: string; originalMarkdown?: string; jsonExtras?: JsonExtras}
 /** @brief JSON metadata attached to stable in-memory node IDs. */
@@ -21,8 +21,7 @@ const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'root
 const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
 
 /** @brief Legacy layout result. */
-export interface StyledRun {kind: string; text: string}
-export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; depth: number; task?: {checked: boolean; body: string}; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; styledLines?: StyledRun[][]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
+export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; depth: number; task?: {checked: boolean; body: string}; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; styledLines: TextRun[][]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
 /** @brief Layout edge. */
 export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */

@@ -90,7 +90,9 @@ test('legacy JSON keeps structure, links and unknown metadata', async ({page}) =
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name: '保存', exact: true}).click();
   const {readFile} = await import('node:fs/promises');
-  const saved = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  const exported = await download;
+  expect(exported.suggestedFilename()).toBe('旧形式.json');
+  const saved = JSON.parse(await readFile(await exported.path(), 'utf8'));
   expect(saved.custom).toBe('keep');
   expect(saved.crossLinks).toEqual(document.crossLinks);
   expect(saved.roots[0].text).toBe('[ ] 親');
@@ -554,4 +556,65 @@ test('an active map drag auto-scrolls near the viewport boundary and stops at dr
   const stopped = await viewport.evaluate(element => element.scrollTop);
   await viewport.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await viewport.evaluate(element => element.scrollTop)).toBe(stopped);
+});
+
+/** @brief Compare the compact map area and verify annotation editing from its label. */
+test('compact toolbar keeps the map usable and opens notes in place', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('/one/');
+  const value = {schemaVersion: 1, titleHeading: true, title: '計画',
+    roots: [{text: '準備', format: 'list', note: '確認事項',
+      children: [{text: '調査', format: 'list', children: []}]}, {text: '実施', format: 'list', children: []}],
+    crossLinks: []};
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+  });
+  await page.getByRole('button', {name: '準備', exact: true}).click();
+  const canvas = await page.locator('.map-viewport').boundingBox();
+  expect(canvas.height).toBeGreaterThanOrEqual(627);
+  await page.getByRole('button', {name: '注釈を表示・編集: 確認事項'}).click();
+  const note = page.getByRole('textbox', {name: '注釈', exact: true});
+  await note.click();
+  await note.fill('変更済み');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.getByRole('button', {name: '注釈を表示・編集: 変更済み'})).toBeVisible();
+  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await expect(page.getByRole('button', {name: '注釈を表示・編集: 確認事項'})).toBeVisible();
+});
+
+/** @brief Validate the paste import path and preserve a document when replacement is canceled. */
+test('pasted outline supports explicit format and cancels replacement', async ({page}) => {
+  await page.goto('/one/');
+  const open = page.getByRole('button', {name: '貼り付けて開く', exact: true});
+  await open.click();
+  await page.getByRole('combobox', {name: '形式', exact: true}).selectOption('outline');
+  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill('親\n  子');
+  await page.getByRole('button', {name: '読み込む', exact: true}).click();
+  await expect(page.getByRole('button', {name: '子', exact: true})).toBeVisible();
+  await open.click();
+  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill('# 別文書\n- 置き換え');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button', {name: '読み込む', exact: true}).click();
+  await expect(page.getByRole('button', {name: '子', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: '置き換え', exact: true})).toHaveCount(0);
+});
+
+/** @brief Keep original image bytes in Markdown and show a bounded edit field. */
+test('Markdown compacts embedded images without changing saved bytes', async ({page}) => {
+  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=';
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'embedded.md', mimeType: 'text/markdown',
+    buffer: Buffer.from('# 画像\n- ![原本](data:image/png;base64,' + image + ')\n'),
+  });
+  await page.getByRole('button', {name: 'Markdownへ'}).click();
+  const source = page.getByRole('textbox', {name: 'Markdown原文'});
+  await expect(source).toHaveValue(/totonou-image:1/);
+  await source.press('End');
+  await source.press('Enter');
+  await source.press('N');
+  const expected = 'data:image/png;base64,' + image;
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document:draft'))).toContain(expected);
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toContain(expected);
 });
