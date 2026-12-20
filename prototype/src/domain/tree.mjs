@@ -1437,11 +1437,16 @@ const Tree = (() => {
   /** @brief 描画環境がない場合の文字幅を安全側に概算する。
    * @param [in] run 装飾付き文字列
    * @param [in] root 中心ノードか
+   * @param [in] text 計測する部分文字列（省略時は全文）
    * @return 推定幅（px） */
-  function estimateRunWidth(run,root) {
+  function estimateRunWidth(run,root,text = run.text) {
     if (run.kind === 'task') return 26;
     const bold = root || run.kind === 'bold' || run.kind === 'boldItalic';
-    return Array.from(run.text).reduce((sum,char)=>sum+(char==='\t' ? 64 : char.codePointAt(0)>255 ? 16 : bold ? 9 : 8),0);
+    let width = 0;
+    for (const char of text) {
+      width += char === '\t' ? 64 : char.codePointAt(0) > 255 ? 16 : bold ? 9 : 8;
+    }
+    return width;
   }
   /** @brief 項目を右方向に展開し、兄弟の順序を維持した座標を計算する。
    * @param [in] doc ドキュメント
@@ -1456,7 +1461,7 @@ const Tree = (() => {
     const NOTE_HEIGHT = 30, NOTE_GAP = -8;
     maxTextWidth = normalizeNodeWidth(maxTextWidth);
     const lineLimit = maxTextWidth - NODE_TEXT_INSET;
-    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
+    let segmenter;
     const nodes = [], edges = [], widths = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
     const root = {id: null, text: doc.title, children: doc.roots, note:doc.note};
@@ -1498,11 +1503,19 @@ const Tree = (() => {
           width += runWidth;
           continue;
         }
-        const characters = segmenter ? Array.from(segmenter.segment(run.text),entry=>entry.segment) : Array.from(run.text);
+        // 印字可能なASCIIは1文字が1書記素。結合文字や絵文字は分割しない。
+        const unicode = /[^ -~]/.test(run.text) && typeof Intl.Segmenter === 'function';
+        if (unicode) {
+          segmenter ??= new Intl.Segmenter(undefined, {granularity:'grapheme'});
+        }
+        const characters = unicode ? segmenter.segment(run.text) : run.text;
         let segment = '', segmentWidth = 0;
-        for (const char of characters) {
-          const next = segment+char;
-          const nextWidth = measureRun({...run,text:next},root);
+        for (const entry of characters) {
+          const char = unicode ? entry.segment : entry;
+          // 標準の幅は加算可能。外部の計測関数はカーニングを考慮して行全体を渡す。
+          const additive = measureRun === estimateRunWidth;
+          const charWidth = additive ? estimateRunWidth(run, root, char) : 0;
+          const nextWidth = additive ? segmentWidth + charWidth : measureRun({...run,text:segment + char},root);
           if (width+nextWidth > lineLimit && (width || segment)) {
             if (segment) {
               lines.at(-1).push({...run,text:segment});
@@ -1511,9 +1524,9 @@ const Tree = (() => {
             newline();
             wrapped = true;
             segment = char;
-            segmentWidth = measureRun({...run,text:char},root);
+            segmentWidth = additive ? charWidth : measureRun({...run,text:char},root);
           } else {
-            segment = next;
+            segment += char;
             segmentWidth = nextWidth;
           }
         }
@@ -1630,7 +1643,7 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, arrowTargets, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, MIN_NODE_WIDTH, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, normalizeNodeWidth, estimateRunWidth, pathFor, expandAncestors, MAX_NOTE_LENGTH, normalizeNote, hasNotes, extractNotes, splitNote, node, normalize, find, movePlan, move, moveByArrow, imageInfo, tableInfo, tableText, readTable, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, orderedNumbers, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toText, toMarkdown, rootsKey, headingPlan, toggleFormat, isTextNode, nodeFormat, setNodeFormat, toOpml, toMindmap, toJson, inlineRuns, headingAnchor, createHeadingAnchor, anchors, fragmentId, localLinks, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_NODES, MAX_DEPTH, MAX_LABEL};
+  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, toggleArrow, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, pathFor, normalizeNote, extractNotes, splitNote, node, normalize, find, move, moveByArrow, imageInfo, tableInfo, tableText, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toMarkdown, rootsKey, isTextNode, toOpml, toJson, inlineRuns, createHeadingAnchor, fragmentId, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_LABEL};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
 

@@ -112,3 +112,17 @@ test('text entry adds children and ordered siblings without inserting an empty p
   assert.deepEqual(last.path, [1, 0]);
   assert.equal(last.document.roots[1].children[0].text, '子');
 });
+
+test('wrapping respects complete graphemes and exact widths at all map sizes', () => {
+  const text = 'あé👩‍💻🇯🇵ab'.repeat(25);
+  const doc = {title:'文書', roots:[Tree.node(text, [], 'list')]};
+  for (const width of Tree.NODE_WIDTH_OPTIONS) {
+    const {lines} = Tree.layout(doc, undefined, width).nodes[1];
+    assert.ok(lines.length > 1);
+    assert.equal(lines.join(''), text);
+    assert.deepEqual(lines.flatMap(line => Array.from(new Intl.Segmenter().segment(line), x => x.segment)),
+      Array.from(new Intl.Segmenter().segment(text), x => x.segment));
+  }
+  const ascii = {title:'文書', roots:[Tree.node('a'.repeat(100), [], 'list')]};
+  assert.equal(Tree.layout(ascii, undefined, 120).nodes[1].lines[0].length, Math.floor((120 - 28) / 8));
+});

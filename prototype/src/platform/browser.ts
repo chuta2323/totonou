@@ -63,7 +63,7 @@ export function browserPlatform(): Platform {
         blocked = true;
         throw Error('保存領域が競合しています。');
       }
-      const raw = writeDocument(state.doc,'json');
+      const raw = stampDocument();
       if (raw.length>8_000_000) throw Error('保存容量の上限です。');
       localStorage.setItem(key,raw);
       baseline = raw;
@@ -106,6 +106,7 @@ export function browserPlatform(): Platform {
   function stampDocument(): string {
     if (documentStamp?.doc !== state.doc) {
       documentStamp = {doc: state.doc, text: writeDocument(state.doc, 'json')};
+      sizes.set(state.doc, documentStamp.text.length);
     }
     return documentStamp.text;
   }

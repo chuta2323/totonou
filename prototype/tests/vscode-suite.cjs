@@ -2,6 +2,63 @@
 const assert=require('node:assert/strict');
 const vscode=require('vscode');
 const {replaceDocument}=require('../extension/extension.cjs');
+const {chromium} = require('@playwright/test');
+const {setTimeout: delay} = require('node:timers/promises');
+
+/** @brief Wait for a condition inside the isolated test process.
+ * @param [in] check Asynchronous probe
+ * @param [in] message Failure message
+ * @param [in] timeout Time limit in milliseconds
+ * @return First successful probe result */
+async function waitFor(check, message, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await delay(100);
+  }
+  throw Error(message);
+}
+
+/** @brief Verify real clicks, history and save through the installed Webview bridge.
+ * @param [in] folder Isolated workspace root */
+async function verifyWebview(folder) {
+  const uri = vscode.Uri.joinPath(folder, 'actual-webview.json');
+  const before = {schemaVersion:1, titleHeading:true, title:'BeforeWebview', roots:[], crossLinks:[]};
+  await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(before)));
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.TOTONOU_TEST_DEBUG_PORT);
+  try {
+    await vscode.commands.executeCommand('vscode.openWith', uri, 'totonou.phase1');
+    const frame = await waitFor(async () => {
+      for (const context of browser.contexts()) {
+        for (const page of context.pages()) {
+          for (const candidate of page.frames()) {
+            if (await candidate.locator('[data-root=true]').filter({hasText:'BeforeWebview'}).isVisible().catch(() => false)) return candidate;
+          }
+        }
+      }
+    }, 'VS CodeのWebviewにマップが表示されません。');
+    const root = frame.locator('[data-root=true]');
+    await root.dblclick({timeout:10000});
+    await frame.getByLabel('項目名', {exact:true}).fill('AfterWebview', {timeout:10000});
+    await frame.getByRole('button', {name:'確定', exact:true}).click({timeout:10000});
+    await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
+    await frame.getByRole('button', {name:'保存', exact:true}).click({timeout:10000});
+    await waitFor(async () => {
+      const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
+      return JSON.parse(text).title === 'AfterWebview';
+    }, 'Webviewの保存がファイルに反映されません。');
+    await frame.getByRole('button', {name:'Undo', exact:true}).click({timeout:10000});
+    await root.filter({hasText:'BeforeWebview'}).waitFor({timeout:10000});
+    await frame.getByRole('button', {name:'Redo', exact:true}).click({timeout:10000});
+    await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
+    console.log('PASS actual VS Code Webview map edit, save, undo and redo');
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await browser.close();
+  }
+}
+
 /** @brief Integration test entry point. */
 async function run(){
   const root=vscode.workspace.workspaceFolders[0].uri;
@@ -32,5 +89,6 @@ async function run(){
     await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     console.log('PASS VS Code custom editor '+name+' edit/undo/redo/save');
   }
+  await verifyWebview(root);
 }
 module.exports={run};
