@@ -3,7 +3,7 @@ import {useRef, type ChangeEvent} from 'react';
 import type {Platform, Snapshot} from '../platform/types.ts';
 
 /** @brief Render host commands without accessing any storage APIs. */
-export function Header({platform, state, editing, markdown, toggleView, print, zoom, changeZoom}: {
+export function Header({platform, state, editing, markdown, toggleView, print, zoom, changeZoom, mapControls}: {
   platform: Platform;
   state: Snapshot;
   editing: boolean;
@@ -12,6 +12,7 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
   print?: () => void;
   zoom: number;
   changeZoom: (value: number) => void;
+  mapControls?: React.ReactNode;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const disabled = state.busy || editing;
@@ -40,6 +41,7 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
       value={Math.round(zoom * 100)} onChange={event => changeZoom(Number(event.target.value) / 100)}/>
       <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
     </label>}
+    {!markdown && mapControls}
     <div className="spacer"/>
     {platform.open && <>
       <button disabled={disabled} onClick={openFile}>開く</button>

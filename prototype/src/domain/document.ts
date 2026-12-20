@@ -21,7 +21,7 @@ const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'root
 const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
 
 /** @brief Legacy layout result. */
-export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
+export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; task?: {checked: boolean; body: string}; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
 /** @brief Layout edge. */
 export interface Edge {from: Position; to: Position; side?: number}
 /** @brief Supported source formats. */

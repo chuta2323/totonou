@@ -21,6 +21,11 @@ export function App({platform}:{platform:Platform}) {
   const [draft,setDraft]=useState<string|null>(null);
   const [error,setError]=useState('');
   const [deleteTarget,setDeleteTarget]=useState<string|null>(null);
+  const [nodeWidth, setNodeWidth] = useState(Tree.DEFAULT_NODE_WIDTH);
+  const [evenSpacing, setEvenSpacing] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 761px)').matches);
+  const [focusId, setFocusId] = useState<string>();
+  const fitMap = useRef<(() => void) | undefined>(undefined);
   const [zoom, setZoom] = useState(1);
   const mapScroll = useRef({left: 0, top: 0});
   const saveMapSoon = useRef<() => void>(() => {});
@@ -37,7 +42,26 @@ export function App({platform}:{platform:Platform}) {
   const restored = useRef(false);
   const [arrowStart, setArrowStart] = useState<{id: string; revision: number}>();
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
-  const layout = useMemo(() => state ? Tree.layout(state.doc, folded) : null, [state?.doc, folded]);
+  const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
+    [state?.doc, folded, nodeWidth, wide, evenSpacing]);
+  const focusMembers = useMemo(() => {
+    const item = focusId && state && Tree.find(state.doc.roots, focusId)?.item;
+    if (!item) return;
+    const members = new Set<string>();
+    const pending = [item];
+    while (pending.length) {
+      const node = pending.pop()!;
+      members.add(node.id);
+      pending.push(...node.children);
+    }
+    return members;
+  }, [focusId, state?.doc]);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 761px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   useEffect(() => {
     const stop = platform.subscribe(snapshot => {
       setState(snapshot);
@@ -231,11 +255,53 @@ export function App({platform}:{platform:Platform}) {
     });
   }
 
-  /** @brief Move the selected branch using the existing keyboard shortcuts. */
-  function moveNode(event: KeyboardEvent) {
-    if (markdown || draft !== null || !event.ctrlKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    event.preventDefault();
-    void apply({kind: 'move', id, direction: event.key});
+  /** @brief Activate or clear the currently focused branch. */
+  function toggleFocus() {
+    if (focusMembers) {
+      setFocusId(undefined);
+    } else if (id !== ROOT_ID) {
+      setFocusId(id);
+    }
+  }
+
+  /** @brief Route the map keyboard shortcuts without intercepting native text shortcuts. */
+  function editorKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
+    const shortcut = event.ctrlKey || event.metaKey;
+    const input = event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches('input, textarea, select'));
+    if (!markdown && draft !== null) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDraft(null);
+      } else if (event.key === 'F2' || (shortcut && event.key === 'Enter')) {
+        event.preventDefault();
+        commitDraft();
+      }
+      return;
+    }
+    if (input || sourceDraft !== undefined) return;
+    if (shortcut && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      if (event.key.toLowerCase() === 'y' || event.shiftKey) {
+        platform.redo();
+      } else {
+        platform.undo();
+      }
+    } else if (!markdown && event.key === 'F2') {
+      event.preventDefault();
+      begin();
+    } else if (!markdown && event.key === 'Delete' && id !== ROOT_ID && !shortcut) {
+      event.preventDefault();
+      setDeleteTarget(id);
+    } else if (!markdown && event.ctrlKey && event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat) {
+        toggleFocus();
+      }
+    } else if (!markdown && event.ctrlKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      void apply({kind: 'move', id, direction: event.key});
+    }
   }
 
   /** @brief Capture the version when the raw Markdown draft begins. */
@@ -324,15 +390,25 @@ export function App({platform}:{platform:Platform}) {
     pasteValue(json, html, plain);
   }
 
-  return <div className="shell" onKeyDown={moveNode} onCopy={handleCopy} onPaste={handlePaste}>
+  return <div className="shell" onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
     <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
-      zoom={zoom} changeZoom={setZoom} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
+      zoom={zoom} changeZoom={setZoom} mapControls={<div className="map-controls" aria-label="表示設定">
+        <button onClick={() => fitMap.current?.()}>全体表示</button>
+        <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
+          onChange={event => setNodeWidth(Number(event.target.value))}>
+          {Tree.NODE_WIDTH_OPTIONS.map(width => <option value={width} key={width}>{width} px</option>)}
+        </select></label>
+        {wide && <button aria-pressed={evenSpacing} onClick={() => setEvenSpacing(value => !value)}>等間隔</button>}
+        <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} onClick={toggleFocus}>フォーカス</button>
+      </div>} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
     {printing && <PrintView doc={doc} markdown={markdown} finish={finishPrint}/>}
     {markdown ? <MarkdownEditor
       source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
       change={changeSource} commit={saveSource} cancel={() => setSourceDraft(undefined)}/>
-      : <Mindmap initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={layout} selected={id} select={select} edit={begin}
+      : <Mindmap fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
+        ? (node, checked, body) => void apply({kind: 'rename', id: node, text: (checked ? '[ ] ' : '[x] ') + body})
+        : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={layout} selected={id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
         move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
     {!markdown && <section className="actions" aria-label="編集操作">

@@ -3,6 +3,8 @@ import type {Document, Node, Position, Edge, Block} from './document.ts';
 declare const Tree: {
   DOCUMENT_ROOT_ID: string;
   MAX_LABEL: number;
+  NODE_WIDTH_OPTIONS: readonly number[];
+  DEFAULT_NODE_WIDTH: number;
   MAX_TABLE_ROWS: number;
   MAX_TABLE_COLS: number;
   MAX_CELL_LENGTH: number;
@@ -33,7 +35,7 @@ declare const Tree: {
   move(roots: Node[], id: string, target: string, position: 'before' | 'after' | 'child'): boolean;
   moveByArrow(roots: Node[], id: string, key: string): boolean;
   normalizeNote(value: string): string;
-  layout(doc: Document, collapsed?: Set<string>): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};
+  layout(doc: Document, collapsed?: Set<string>, maxTextWidth?: number, measureRun?: undefined, editorSize?: undefined, minimal?: boolean): {nodes: Position[]; edges: Edge[]; crossLinks: Edge[]; width: number; height: number};
   edgePath(edge: Edge): string;
   crossPath(edge: Edge): string;
 };

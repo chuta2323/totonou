@@ -323,3 +323,24 @@ test('migrates legacy zoom, scroll and collapsed branches without altering the o
   await expect.poll(() => page.locator('.map-viewport').evaluate(element => element.scrollLeft)).toBe(190);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou:recovery:/one/')))).toEqual(legacy);
 });
+
+test('map display controls, checklist toggling and keyboard undo work independently', async ({page}) => {
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'view.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      schemaVersion: 1, titleHeading: true, title: '文書',
+      roots: [{text: '[ ] 確認する', children: []}, {text: '別の枝', children: []}], crossLinks: [],
+    })),
+  });
+  await page.getByRole('button', {name: /確認する/}).click();
+  await page.getByRole('button', {name: 'フォーカス', exact: true}).click();
+  await expect(page.locator('.dimmed').getByRole('button', {name: '別の枝', exact: true})).toBeVisible();
+  await page.getByRole('button', {name: '完了にする', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'チェックを外す', exact: true})).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', {name: '完了にする', exact: true})).toBeVisible();
+  await page.getByRole('combobox', {name: 'ノードの最大幅'}).selectOption('120');
+  await expect(page.getByRole('combobox', {name: 'ノードの最大幅'})).toHaveValue('120');
+  await page.getByRole('button', {name: '全体表示', exact: true}).click();
+  await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('100');
+});

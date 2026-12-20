@@ -5,7 +5,7 @@ import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll}: {
+export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef}: {
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
@@ -16,6 +16,9 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   changeZoom: (zoom: number) => void;
   initialScroll: {left: number; top: number};
   onScroll: (left: number, top: number) => void;
+  focus?: ReadonlySet<string>;
+  toggleTask?: (id: string, checked: boolean, body: string) => void;
+  fitRef: React.RefObject<(() => void) | undefined>;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
   const touch = useMapTouch(viewport, disabled, move, edit);
@@ -23,6 +26,17 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   useLayoutEffect(() => {
     viewport.current?.scrollTo(initialScroll.left, initialScroll.top);
   }, []);
+
+  useLayoutEffect(() => {
+    fitRef.current = () => {
+      const element = viewport.current;
+      if (!element) return;
+      changeZoom(Math.max(0.05, Math.min(1, element.clientWidth / layout.width, element.clientHeight / layout.height)));
+      element.scrollTo(0, 0);
+      onScroll(0, 0);
+    };
+    return () => { fitRef.current = undefined; };
+  }, [layout, changeZoom, fitRef, onScroll]);
 
   /** @brief Move within the map using one of three drop zones on a target. */
   function drop(event: DragEvent<HTMLButtonElement>, target: string) {
@@ -37,12 +51,13 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     <div className="map-extent" style={{width: layout.width * zoom, height: layout.height * zoom}}>
     <div className="map-canvas" style={{width: layout.width, height: layout.height, transform: `scale(${zoom})`}}>
     <svg width={layout.width} height={layout.height} aria-label="接続線" className="edges">
-      {layout.edges.map((edge, index) => <path key={index} d={Tree.edgePath(edge)}/>)}
-      {layout.crossLinks.map((edge, index) => <path key={index} d={Tree.crossPath(edge)} className="arrow"/>)}
+      {layout.edges.map((edge, index) => <path key={index} d={Tree.edgePath(edge)}
+      className={focus && !focus.has(edge.to.id ?? ROOT_ID) ? 'dimmed' : undefined}/>)}
+      {layout.crossLinks.map((edge, index) => <path key={index} d={Tree.crossPath(edge)} className={'arrow' + (focus && (!focus.has(edge.from.id ?? ROOT_ID) || !focus.has(edge.to.id ?? ROOT_ID)) ? ' dimmed' : '')}/>)}
     </svg>
     {layout.nodes.map(node => {
       const id = node.id ?? ROOT_ID;
-      return <div key={id}>
+      return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
         <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
           style={{left: node.x, top: node.y, width: node.w, height: node.h}}
@@ -68,6 +83,10 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
               </span>
             : node.lines.join('\n')}
         </button>
+        {node.task && toggleTask && <button type="button" className="task-toggle" disabled={disabled || zoom < 0.7}
+          aria-label={node.task.checked ? 'チェックを外す' : '完了にする'} aria-pressed={node.task.checked}
+          style={{left: node.x + node.w, top: node.y + (node.h - 26) / 2}}
+          onClick={() => toggleTask(id, node.task!.checked, node.task!.body)}>{node.task.checked ? '☑' : '☐'}</button>}
         {node.noteBox && <small className="note" style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</small>}
       </div>;
     })}

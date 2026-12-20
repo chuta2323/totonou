@@ -43,3 +43,7 @@
 .block-fields { min-width: 0; flex-basis: 100%; display: grid; gap: var(--gap); border: 1px solid var(--line); border-radius: var(--radius); }
 .block-fields label { display: flex; gap: var(--gap); align-items: start; }
 .block-fields textarea { font-family: monospace; }
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
+.map-controls [aria-pressed="true"] { background: var(--soft); border-color: var(--branch); }
+.dimmed { opacity: .24; }
+.task-toggle { position: absolute; width: 26px; height: 26px; padding: 0; }
