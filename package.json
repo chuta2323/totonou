@@ -1,0 +1,61 @@
+{
+  "name": "totonou",
+  "version": "7.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && esbuild extension/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=extension/extension.cjs",
+    "test": "node --experimental-strip-types --test tests/domain.test.mts",
+    "test:browser": "playwright test --config tests/playwright.config.mjs",
+    "test:vscode": "node tests/vscode-run.mjs",
+    "package:vscode": "node scripts/package.mjs vscode",
+    "package:pwa": "node scripts/package.mjs pwa"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/node": "24.10.9",
+    "@types/react": "19.2.9",
+    "@types/react-dom": "19.2.3",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-electron": "2.5.2",
+    "esbuild": "0.27.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  },
+  "displayName": "totonou.",
+  "publisher": "chuta2323",
+  "main": "extension/extension.cjs",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "activationEvents": [
+    "onCustomEditor:totonou.editor"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "totonou.editor",
+        "displayName": "totonou.",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.md"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chuta2323/totonou.git"
+  },
+  "license": "MIT"
+}

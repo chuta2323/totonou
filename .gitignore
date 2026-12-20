@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.playwright/
+playwright-report/
+test-results/
+.vscode-test/
+.pack/
+extension/extension.cjs
