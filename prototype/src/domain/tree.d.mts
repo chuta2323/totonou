@@ -3,6 +3,7 @@ import type {Document, Node, Position, Edge, Block} from './document.ts';
 declare const Tree: {
   DOCUMENT_ROOT_ID: string;
   MAX_LABEL: number;
+  taskInfo(text: string): {checked: boolean; body: string} | null;
   NODE_WIDTH_OPTIONS: readonly number[];
   DEFAULT_NODE_WIDTH: number;
   MAX_TABLE_ROWS: number;

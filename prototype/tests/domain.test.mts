@@ -100,3 +100,15 @@ test('renaming a heading keeps links to that heading intact', () => {
   const result = editDocument(document, {kind: 'rename', id: document.roots[1].id, text: 'After'});
   assert.equal(result.roots[0].text, '[go](#after)');
 });
+
+test('text entry adds children and ordered siblings without inserting an empty placeholder', async () => {
+  const {insertText} = await import('../src/application/node-entry.ts');
+  const original = readDocument('{"schemaVersion":1,"titleHeading":true,"title":"Title","roots":[{"text":"先頭","format":"ordered","children":[]}],"crossLinks":[]}', 'json');
+  const first = insertText(original, original.roots[0].id, 'after', '次の項目');
+  assert.equal(original.roots.length, 1);
+  assert.equal(first.document.roots[1].format, 'ordered');
+  assert.deepEqual(first.path, [1]);
+  const last = insertText(first.document, first.id, 'child', '子');
+  assert.deepEqual(last.path, [1, 0]);
+  assert.equal(last.document.roots[1].children[0].text, '子');
+});

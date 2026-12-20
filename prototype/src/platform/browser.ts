@@ -118,9 +118,10 @@ export function browserPlatform(): Platform {
       const record = JSON.parse(draftBaseline);
       const draft = record.draft as EditorDraft;
       if (record.document !== stampDocument() || !draft ||
-          !['markdown', 'rename', 'note', 'image', 'table', 'block'].includes(draft.kind) ||
+          !['markdown', 'rename', 'note', 'image', 'table', 'block', 'new-node'].includes(draft.kind) ||
           typeof draft.value !== 'string' || typeof draft.insert !== 'boolean' ||
           !Array.isArray(draft.path) || !draft.path.every(index => Number.isSafeInteger(index) && index >= 0)) return;
+      if (draft.kind === 'new-node' && !['child', 'before', 'after'].includes(draft.placement ?? '')) return;
       if (draft.kind === 'image' || draft.kind === 'table') {
         const media = JSON.parse(draft.value);
         if (draft.kind === 'image' && (typeof media.src !== 'string' || typeof media.alt !== 'string')) return;
@@ -194,7 +195,7 @@ export function browserPlatform(): Platform {
     writeDraft,
     subscribe(fn){listener=fn;publish();return ()=>{listener=()=>{};};},
     start(){},
-    commit(doc,revision){if(revision!==state.revision)return;remember(undo,state.doc);redo.length=0;replace(doc);},
+    commit(doc,revision){if(revision!==state.revision)throw Error('文書が更新されています。');remember(undo,state.doc);redo.length=0;replace(doc);},
     newDocument() {
       remember(undo, state.doc);
       redo.length = 0;

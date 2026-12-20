@@ -1,7 +1,8 @@
 /** @file @brief Shared editor shell and one logical edit per operation. */
 import {useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
-import {ROOT_ID, Tree, type Edit, type MediaKind} from './domain/document.ts';
+import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
+import {useEditorHeight} from './components/useEditorHeight.ts';
 import {Header} from './components/Header.tsx';
 import {PrintView} from './components/PrintView.tsx';
 import {Footer} from './components/Footer.tsx';
@@ -10,7 +11,8 @@ import {Mindmap} from './components/Mindmap.tsx';
 import {useBranchClipboard} from './application/useBranchClipboard.ts';
 import {useMapRecovery} from './application/useMapRecovery.ts';
 import {nodeAtPath} from './domain/map-view.ts';
-import {applyEdit, applyMarkdown} from './application/commands.ts';
+import {insertText, renameText} from './application/node-entry.ts';
+import {applyEdit, applyMarkdown, UnmatchedArrows} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
 /** @brief Display and edit a document independently of its storage.
@@ -18,9 +20,16 @@ import type {Platform,Snapshot} from './platform/types.ts';
  * @return Shared editor */
 export function App({platform}:{platform:Platform}) {
   const [state,setState]=useState<Snapshot>();
+  const currentSnapshot = useRef<Snapshot | undefined>(undefined);
+  const writingText = useRef(false);
+  const composing = useRef(false);
+  const textField = useRef<HTMLTextAreaElement>(null);
+  const [placement, setPlacement] = useState<Insertion>('child');
+  const [arrowLoss, setArrowLoss] = useState(0);
   const [selected,setSelected]=useState(ROOT_ID);
   const [draft,setDraft]=useState<string|null>(null);
   const [error,setError]=useState('');
+  const [moreActions, setMoreActions] = useState(false);
   const [deleteTarget,setDeleteTarget]=useState<string|null>(null);
   const [nodeWidth, setNodeWidth] = useState(Tree.DEFAULT_NODE_WIDTH);
   const [evenSpacing, setEvenSpacing] = useState(false);
@@ -32,8 +41,9 @@ export function App({platform}:{platform:Platform}) {
   const finishPrint = useCallback(() => setPrinting(false), []);
   const [markdown, setMarkdown] = useState(false);
   const [sourceDraft, setSourceDraft] = useState<string>();
+  const editorHeight = useEditorHeight(draft !== null || sourceDraft !== undefined);
   const [draftRevision, setDraftRevision] = useState<number>();
-  const [draftKind, setDraftKind] = useState<'rename' | 'note' | MediaKind>('rename');
+  const [draftKind, setDraftKind] = useState<'rename' | 'note' | 'new-node' | MediaKind>('rename');
   const [insertMedia, setInsertMedia] = useState(false);
   const restored = useRef(false);
   const [arrowStart, setArrowStart] = useState<{id: string; revision: number}>();
@@ -60,6 +70,7 @@ export function App({platform}:{platform:Platform}) {
   }, []);
   useEffect(() => {
     const stop = platform.subscribe(snapshot => {
+      currentSnapshot.current = snapshot;
       setState(snapshot);
       if (restored.current) return;
       restored.current = true;
@@ -74,6 +85,7 @@ export function App({platform}:{platform:Platform}) {
         if (!nodeId) return;
         setSelected(nodeId);
         setDraftKind(saved.kind);
+        setPlacement(saved.placement ?? 'child');
         setInsertMedia(saved.insert);
         setDraft(saved.value);
       }
@@ -90,12 +102,12 @@ export function App({platform}:{platform:Platform}) {
     } else if (draft !== null) {
       const path = Tree.pathFor(state.doc.roots, selected);
       if (path) {
-        platform.writeDraft?.({kind: draftKind, value: draft, path, insert: insertMedia}, draftRevision ?? -1);
+        platform.writeDraft?.({kind: draftKind, value: draft, path, insert: insertMedia, placement}, draftRevision ?? -1);
       }
     } else {
       platform.writeDraft?.(undefined, state.revision);
     }
-  }, [platform, state?.doc, state?.revision, draft, draftKind, sourceDraft, selected, draftRevision, insertMedia]);
+  }, [platform, state?.doc, state?.revision, draft, draftKind, sourceDraft, selected, draftRevision, insertMedia, placement]);
   const target = layout?.nodes.find(node => (node.id ?? ROOT_ID) === selected) ?? layout?.nodes[0];
   const id = target?.id ?? ROOT_ID;
   const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && !deleteTarget && state.format === 'json');
@@ -156,19 +168,105 @@ export function App({platform}:{platform:Platform}) {
     setDraftRevision(state.revision);
   }
 
+  /** @brief Open an unsaved entry anchored to a node in the current document. */
+  function startEntry(anchor: string, nextPlacement: Insertion, revision: number) {
+    setSelected(anchor);
+    setDraftKind('new-node');
+    setPlacement(nextPlacement);
+    setDraftRevision(revision);
+    setDraft('');
+    setError('');
+    requestAnimationFrame(() => textField.current?.focus({preventScroll: true}));
+  }
+
+  /** @brief Commit one text edit and optionally continue at its sibling or child. */
+  async function confirmText(next?: Insertion, selection?: string) {
+    if (!state || state.busy || draft === null || composing.current || writingText.current) return;
+    if (draftRevision !== state.revision) {
+      setError('文書が更新されました。入力内容を確認し、開き直してください。');
+      return;
+    }
+    const text = draft.trim();
+    if (draftKind === 'new-node' && !text) {
+      setDraft(null);
+      if (selection) {
+        setSelected(selection);
+      }
+      return;
+    }
+    writingText.current = true;
+    try {
+      const entry = draftKind === 'new-node' ? insertText(doc, id, placement, text) : renameText(doc, id, text);
+      const selectedPath = selection ? Tree.pathFor(entry.document.roots, selection) : null;
+      if (entry.document !== doc) {
+        await platform.commit(entry.document, state.revision);
+      }
+      const latest = currentSnapshot.current ?? state;
+      const path = selectedPath ?? entry.path;
+      const anchor = path.length ? nodeAtPath(latest.doc.roots, path)?.id : ROOT_ID;
+      setError('');
+      if (next && anchor && latest.format === 'json') {
+        if (next === 'child') {
+          setFolded(previous => {
+            const open = new Set(previous);
+            open.delete(anchor);
+            return open;
+          });
+        }
+        startEntry(anchor, anchor === ROOT_ID ? 'child' : next, latest.revision);
+      } else {
+        setDraft(null);
+        setSelected(anchor ?? ROOT_ID);
+      }
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      writingText.current = false;
+    }
+  }
+
   /** @brief Dispatch the active editor's draft as one history operation. */
   function commitDraft() {
-    if (draft === null) return;
+    if (draft === null || composing.current) return;
     if (draftKind === 'image' || draftKind === 'table' || draftKind === 'block') {
       void apply({kind: draftKind, id, value: draft, insert: insertMedia});
+    } else if (draftKind === 'note') {
+      void apply({kind: 'note', id, text: draft});
     } else {
-      void apply({kind: draftKind, id, text: draft});
+      void confirmText();
+    }
+  }
+
+  /** @brief Commit the current label before starting a child of the clicked node. */
+  function addAtNode(node: string) {
+    if (!state || state.busy || state.format !== 'json' || composing.current || arrowStart) return;
+    if (draft === null) {
+      startEntry(node, 'child', state.revision);
+    } else if (draftKind === 'rename' || draftKind === 'new-node') {
+      if (draftKind === 'new-node' && !draft.trim()) {
+        startEntry(node, 'child', state.revision);
+      } else {
+        void confirmText('child', node === id ? undefined : node);
+      }
+    }
+  }
+
+  /** @brief Commit the current label when the map background is clicked. */
+  function finishOnBackground() {
+    if (draft !== null && (draftKind === 'rename' || draftKind === 'new-node')) {
+      void confirmText();
     }
   }
 
   /** @brief Keep drafts intact when the host sends a status update. */
   function select(nodeId: string) {
-    if (draft !== null || !state || state.busy) return;
+    if (!state || state.busy || composing.current) return;
+    if (draft !== null) {
+      if (nodeId !== id && (draftKind === 'rename' || draftKind === 'new-node')) {
+        void confirmText(undefined, nodeId);
+      }
+      return;
+    }
     if (arrowStart) {
       setArrowStart(undefined);
       if (arrowStart.revision !== state.revision) {
@@ -179,6 +277,7 @@ export function App({platform}:{platform:Platform}) {
       return;
     }
     setSelected(nodeId);
+    setMoreActions(false);
     setDeleteTarget(null);
   }
 
@@ -189,15 +288,20 @@ export function App({platform}:{platform:Platform}) {
   }
 
   /** @brief Validate a raw source edit against the version it started from. */
-  async function saveSource() {
+  async function saveSource(allowArrowRemoval = false) {
     if (!state || state.busy || sourceDraft === undefined) return;
     try {
       if (draftRevision !== state.revision) throw Error('文書が更新されました。原文と入力内容を確認してください。');
-      await applyMarkdown(platform, state, sourceDraft);
+      await applyMarkdown(platform, state, sourceDraft, allowArrowRemoval);
+      setArrowLoss(0);
       setSourceDraft(undefined);
       setError('');
     } catch (failure) {
-      setError(String(failure));
+      if (failure instanceof UnmatchedArrows) {
+        setArrowLoss(failure.count);
+      } else {
+        setError(String(failure));
+      }
     }
   }
   /** @brief Start editing the annotation on the selected node. */
@@ -210,13 +314,13 @@ export function App({platform}:{platform:Platform}) {
   }
 
   /** @brief Fold or unfold the selected branch. */
-  function toggleFold() {
+  function toggleFold(nodeId = id) {
     setFolded(previous => {
       const next = new Set(previous);
-      if (next.has(id)) {
-        next.delete(id);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
       } else {
-        next.add(id);
+        next.add(nodeId);
       }
       return next;
     });
@@ -233,7 +337,7 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Route the map keyboard shortcuts without intercepting native text shortcuts. */
   function editorKey(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
+    if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
     const shortcut = event.ctrlKey || event.metaKey;
     const input = event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches('input, textarea, select'));
     if (!markdown && draft !== null) {
@@ -243,6 +347,19 @@ export function App({platform}:{platform:Platform}) {
       } else if (event.key === 'F2' || (shortcut && event.key === 'Enter')) {
         event.preventDefault();
         commitDraft();
+      } else if (event.target === textField.current && (draftKind === 'rename' || draftKind === 'new-node') &&
+          !event.repeat && !event.altKey && !shortcut && (event.key === 'Enter' || event.key === 'Tab')) {
+        if (event.key === 'Tab' && (event.shiftKey || state?.format !== 'json')) return;
+        event.preventDefault();
+        if (event.key === 'Tab') {
+          void confirmText('child');
+        } else if (event.shiftKey && !event.nativeEvent.getModifierState('AltGraph')) {
+          if (id !== ROOT_ID || draftKind === 'new-node') {
+            insertLineBreak();
+          }
+        } else {
+          void confirmText(id === ROOT_ID && draftKind !== 'new-node' ? undefined : 'after');
+        }
       }
       return;
     }
@@ -271,16 +388,29 @@ export function App({platform}:{platform:Platform}) {
     }
   }
 
+  /** @brief Insert a line break without committing the current node. */
+  function insertLineBreak() {
+    const editor = textField.current;
+    if (!editor || draft === null || composing.current) return;
+    const {selectionStart, selectionEnd} = editor;
+    setDraft(draft.slice(0, selectionStart) + '\n' + draft.slice(selectionEnd));
+    requestAnimationFrame(() => {
+      editor.focus({preventScroll: true});
+      editor.setSelectionRange(selectionStart + 1, selectionStart + 1);
+    });
+  }
+
   /** @brief Capture the version when the raw Markdown draft begins. */
   function changeSource(value: string) {
     if (!state) return;
     if (sourceDraft === undefined) {
       setDraftRevision(state.revision);
     }
+    setArrowLoss(0);
     setSourceDraft(value);
   }
 
-  return <div className="shell" onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
+  return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
     <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
       zoom={zoom} changeZoom={setZoom} mapControls={<div className="map-controls" aria-label="表示設定">
         <button onClick={() => fitMap.current?.()}>全体表示</button>
@@ -295,8 +425,11 @@ export function App({platform}:{platform:Platform}) {
     {markdown ? <MarkdownEditor
       source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
-      change={changeSource} commit={saveSource} cancel={() => setSourceDraft(undefined)}/>
-      : <Mindmap fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
+      change={changeSource} commit={() => saveSource()} cancel={() => {setSourceDraft(undefined); setArrowLoss(0);}}
+      arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/>
+      : <Mindmap addChild={state.format === 'json' && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
+        foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
+        folded={folded} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
         ? (node, checked, body) => void apply({kind: 'rename', id: node, text: (checked ? '[ ] ' : '[x] ') + body})
         : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={layout} selected={id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
@@ -309,12 +442,19 @@ export function App({platform}:{platform:Platform}) {
         {draftKind === 'table' ? <TableFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
           : draftKind === 'image' ? <ImageFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
           : draftKind === 'block' ? <BlockFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : <textarea aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} autoFocus value={draft}
+          : <textarea ref={textField} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}} aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} autoFocus value={draft}
               onChange={event => setDraft(event.target.value)}/>}
+        {(draftKind === 'new-node' || (draftKind === 'rename' && id !== ROOT_ID && selectedNode?.format !== 'heading')) &&
+          <button type="button" disabled={state.busy} onClick={insertLineBreak}>改行</button>}
+        {(draftKind === 'rename' || draftKind === 'new-node') && (id !== ROOT_ID || draftKind === 'new-node') && state.format === 'json' &&
+          <button type="button" disabled={state.busy} onClick={() => confirmText('before')}>上に追加</button>}
         <button type="submit" disabled={state.busy}>確定</button>
-        <button type="button" disabled={state.busy} onClick={() => setDraft(null)}>取消</button>
+        <button type="button" disabled={state.busy} onClick={() => {composing.current = false; setDraft(null);}}>取消</button>
       </form> : <>
         <button disabled={!editable||state.busy} onClick={() => begin()}>編集</button>
+        <button disabled={!editable || state.busy} onClick={() => apply({kind:'add',id})}>＋ 子項目</button>
+        {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
+        {(wide || moreActions) && <>
         {state.format === 'json' && <>
           <button disabled={state.busy || (!editable && !table)} onClick={() => beginMedia('table')}>{table ? '表を編集' : '表を追加'}</button>
           <button disabled={state.busy || (!editable && !block)} onClick={() => beginMedia('block')}>{block ? 'ブロックを編集' : 'コードブロックを追加'}</button>
@@ -329,9 +469,9 @@ export function App({platform}:{platform:Platform}) {
         <button disabled={state.format !== 'json' || state.busy} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
           {arrowStart ? '矢印を取消' : '矢印'}
         </button>
-        <button disabled={!target.childCount} onClick={toggleFold}>{folded.has(id) ? '展開' : '折りたたむ'}</button>
-        <button disabled={!editable||state.busy} onClick={()=>apply({kind:'add',id})}>＋ 子項目</button>
+        <button disabled={!target.childCount} onClick={() => toggleFold()}>{folded.has(id) ? '展開' : '折りたたむ'}</button>
         <button disabled={target.root||state.busy} onClick={()=>{setDeleteTarget(id);}}>削除</button>
+        </>}
       </>}
       {deleteTarget!==null&&<><span>項目、子項目、関連する矢印を削除しますか？</span><button onClick={()=>{apply({kind:'delete',id:deleteTarget});setDeleteTarget(null);}}>削除を確定</button><button onClick={()=>setDeleteTarget(null)}>取消</button></>}
     </section>}

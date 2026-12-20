@@ -30,9 +30,11 @@ export type Format = 'json' | 'markdown';
 export type MediaKind = 'table' | 'image' | 'block';
 /** @brief Existing Markdown block structure. */
 export interface Block {kind: 'codeBlock' | 'quote' | 'rule'; language?: string; body: string}
+/** @brief Placement of an uncommitted text node relative to its anchor. */
+export type Insertion = 'child' | 'before' | 'after';
 export type Edit = {kind: MediaKind; id: string; value: string; insert: boolean} | {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
   {kind: 'drop'; id: string; target: string; position: 'before' | 'after' | 'child'} |
-  {kind: 'arrow'; id: string; target: string} | {kind: 'paste'; id: string; branch: Document};
+  {kind: 'arrow'; id: string; target: string} | {kind: 'paste'; id: string; branch: Document} | {kind: 'insert-text'; id: string; node: Node; position: Insertion};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 
 /** @brief Read using the existing parser.
@@ -238,6 +240,14 @@ export function editDocument(doc: Document, edit: Edit): Document {
     if (!Tree.move(next.roots, edit.id, edit.target, edit.position)) return doc;
   } else if (edit.kind === 'move') {
     if (!Tree.moveByArrow(next.roots, edit.id, edit.direction)) return doc;
+  } else if (edit.kind === 'insert-text') {
+    const node = structuredClone(edit.node);
+    if (edit.position === 'child') {
+      Tree.appendListItem(found?.item.children ?? next.roots, node);
+    } else {
+      if (!found) throw Error('中心ノードと同じ階層には追加できません。');
+      found.siblings.splice(found.index + (edit.position === 'after' ? 1 : 0), 0, node);
+    }
   } else if (edit.kind === 'add') {
     if (!root && found && !Tree.isTextNode(found.item)) throw Error('この項目には追加できません。');
     (found?.item.children ?? next.roots).push(Tree.node('新しい項目', [], 'list'));

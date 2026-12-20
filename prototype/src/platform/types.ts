@@ -1,12 +1,13 @@
 /** @file @brief Shared editor-to-host interface. */
 import type {MapView} from '../domain/map-view.ts';
-import type {Document} from '../domain/document.ts';
+import type {Document, Insertion} from '../domain/document.ts';
 /** @brief Uncommitted editor state tied to the saved document. */
 export interface EditorDraft {
-  kind: 'markdown' | 'rename' | 'note' | 'image' | 'table' | 'block';
+  kind: 'markdown' | 'rename' | 'note' | 'image' | 'table' | 'block' | 'new-node';
   value: string;
   path: number[];
   insert: boolean;
+  placement?: Insertion;
 }
 /** @brief Host document state. */
 export interface Snapshot {doc: Document; revision: number; status: string; busy?: boolean; canUndo?: boolean; canRedo?: boolean; format: 'json'|'markdown'}

@@ -1,11 +1,12 @@
 /** @file @brief Interactive display of the current document layout. */
-import {useLayoutEffect, useRef, type DragEvent} from 'react';
+import {useEffect, useLayoutEffect, useState, useRef, type DragEvent} from 'react';
 import {dropPosition, useMapTouch} from './useMapTouch.ts';
+import {createEdgeScroll} from './map-edge-scroll.ts';
 import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef}: {
+export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions}: {
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
@@ -18,11 +19,46 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   onScroll: (left: number, top: number) => void;
   focus?: ReadonlySet<string>;
   toggleTask?: (id: string, checked: boolean, body: string) => void;
+  addChild?: (id: string) => void;
+  foldBranch?: (id: string) => void;
+  folded: ReadonlySet<string>;
+  finishOnBackground: () => void;
+  openActions: (id: string) => void;
   fitRef: React.RefObject<(() => void) | undefined>;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
-  const touch = useMapTouch(viewport, disabled, move, edit);
+  const touch = useMapTouch(viewport, disabled, move, edit, openActions);
   const dragged = useRef<string | null>(null);
+  const scroll = useRef<ReturnType<typeof createEdgeScroll> | undefined>(undefined);
+  const [dropHint, setDropHint] = useState<{id: string; position: 'before' | 'after' | 'child'}>();
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element || disabled) return;
+    const scrolling = createEdgeScroll(element, updateDropHint);
+    scroll.current = scrolling;
+    return () => {
+      scrolling.stop();
+      scroll.current = undefined;
+    };
+  }, [disabled, viewport]);
+
+  /** @brief Recalculate the target after the pointer or the map moves. */
+  function updateDropHint(x: number, y: number) {
+    const element = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-map-node]');
+    const id = element?.dataset.mapNode;
+    if (!element || !id || id === ROOT_ID || id === dragged.current || !viewport.current?.contains(element)) {
+      setDropHint(undefined);
+      return;
+    }
+    setDropHint({id, position: dropPosition(element.getBoundingClientRect(), y)});
+  }
+
+  /** @brief Clear visual drag feedback and release the scrolling animation. */
+  function endDrag() {
+    dragged.current = null;
+    scroll.current?.stop();
+    setDropHint(undefined);
+  }
   useLayoutEffect(() => {
     viewport.current?.scrollTo(initialScroll.left, initialScroll.top);
   }, []);
@@ -43,10 +79,27 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     if (disabled || !dragged.current || target === ROOT_ID) return;
     event.preventDefault();
     move(dragged.current, target, dropPosition(event.currentTarget.getBoundingClientRect(), event.clientY));
-    dragged.current = null;
+    endDrag();
   }
 
   return <main ref={viewport} className="map-viewport" aria-label="マインドマップ"
+    onClick={event => {
+      if (event.target instanceof Element && !event.target.closest('button, a')) {
+        finishOnBackground();
+      }
+    }}
+    onDragOver={event => {
+      if (disabled || !dragged.current) return;
+      updateDropHint(event.clientX, event.clientY);
+      scroll.current?.move(event.clientX, event.clientY);
+    }}
+    onDragLeave={event => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX <= rect.left || event.clientX >= rect.right || event.clientY <= rect.top || event.clientY >= rect.bottom) {
+        scroll.current?.stop();
+        setDropHint(undefined);
+      }
+    }}
     onScroll={event => onScroll(event.currentTarget.scrollLeft, event.currentTarget.scrollTop)}>
     <div className="map-extent" style={{width: layout.width * zoom, height: layout.height * zoom}}>
     <div className="map-canvas" style={{width: layout.width, height: layout.height, transform: `scale(${zoom})`}}>
@@ -58,17 +111,23 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     {layout.nodes.map(node => {
       const id = node.id ?? ROOT_ID;
       return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
-        <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : undefined}
+        <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
           style={{left: node.x, top: node.y, width: node.w, height: node.h}}
           onClick={() => select(id)} onDoubleClick={() => edit(id)}
+          onContextMenu={event => {
+            if (!disabled) {
+              event.preventDefault();
+              openActions(id);
+            }
+          }}
           draggable={!disabled && !node.root}
           onDragStart={event => {
             dragged.current = id;
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', node.text);
           }}
-          onDragEnd={() => { dragged.current = null; }}
+          onDragEnd={endDrag}
           onDragOver={event => {
             if (!disabled && !node.root && dragged.current && dragged.current !== id) {
               event.preventDefault();
@@ -83,9 +142,16 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
               </span>
             : node.lines.join('\n')}
         </button>
+        {(node.childCount > 0 ? foldBranch : addChild) && <button type="button" className="node-branch-control"
+          disabled={zoom < 0.7}
+          aria-label={node.childCount > 0 ? (folded.has(id) ? 'この枝を展開' : 'この枝を折りたたむ') : 'この項目の子を入力'}
+          style={{left: node.x + node.w, top: node.y + (node.h - 26) / 2}}
+          onClick={() => node.childCount > 0 ? foldBranch?.(id) : addChild?.(id)}>
+          {node.childCount > 0 && !folded.has(id) ? '−' : '＋'}
+        </button>}
         {node.task && toggleTask && <button type="button" className="task-toggle" disabled={disabled || zoom < 0.7}
           aria-label={node.task.checked ? 'チェックを外す' : '完了にする'} aria-pressed={node.task.checked}
-          style={{left: node.x + node.w, top: node.y + (node.h - 26) / 2}}
+          style={{left: node.x + 3, top: node.y + (node.h - 26) / 2}}
           onClick={() => toggleTask(id, node.task!.checked, node.task!.body)}>{node.task.checked ? '☑' : '☐'}</button>}
         {node.noteBox && <small className="note" style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</small>}
       </div>;

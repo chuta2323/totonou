@@ -1,4 +1,5 @@
 /** @file @brief Touch branch movement while preserving scrolling and pinch zoom. */
+import {createEdgeScroll} from './map-edge-scroll.ts';
 import {useEffect, useRef, useState, type RefObject} from 'react';
 
 /** @brief Relative drop placement used by both mouse and touch gestures. */
@@ -12,9 +13,9 @@ export function dropPosition(bounds: DOMRect, y: number): DropPosition {
 
 /** @brief Start touch dragging only after a stationary press on a movable node. */
 export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: boolean,
-  move: (id: string, target: string, position: DropPosition) => void, edit: (id: string) => void) {
-  const handlers = useRef({move, edit});
-  handlers.current = {move, edit};
+  move: (id: string, target: string, position: DropPosition) => void, edit: (id: string) => void, menu: (id: string) => void) {
+  const handlers = useRef({move, edit, menu});
+  handlers.current = {move, edit, menu};
   const [destination, setDestination] = useState<{id: string; position: DropPosition}>();
   const [active, setActive] = useState<string>();
   useEffect(() => {
@@ -25,10 +26,12 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
     let timer: number | undefined;
     let lastTap: {id: string; at: number} | undefined;
     let suppressClick = false;
+    const scrolling = createEdgeScroll(target, (x, y) => setDestination(locate({clientX: x, clientY: y})));
 
     /** @brief Release any drag and its visual indicators. */
     function reset() {
       window.clearTimeout(timer);
+      scrolling.stop();
       finger = undefined;
       dragging = false;
       setActive(undefined);
@@ -36,7 +39,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
     }
 
     /** @brief Identify a valid target inside this map. */
-    function locate(touch: Touch) {
+    function locate(touch: Pick<Touch, 'clientX' | 'clientY'>) {
       const node = document.elementFromPoint(touch.clientX, touch.clientY)?.closest<HTMLElement>('[data-map-node]');
       const id = node?.dataset.mapNode;
       if (!node || !id || id === finger?.id || node.dataset.root === 'true' || !target!.contains(node)) return;
@@ -80,6 +83,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
         event.preventDefault();
       }
       setDestination(locate(touch));
+      scrolling.move(touch.clientX, touch.clientY);
     }
 
     /** @brief Commit the drop or use two short taps to edit the selected node. */
@@ -93,6 +97,11 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
         }
         if (next) {
           handlers.current.move(finger.id, next.id, next.position);
+        } else {
+          const touch = event.changedTouches[0];
+          if (Math.hypot(touch.clientX - finger.x, touch.clientY - finger.y) <= 9) {
+            handlers.current.menu(finger.id);
+          }
         }
         lastTap = undefined;
       } else if (Date.now() - finger.started < 340) {
@@ -134,6 +143,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
     target.addEventListener('contextmenu', contextMenu);
     return () => {
       window.clearTimeout(timer);
+      scrolling.stop();
       target.removeEventListener('touchstart', start);
       target.removeEventListener('touchmove', track);
       target.removeEventListener('touchend', end);

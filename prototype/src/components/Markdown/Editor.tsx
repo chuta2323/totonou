@@ -4,13 +4,16 @@ import MarkdownEdit, {type InlineCommand, type ListCommand} from '../../domain/m
 import Preview from './preview.mjs';
 
 /** @brief Render Markdown alongside its source without writing to the host. */
-export function MarkdownEditor({source, disabled, dirty, change, commit, cancel}: {
+export function MarkdownEditor({source, disabled, dirty, change, commit, cancel, arrowLoss, confirmArrowLoss, dismissArrowLoss}: {
   source: string;
   disabled: boolean;
   dirty: boolean;
   change: (source: string) => void;
   commit: () => void;
   cancel: () => void;
+  arrowLoss: number;
+  confirmArrowLoss: () => void;
+  dismissArrowLoss: () => void;
 }) {
   const preview = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -83,6 +86,11 @@ export function MarkdownEditor({source, disabled, dirty, change, commit, cancel}
     <textarea ref={field} className="source" aria-label="Markdown原文" disabled={disabled}
       value={source} onKeyDown={handleKey} onChange={event => change(event.target.value)}/>
     <div className="preview" ref={preview} aria-label="Markdownプレビュー"/>
+    {arrowLoss > 0 && <div className="actions" role="alertdialog" aria-label="矢印の解除を確認">
+      <span>接続先を特定できない矢印が{arrowLoss}件あります。</span>
+      <button disabled={disabled} onClick={confirmArrowLoss}>該当する矢印を解除して反映</button>
+      <button disabled={disabled} onClick={dismissArrowLoss}>編集に戻る</button>
+    </div>}
     {dirty && <div className="actions">
       <button disabled={disabled} onClick={commit}>確定</button>
       <button disabled={disabled} onClick={cancel}>取消</button>

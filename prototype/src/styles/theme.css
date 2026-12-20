@@ -47,3 +47,7 @@
 .map-controls [aria-pressed="true"] { background: var(--soft); border-color: var(--branch); }
 .dimmed { opacity: .24; }
 .task-toggle { position: absolute; width: 26px; height: 26px; padding: 0; }
+.node-branch-control { position: absolute; width: 26px; height: 26px; padding: 0; }
+@media (max-width: 760px) {
+  .shell > .actions { max-height: 40%; overflow-y: auto; }
+}

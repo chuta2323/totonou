@@ -357,3 +357,79 @@ test('new document asks before replacing content and supports undo', async ({pag
   await page.getByRole('button', {name: 'Undo', exact: true}).click();
   await expect(page.getByRole('button', {name: '項目', exact: true})).toBeVisible();
 });
+
+test('node entry confirms one edit at a time and continues with child and sibling entries', async ({page}) => {
+  await page.goto('/one/');
+  const item = page.getByRole('button', {name: '項目', exact: true});
+  await item.locator('..').getByRole('button', {name: 'この項目の子を入力'}).click();
+  let editor = page.getByRole('textbox', {name: '項目名'});
+  await editor.fill('最初の子');
+  await editor.dispatchEvent('compositionstart');
+  await editor.dispatchEvent('keydown', {key: 'Enter', bubbles: true, isComposing: true});
+  expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
+  await editor.dispatchEvent('compositionend');
+  await editor.press('Enter');
+  await expect(page.getByRole('button', {name: '最初の子', exact: true})).toBeVisible();
+  await expect(editor).toHaveValue('');
+  await editor.fill('次の子');
+  await editor.press('Tab');
+  await expect(editor).toHaveValue('');
+  await editor.fill('孫ノード');
+  await page.getByRole('button', {name: '無題', exact: true}).click();
+  await expect(editor).toHaveCount(0);
+  const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
+  expect((await read()).roots[0].children.map(child => child.text)).toEqual(['最初の子', '次の子']);
+  expect((await read()).roots[0].children[1].children[0].text).toBe('孫ノード');
+  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  expect((await read()).roots[0].children[1].children).toHaveLength(0);
+});
+
+test('recovers unfinished node entry without saving a placeholder and confirms it on the map background', async ({page}) => {
+  await page.goto('/one/');
+  await page.getByRole('button', {name: 'この項目の子を入力'}).click();
+  const editor = page.getByRole('textbox', {name: '項目名'});
+  await editor.fill('復元する子');
+  await page.reload();
+  await expect(editor).toHaveValue('復元する子');
+  expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
+  await page.locator('.map-viewport').click({position: {x: 2, y: 2}});
+  await expect(page.getByRole('button', {name: '復元する子', exact: true})).toBeVisible();
+  await expect(editor).toHaveCount(0);
+});
+
+test('narrow map opens secondary actions from the menu and the node context menu', async ({page}) => {
+  await page.setViewportSize({width: 420, height: 700});
+  await page.goto('/one/');
+  const menu = page.getByRole('button', {name: 'その他の編集操作'});
+  const note = page.getByRole('button', {name: '注釈', exact: true});
+  await expect(note).toHaveCount(0);
+  await menu.click();
+  await expect(note).toBeVisible();
+  await menu.click();
+  await page.getByRole('button', {name: '項目', exact: true}).click({button: 'right'});
+  await expect(note).toBeVisible();
+  await expect(page.getByRole('button', {name: '項目', exact: true})).toHaveClass(/selected/);
+});
+
+test('Markdown retains matched arrows and waits for explicit consent before removing unmatched arrows', async ({page}) => {
+  await page.goto('/one/');
+  const data = {
+    schemaVersion: 1, titleHeading: true, title: 'リンク', roots: ['甲', '乙', '丙'].map(text => ({text, children: [], format: 'list'})),
+    crossLinks: [{from: [], to: [0]}, {from: [1], to: [2]}],
+  };
+  await page.locator('input[type=file]').setInputFiles({name: 'arrows.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data))});
+  await page.getByRole('button', {name: 'Markdownへ'}).click();
+  const editor = page.getByRole('textbox', {name: 'Markdown原文'});
+  await editor.fill('# リンク\n- 甲\n- 乙\n');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  const choice = page.getByRole('alertdialog', {name: '矢印の解除を確認'});
+  await expect(choice).toContainText('1件');
+  const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
+  expect((await read()).crossLinks).toEqual(data.crossLinks);
+  await choice.getByRole('button', {name: '編集に戻る'}).click();
+  await expect(editor).toHaveValue('# リンク\n- 甲\n- 乙\n');
+  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await choice.getByRole('button', {name: '該当する矢印を解除して反映'}).click();
+  await expect(choice).toHaveCount(0);
+  expect((await read()).crossLinks).toEqual([{from: [], to: [0]}]);
+});

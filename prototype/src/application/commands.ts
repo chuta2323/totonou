@@ -8,8 +8,15 @@ export function applyEdit(platform: Platform, snapshot: Snapshot, edit: Edit) {
   if (document !== snapshot.doc) return platform.commit(document, snapshot.revision);
 }
 
+/** @brief Report how many existing arrows could not be matched to the edited Markdown. */
+export class UnmatchedArrows extends Error {
+  constructor(public readonly count: number) {
+    super(`${count}件の矢印の接続先を特定できません。`);
+  }
+}
+
 /** @brief Apply an intentional raw Markdown edit to a Markdown file. */
-export function applyMarkdown(platform: Platform, snapshot: Snapshot, source: string) {
+export function applyMarkdown(platform: Platform, snapshot: Snapshot, source: string, allowArrowRemoval = false) {
   const original = snapshot.doc;
   const parsed = readDocument(source, 'markdown', original.title + '.md');
   if (snapshot.format === 'json') {
@@ -17,7 +24,7 @@ export function applyMarkdown(platform: Platform, snapshot: Snapshot, source: st
       throw Error('補助情報を保持するため、この文書はMindmapで編集してください。');
     }
     const mapped = Tree.remapArrows(original, parsed.roots);
-    if (mapped.lost) throw Error('矢印の接続先を特定できません。Mindmapで編集してください。');
+    if (mapped.lost && !allowArrowRemoval) throw new UnmatchedArrows(mapped.lost);
     parsed.crossLinks = mapped.links;
     delete parsed.originalMarkdown;
   }
