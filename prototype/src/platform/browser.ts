@@ -195,6 +195,11 @@ export function browserPlatform(): Platform {
     subscribe(fn){listener=fn;publish();return ()=>{listener=()=>{};};},
     start(){},
     commit(doc,revision){if(revision!==state.revision)return;remember(undo,state.doc);redo.length=0;replace(doc);},
+    newDocument() {
+      remember(undo, state.doc);
+      redo.length = 0;
+      replace({title: '無題', roots: [], crossLinks: []});
+    },
     save() {
       download(writeDocument(state.doc, 'json'), 'totonou.json', 'application/json');
     },

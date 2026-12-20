@@ -29,6 +29,12 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
     }
     event.target.value = '';
   }
+  /** @brief Request a new document after confirming replacement of the current browser document. */
+  function newDocument() {
+    if (window.confirm('新規文書を作成しますか？ 現在の文書を手元に残す場合は先にJSONで保存してください。')) {
+      platform.newDocument?.();
+    }
+  }
   /** @brief Save or export the current document. */
   function saveDocument() {
     platform.save();
@@ -43,6 +49,7 @@ export function Header({platform, state, editing, markdown, toggleView, print, z
     </label>}
     {!markdown && mapControls}
     <div className="spacer"/>
+    {platform.newDocument && <button disabled={disabled} onClick={newDocument}>新規</button>}
     {platform.open && <>
       <button disabled={disabled} onClick={openFile}>開く</button>
       <input ref={file} hidden type="file" accept=".json,.md,.opml,.mm,.txt" onChange={importFile}/>

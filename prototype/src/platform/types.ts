@@ -17,6 +17,7 @@ export interface Platform {
   start(): void;
   commit(doc: Document, revision: number): void | Promise<void>;
   save(): void;
+  newDocument?(): void;
   readDraft?(): EditorDraft | undefined;
   writeDraft?(draft: EditorDraft | undefined, revision: number): void;
   readMapView?(): MapView | undefined;

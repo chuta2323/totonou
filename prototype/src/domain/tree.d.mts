@@ -16,6 +16,8 @@ declare const Tree: {
   toMarkdown(doc: Document): string;
   node(text: string, children?: Node[], format?: string): Node;
   find(roots: Node[], id: string): {item: Node; siblings: Node[]; index: number} | null;
+  reconcileLinks(before: Node[], after: Node[], beforeTitle: string, afterTitle?: string): void;
+  rootsKey(roots: Node[]): string;
   normalize(roots: Node[], copy?: boolean): Node[];
   validateTitle(title: string): string;
   validateHeadings(roots: Node[]): void;

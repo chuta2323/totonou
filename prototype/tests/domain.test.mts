@@ -94,3 +94,9 @@ test('pasting a branch recreates its internal arrows and retains its metadata', 
   assert.equal(output.roots[1].children[0].text, 'Child');
   assert.deepEqual(output.crossLinks, [{from: [0], to: [0, 0]}, {from: [1], to: [1, 0]}]);
 });
+
+test('renaming a heading keeps links to that heading intact', () => {
+  const document = readDocument('{"schemaVersion":1,"titleHeading":true,"title":"Title","roots":[{"text":"[go](#before)","format":"list","children":[]},{"text":"Before","format":"heading","children":[]}],"crossLinks":[]}', 'json');
+  const result = editDocument(document, {kind: 'rename', id: document.roots[1].id, text: 'After'});
+  assert.equal(result.roots[0].text, '[go](#after)');
+});

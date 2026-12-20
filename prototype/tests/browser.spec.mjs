@@ -344,3 +344,16 @@ test('map display controls, checklist toggling and keyboard undo work independen
   await page.getByRole('button', {name: '全体表示', exact: true}).click();
   await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('100');
 });
+
+test('new document asks before replacing content and supports undo', async ({page}) => {
+  await page.goto('/one/');
+  const button = page.getByRole('button', {name: '新規', exact: true});
+  page.once('dialog', dialog => dialog.dismiss());
+  await button.click();
+  await expect(page.getByRole('button', {name: '項目', exact: true})).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await button.click();
+  await expect(page.getByRole('button', {name: '項目', exact: true})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await expect(page.getByRole('button', {name: '項目', exact: true})).toBeVisible();
+});

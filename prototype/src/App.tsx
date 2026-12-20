@@ -1,5 +1,5 @@
 /** @file @brief Shared editor shell and one logical edit per operation. */
-import {useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent, type ClipboardEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
 import {ROOT_ID, Tree, type Edit, type MediaKind} from './domain/document.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {Header} from './components/Header.tsx';
@@ -7,8 +7,9 @@ import {PrintView} from './components/PrintView.tsx';
 import {Footer} from './components/Footer.tsx';
 import {MarkdownEditor} from './components/Markdown/Editor.tsx';
 import {Mindmap} from './components/Mindmap.tsx';
-import {BRANCH_TYPE, copyBranch, readBranch, readDeviceBranch, writeBranch} from './application/branch-clipboard.ts';
-import {foldedIds, nodeAtPath} from './domain/map-view.ts';
+import {useBranchClipboard} from './application/useBranchClipboard.ts';
+import {useMapRecovery} from './application/useMapRecovery.ts';
+import {nodeAtPath} from './domain/map-view.ts';
 import {applyEdit, applyMarkdown} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
@@ -26,11 +27,6 @@ export function App({platform}:{platform:Platform}) {
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 761px)').matches);
   const [focusId, setFocusId] = useState<string>();
   const fitMap = useRef<(() => void) | undefined>(undefined);
-  const [zoom, setZoom] = useState(1);
-  const mapScroll = useRef({left: 0, top: 0});
-  const saveMapSoon = useRef<() => void>(() => {});
-  const [copied, setCopied] = useState<ReturnType<typeof copyBranch>>();
-  const clipboardContext = useRef<{revision: number; id: string; enabled: boolean} | undefined>(undefined);
 
   const [printing, setPrinting] = useState(false);
   const finishPrint = useCallback(() => setPrinting(false), []);
@@ -41,7 +37,7 @@ export function App({platform}:{platform:Platform}) {
   const [insertMedia, setInsertMedia] = useState(false);
   const restored = useRef(false);
   const [arrowStart, setArrowStart] = useState<{id: string; revision: number}>();
-  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const {zoom, setZoom, mapScroll, folded, setFolded, restoreMap, trackScroll} = useMapRecovery(platform, state);
   const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
     [state?.doc, folded, nodeWidth, wide, evenSpacing]);
   const focusMembers = useMemo(() => {
@@ -67,12 +63,7 @@ export function App({platform}:{platform:Platform}) {
       setState(snapshot);
       if (restored.current) return;
       restored.current = true;
-      const map = platform.readMapView?.();
-      if (map) {
-        setZoom(map.zoom);
-        mapScroll.current = {left: map.left, top: map.top};
-        setFolded(foldedIds(snapshot.doc.roots, map.folded));
-      }
+      restoreMap(snapshot);
       const saved = platform.readDraft?.();
       if (!saved) return;
       if (saved.kind === 'markdown') {
@@ -90,7 +81,7 @@ export function App({platform}:{platform:Platform}) {
     });
     platform.start();
     return stop;
-  }, [platform]);
+  }, [platform, restoreMap]);
 
   useEffect(() => {
     if (!state) return;
@@ -105,42 +96,18 @@ export function App({platform}:{platform:Platform}) {
       platform.writeDraft?.(undefined, state.revision);
     }
   }, [platform, state?.doc, state?.revision, draft, draftKind, sourceDraft, selected, draftRevision, insertMedia]);
-  useEffect(() => {
-    if (!state || !platform.writeMapView) return;
-    const {doc, revision} = state;
-    let timer: number | undefined;
-    /** @brief Persist current view settings on scroll idle or before the browser closes. */
-    function saveView() {
-      window.clearTimeout(timer);
-      const paths = [...folded].flatMap(node => {
-        const path = Tree.pathFor(doc.roots, node);
-        return path ? [path] : [];
-      });
-      platform.writeMapView?.({zoom, ...mapScroll.current, folded: paths}, revision);
-    }
-    saveMapSoon.current = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(saveView, 150);
-    };
-    saveMapSoon.current();
-    window.addEventListener('pagehide', saveView);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pagehide', saveView);
-    };
-  }, [platform, state?.doc, state?.revision, zoom, folded]);
-
-  if(!state || !layout)return <main>読み込み中…</main>;
-  const doc=state.doc;
-  const target=layout.nodes.find(node=>(node.id??ROOT_ID)===selected)??layout.nodes[0];
-  const id=target.id??ROOT_ID;
+  const target = layout?.nodes.find(node => (node.id ?? ROOT_ID) === selected) ?? layout?.nodes[0];
+  const id = target?.id ?? ROOT_ID;
+  const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && !deleteTarget && state.format === 'json');
+  const {copied, copySelection, pasteDevice, pasteValue, handleCopy, handlePaste} =
+    useBranchClipboard({state, id, enabled: canClipboard, notify: setError, apply});
+  if (!state || !layout || !target) return <main>読み込み中…</main>;
+  const doc = state.doc;
   const selectedNode = target.root ? undefined : Tree.find(doc.roots, id)?.item;
   const table = Tree.tableInfo(selectedNode?.text ?? '');
   const image = Tree.imageInfo(selectedNode?.text ?? '');
   const block = selectedNode ? Tree.nodeBlock(selectedNode) : null;
-  const canClipboard = !markdown && !state.busy && draft === null && !arrowStart && !deleteTarget && state.format === 'json';
-  clipboardContext.current = {revision: state.revision, id, enabled: canClipboard};
-  const editable=target.root||Tree.isTextNode(Tree.find(doc.roots,id)!.item);
+  const editable = target.root || Boolean(selectedNode && Tree.isTextNode(selectedNode));
   /** @brief Apply and forward an edit through the selected host.
    * @param [in] edit Logical edit */
   async function apply(edit:Edit) {
@@ -236,7 +203,7 @@ export function App({platform}:{platform:Platform}) {
   /** @brief Start editing the annotation on the selected node. */
   function editNote() {
     if (!state || state.busy) return;
-    const note = target.root ? state.doc.note : Tree.find(state.doc.roots, id)?.item.note;
+    const note = id === ROOT_ID ? state.doc.note : Tree.find(state.doc.roots, id)?.item.note;
     setDraftKind('note');
     setDraft(note ?? '');
     setDraftRevision(state.revision);
@@ -311,83 +278,6 @@ export function App({platform}:{platform:Platform}) {
       setDraftRevision(state.revision);
     }
     setSourceDraft(value);
-  }
-
-  /** @brief Remember the map position without touching the document. */
-  function trackScroll(left: number, top: number) {
-    mapScroll.current = {left, top};
-    saveMapSoon.current();
-  }
-
-  /** @brief Keep the copied branch locally if the device clipboard is unavailable. */
-  async function copySelection() {
-    if (!canClipboard) return;
-    const data = copyBranch(doc, id);
-    if (!data) return;
-    setCopied(data);
-    try {
-      await writeBranch(data);
-      setError('枝をコピーしました。');
-    } catch {
-      setError('枝をアプリ内にコピーしました。「直前の枝を貼り付け」を使えます。');
-    }
-  }
-
-  /** @brief Apply validated clipboard data as one editing operation. */
-  function pasteValue(json: string, html = '', plain = '') {
-    try {
-      const branch = readBranch(json, html, plain);
-      if (!branch) throw Error('貼り付けできる枝やテキストがありません。');
-      void apply({kind: 'paste', id, branch});
-    } catch (failure) {
-      setError(String(failure));
-    }
-  }
-
-  /** @brief Paste from the device only if the original target is still active. */
-  async function pasteDevice() {
-    if (!canClipboard || !state) return;
-    const revision = state.revision;
-    try {
-      const branch = await readDeviceBranch();
-      const current = clipboardContext.current;
-      if (!current?.enabled || current.revision !== revision || current.id !== id) return;
-      if (!branch) throw Error('貼り付けできる枝やテキストがありません。');
-      await apply({kind: 'paste', id, branch});
-    } catch (failure) {
-      setError(String(failure));
-    }
-  }
-
-  /** @brief Respect native copy and paste inside text fields and native selections. */
-  function clipboardAllowed(event: ClipboardEvent) {
-    if (!canClipboard || event.defaultPrevented) return false;
-    const target = event.target;
-    return !(target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select')));
-  }
-
-  /** @brief Handle Ctrl/Cmd+C for the selected branch. */
-  function handleCopy(event: ClipboardEvent) {
-    if (!clipboardAllowed(event) || window.getSelection()?.toString()) return;
-    const data = copyBranch(doc, id);
-    if (!data) return;
-    setCopied(data);
-    event.clipboardData.setData(BRANCH_TYPE, data.json);
-    event.clipboardData.setData('text/html', data.html);
-    event.clipboardData.setData('text/plain', data.markdown);
-    event.preventDefault();
-    setError('枝をコピーしました。');
-  }
-
-  /** @brief Handle Ctrl/Cmd+V for structured and plain clipboard content. */
-  function handlePaste(event: ClipboardEvent) {
-    if (!clipboardAllowed(event) || event.clipboardData.files.length) return;
-    const json = event.clipboardData.getData(BRANCH_TYPE);
-    const html = event.clipboardData.getData('text/html');
-    const plain = event.clipboardData.getData('text/plain');
-    if (!json && !plain) return;
-    event.preventDefault();
-    pasteValue(json, html, plain);
   }
 
   return <div className="shell" onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>

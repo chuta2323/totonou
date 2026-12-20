@@ -247,6 +247,10 @@ export function editDocument(doc: Document, edit: Edit): Document {
     Tree.pruneArrows(next);
   }
   Tree.normalize(next.roots, false);
+  Tree.reconcileLinks(doc.roots, next.roots, doc.title, next.title);
+  if (next.markdownSource !== undefined && Tree.rootsKey(doc.roots) !== Tree.rootsKey(next.roots)) {
+    delete next.markdownSource;
+  }
   Tree.validateHeadings(next.roots);
   Tree.parse(Tree.toJson(next), 'json');
   if (doc.originalMarkdown !== undefined) {
