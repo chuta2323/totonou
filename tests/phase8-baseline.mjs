@@ -102,7 +102,8 @@ export async function measureBaseline(browser, base, app) {
       const capture = async name => {
         const filename = output+'/'+viewport.width+'-'+name+'.png';
         const bytes = await page.screenshot({path:filename,animations:'disabled',caret:'hide'});
-        const surface = await page.locator(sadamaru?'#surface':'.map-viewport').boundingBox();
+        const surfaceLocator = page.locator(sadamaru?'#surface':'.map-viewport');
+        const surface = await surfaceLocator.count() ? await surfaceLocator.boundingBox() : null;
         console.log('PHASE8_SCREEN '+JSON.stringify({app,viewport,name,surface,hash:createHash('sha256').update(bytes).digest('hex')}));
       };
       await capture('normal');
