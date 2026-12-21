@@ -46,6 +46,9 @@ async function verifyWebview(folder) {
     await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
     await frame.getByRole('button', {name:'保存', exact:true}).click({timeout:10000});
     await waitFor(async () => {
+      // VS Code may truncate the file before writing the new JSON. Wait for save completion.
+      const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+      if (!document || document.isDirty || !document.getText().includes('AfterWebview')) return false;
       const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
       return JSON.parse(text).title === 'AfterWebview';
     }, 'Webviewの保存がファイルに反映されません。');
