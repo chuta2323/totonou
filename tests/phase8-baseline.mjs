@@ -1,4 +1,9 @@
 /** @file @brief Record a synthetic, reproducible startup, edit and viewport baseline. */
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
+import {resolve,sep,extname} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdir, readdir, stat} from 'node:fs/promises';
@@ -15,7 +20,36 @@ export async function measureBaseline(browser, base) {
   const metrics = [];
   const output = 'test-results/phase8';
   await mkdir(output, {recursive:true});
+  const variants = {step2:'3cf9e77a8cc70308cf9d3eb37d3ff932c3933b89', current:null};
+  const roots = {};
+  for(const [version,sha] of Object.entries(variants)){
+    if(!sha){ roots[version]=resolve('dist'); continue; }
+    const cwd=resolve(output,version);
+    await mkdir(cwd,{recursive:true});
+    execFileSync('git',['fetch','--no-tags','--depth=1','origin',sha]);
+    const archive=execFileSync('git',['archive',sha,'src','public','index.html','vite.config.ts','package.json'],{maxBuffer:16*1024*1024});
+    execFileSync('tar',['-xf','-'],{cwd,input:archive});
+    execFileSync(process.execPath,[resolve('node_modules/vite/bin/vite.js'),'build'],{cwd,stdio:'inherit'});
+    roots[version]=resolve(cwd,'dist');
+  }
+  let root;
+  const server=createServer(async(req,res)=>{
+    try{
+      const path=new URL(req.url,'http://localhost').pathname;
+      const file=resolve(root,path.slice(5)||'index.html');
+      if(!path.startsWith('/one/')||!file.startsWith(root+sep))throw Error('invalid path');
+      const data=await readFile(file);
+      res.writeHead(200,{'Content-Type':{'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'}[extname(file)]||'application/octet-stream','Cache-Control':'no-cache'}).end(data);
+    }catch{res.writeHead(404).end();}
+  }).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const url='http://127.0.0.1:'+server.address().port+'/one/';
+  try{
+  const versions=Object.keys(roots);
   for (let i = 0; i < 11; i++) {
+    const order=versions.slice(i%versions.length).concat(versions.slice(0,i%versions.length));
+    for(const version of order){
+    root=roots[version];
     const context = await browser.newContext({viewport:{width:1280,height:800},deviceScaleFactor:1,serviceWorkers:'block'});
     try {
       await context.addInitScript(({key, fixture}) => {
@@ -28,7 +62,7 @@ export async function measureBaseline(browser, base) {
       }, {key, fixture});
       const page = await context.newPage();
       page.setDefaultTimeout(15000);
-      await page.goto(base, {waitUntil:'domcontentloaded'});
+      await page.goto(url, {waitUntil:'domcontentloaded'});
       const node = page.getByRole('button',{name:'Node0',exact:true});
       await node.waitFor();
       const startup = await page.evaluate(() => ({ms:performance.now(), bytes:[...performance.getEntriesByType('navigation'),...performance.getEntriesByType('resource')].reduce((n,r)=>n+r.transferSize,0)}));
@@ -69,11 +103,45 @@ export async function measureBaseline(browser, base) {
       });
       await page.mouse.up({button:'left'});
       const frameMs = frames.reduce((a,b)=>a+b,0)/Math.max(1,frames.length);
-      if (i) metrics.push({startup:startup.ms, bytes:startup.bytes, visible, saved, frameMs});
+      const sample={startup:startup.ms, bytes:startup.bytes, visible, saved, frameMs};
+      if(i){
+        console.log('PAIRED '+JSON.stringify({version,i,...sample}));
+        if(version==='current')metrics.push(sample);
+      }
+      if(i===10 && version==='current'){
+        const scroll=await surface.evaluate(el=>{el.scrollTop=0; return el.scrollHeight-el.clientHeight;});
+        assert.ok(scroll>100);
+        const start=await surface.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          for(let y=r.bottom-30;y>r.top+120;y-=15)for(let x=r.left+40;x<r.right-40;x+=40){
+            const hit=document.elementFromPoint(x,y);
+            if(el.contains(hit)&&!hit.closest('button,a,input,textarea,select,[contenteditable]'))return {x,y};
+          }
+        });
+        assert.ok(start);
+        await page.mouse.move(start.x,start.y);
+        await page.mouse.down();
+        await page.mouse.move(start.x,start.y-100,{steps:10});
+        await page.mouse.up();
+        assert.ok(await surface.evaluate(el=>el.scrollTop>50));
+        for(let j=0;j<60;j++){
+          const title=j===0?'Changed':'Round'+(j-1);
+          await page.getByRole('button',{name:title,exact:true}).dblclick();
+          await input.fill('Round'+j);
+          await page.getByRole('button',{name:'確定',exact:true}).click();
+          await page.getByRole('button',{name:'Round'+j,exact:true}).waitFor();
+        }
+        const last=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+        assert.equal(last.roots.length,200);
+        assert.equal(last.roots[0].text,'Round59');
+        console.log('STRESS PASS 60 edits and viewport pan');
+      }
     } finally {
       await context.close();
     }
+    }
   }
+  }finally{server.close();}
   const median = values => {const sorted = [...values].sort((a,b)=>a-b);return (sorted[4]+sorted[5])/2;};
   const assetSizes = await Promise.all((await readdir('dist/assets')).filter(f=>/\.(js|css)$/.test(f)).map(async f=>({file:f,bytes:(await stat('dist/assets/'+f)).size})));
   console.log('PHASE8_BASELINE '+JSON.stringify({app,browser:browser.version(),fixture:'200 nodes',samples:metrics,median:Object.fromEntries(Object.keys(metrics[0]).map(k=>[k,median(metrics.map(m=>m[k]))])),assets:assetSizes}));
