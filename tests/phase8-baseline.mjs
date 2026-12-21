@@ -29,6 +29,7 @@ export async function measureBaseline(browser, base, app) {
         };
       }, {key, fixture});
       const page = await context.newPage();
+      page.setDefaultTimeout(15000);
       await page.goto(base, {waitUntil:'domcontentloaded'});
       const node = sadamaru ? page.locator('#canvas [data-node="N0"]') : page.getByRole('button',{name:'Node0',exact:true});
       await node.waitFor();
@@ -57,7 +58,7 @@ export async function measureBaseline(browser, base, app) {
       const x = Math.min(box.x+box.width-60, Math.max(box.x+50,target.x+target.width/2));
       const y = Math.min(box.y+box.height-60, Math.max(box.y+50,target.y+target.height/2));
       await page.mouse.move(x,y);
-      await page.mouse.down({button:sadamaru?'left':'middle'});
+      await page.mouse.down({button:'left'});
       await page.evaluate(()=>{
         window.frameTimes=[];
         window.recordFrames=true;
@@ -75,7 +76,7 @@ export async function measureBaseline(browser, base, app) {
         window.recordFrames=false;
         return window.frameTimes.slice(1).map((v,i)=>v-window.frameTimes[i]);
       });
-      await page.mouse.up({button:sadamaru?'left':'middle'});
+      await page.mouse.up({button:'left'});
       const frameMs = frames.reduce((a,b)=>a+b,0)/Math.max(1,frames.length);
       if (i) metrics.push({startup:startup.ms, bytes:startup.bytes, visible, saved, frameMs});
     } finally {
@@ -90,6 +91,7 @@ export async function measureBaseline(browser, base, app) {
     const context = await browser.newContext({viewport,hasTouch:mobile,isMobile:mobile,deviceScaleFactor:1,serviceWorkers:'block'});
     try {
       const page = await context.newPage();
+      page.setDefaultTimeout(15000);
       await page.goto(base);
       const small = sadamaru ? {version:3,source:'stateDiagram-v2\n A --> B : start',positions:{A:{x:100,y:100},B:{x:100,y:220}},labels:{},routes:{}} :
         {schemaVersion:1,title:'計画',titleHeading:true,roots:[{text:'準備',note:'確認事項',children:[{text:'調査',children:[]}]},{text:'実施',children:[]}],crossLinks:[]};
@@ -110,8 +112,8 @@ export async function measureBaseline(browser, base, app) {
       const field = sadamaru?page.locator('#inlineText'):page.getByRole('textbox',{name:'項目名'});
       await field.waitFor();
       await capture('edit');
-      await field.press('Escape');
-      await page.locator(sadamaru?'#tableMode':'button[aria-label="Markdownへ"]').click();
+      await page.getByRole('button',{name:'取消',exact:true}).click();
+      await page.getByRole('button',{name:'Markdownへ',exact:true}).click();
       await capture('alternate');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     } finally {
