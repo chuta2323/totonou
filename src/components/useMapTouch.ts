@@ -3,7 +3,7 @@ import {createEdgeScroll} from './map-edge-scroll.ts';
 import {useEffect, useRef, useState, type RefObject} from 'react';
 
 /** @brief Relative drop placement used by both mouse and touch gestures. */
-export type DropPosition = 'before' | 'after' | 'child';
+type DropPosition = 'before' | 'after' | 'child';
 
 /** @brief Choose a drop position from the pointer's vertical position within the target. */
 export function dropPosition(bounds: DOMRect, y: number): DropPosition {

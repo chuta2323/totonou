@@ -9,7 +9,7 @@ interface RunData {
   start?: number;
   end?: number;
 }
-export type InlineRun = (Omit<RunData, "kind"> & {kind: "break"}) | TextRun;
+type InlineRun = (Omit<RunData, "kind"> & {kind: "break"}) | TextRun;
 export type TextRun = Omit<RunData, "kind" | "text"> & {kind: Exclude<RunData["kind"], "break">; text: string};
 type RangedRun = TextRun & {start: number; end: number};
 type LocalLink = RangedRun & {url: string};

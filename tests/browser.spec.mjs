@@ -793,5 +793,5 @@ test('storage quota failure preserves the original and exports current edits', a
 test('Phase 8 baseline measurements', async ({browser}) => {
   test.setTimeout(180000);
   const {measureBaseline} = await import('./phase8-baseline.mjs');
-  await measureBaseline(browser, 'http://127.0.0.1:4173/one/', 'totonou');
+  await measureBaseline(browser, 'http://127.0.0.1:4173/one/');
 });
