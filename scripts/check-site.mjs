@@ -2,7 +2,7 @@
 import {readFile, readdir} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {relative, join} from 'node:path';
-import {chromium} from 'playwright';
+import {chromium} from '@playwright/test';
 
 const name = JSON.parse(await readFile('package.json', 'utf8')).name.replace(/-editor$/, '');
 const base = new URL(process.argv[2] ?? 'https://chuta2323.github.io/' + name + '/');

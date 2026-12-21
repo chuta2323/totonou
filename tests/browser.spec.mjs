@@ -757,3 +757,41 @@ test('VS Code save shortcut commits the draft before requesting the file save', 
   await expect(page.getByRole('button', {name: '変更後', exact: true})).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.operations)).toEqual(['ready', 'edit', 'save']);
 });
+
+/** @brief Keep the saved document and permit JSON rescue when browser storage fails. */
+test('storage quota failure preserves the original and exports current edits', async ({page}) => {
+  const key = 'totonou-phase1:/one/:document';
+  await page.goto('/one/');
+  const node = page.getByRole('button', {name:'項目', exact:true});
+  await node.dblclick();
+  await page.getByRole('textbox', {name:'項目名'}).fill('保存済み');
+  await page.getByRole('button', {name:'確定', exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('自動保存済み');
+  const original = await page.evaluate(key => localStorage.getItem(key), key);
+  expect(original).toContain('保存済み');
+  await page.evaluate(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(name, value) {
+      if (name === key) throw new DOMException('Test quota', 'QuotaExceededError');
+      return set.call(this, name, value);
+    };
+  }, key);
+  await page.getByRole('button', {name:'保存済み', exact:true}).dblclick();
+  await page.getByRole('textbox', {name:'項目名'}).fill('救出する編集');
+  await page.getByRole('button', {name:'確定', exact:true}).click();
+  await expect(page.getByRole('button', {name:'救出する編集', exact:true})).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('自動保存不可');
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(original);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name:'保存', exact:true}).click();
+  const {readFile} = await import('node:fs/promises');
+  expect(JSON.parse(await readFile(await (await download).path(), 'utf8')).roots[0].text).toBe('救出する編集');
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(original);
+});
+
+/** @brief Establish reproducible performance and layout reference measurements. */
+test('Phase 8 baseline measurements', async ({browser}) => {
+  test.setTimeout(180000);
+  const {measureBaseline} = await import('./phase8-baseline.mjs');
+  await measureBaseline(browser, 'http://127.0.0.1:4173/one/');
+});
