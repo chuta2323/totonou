@@ -2,30 +2,30 @@
 import {test,expect} from '@playwright/test';
 test('edit, history, persistence, isolation and offline restart',async({page,context})=>{
   await page.goto('/one/');
-  await page.getByRole('button',{name:'項目',exact:true}).click();
+  await page.getByRole('button',{name:'無題',exact:true}).click();
   await page.getByRole('button',{name:'編集',exact:true}).click();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
   await page.getByRole('button',{name:'確定'}).click();
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Undo'}).click();
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Redo'}).click();
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.goto('/two/');
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
   await context.setOffline(true);
   await page.goto('/one/');
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.goto('/two/');
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
   await page.goto('/one/?no-recovery');
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
 });
 /** @brief Recovery-disabled sessions must leave all stored records untouched. */
 test('no-recovery isolates the document, history and draft from storage', async ({page}) => {
@@ -58,7 +58,7 @@ test('no-recovery isolates the document, history and draft from storage', async 
   });
   await page.goto('/one/?no-recovery');
   await expect(page.getByRole('status')).toContainText('自動保存なし');
-  const item = page.getByRole('button', {name: '項目', exact: true});
+  const item = page.getByRole('button', {name: '無題', exact: true});
   await item.dblclick();
   await page.getByRole('textbox', {name: '項目名'}).fill('隔離モード');
   await page.getByRole('button', {name: '確定'}).click();
@@ -150,7 +150,7 @@ test('shared VS Code webview sends edits and renders authoritative responses',as
 test('JSON import/export, invalid input, theme changes and reference timing',async({page})=>{
   const start=Date.now();
   await page.goto('/one/');
-  await expect(page.getByRole('button',{name:'項目',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
   console.log('Static initial navigation to visible node (ms):',Date.now()-start);
   const source={schemaVersion:1,titleHeading:true,title:'既存',roots:[{text:'親',format:'list',note:'注釈',children:[{text:'子',format:'list',children:[]}]}],crossLinks:[{from:[],to:[0]}]};
   await page.locator('input[type=file]').setInputFiles({name:'example.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(source))});
@@ -440,41 +440,46 @@ test('map display controls, checklist toggling and keyboard undo work independen
 
 test('new document asks before replacing content and supports undo', async ({page}) => {
   await page.goto('/one/');
+  await page.getByRole('button', {name: '＋ 子項目'}).click();
   const button = page.getByRole('button', {name: '新規', exact: true});
   page.once('dialog', dialog => dialog.dismiss());
   await button.click();
-  await expect(page.getByRole('button', {name: '項目', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await button.click();
-  await expect(page.getByRole('button', {name: '項目', exact: true})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toHaveCount(0);
   await page.getByRole('button', {name: 'Undo', exact: true}).click();
-  await expect(page.getByRole('button', {name: '項目', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
 });
 
 test('node entry confirms one edit at a time and continues with child and sibling entries', async ({page}) => {
   await page.goto('/one/');
-  const item = page.getByRole('button', {name: '項目', exact: true});
+  const item = page.getByRole('button', {name: '無題', exact: true});
   await item.locator('..').getByRole('button', {name: 'この項目の子を入力'}).click();
   let editor = page.getByRole('textbox', {name: '項目名'});
+  await expect(editor).toBeFocused();
+  const originalEditor = await editor.elementHandle();
   await editor.fill('最初の子');
   await editor.dispatchEvent('compositionstart');
   await editor.dispatchEvent('keydown', {key: 'Enter', bubbles: true, isComposing: true});
   expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
   await editor.dispatchEvent('compositionend');
-  await editor.press('Enter');
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('button', {name: '最初の子', exact: true})).toBeVisible();
   await expect(editor).toHaveValue('');
+  await expect(editor).toBeFocused();
+  expect(await originalEditor.evaluate(element => element === document.activeElement)).toBe(true);
   await editor.fill('次の子');
-  await editor.press('Tab');
+  await page.keyboard.press('Tab');
   await expect(editor).toHaveValue('');
   await editor.fill('孫ノード');
   await page.getByRole('button', {name: '無題', exact: true}).click();
   await expect(editor).toHaveCount(0);
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
-  expect((await read()).roots[0].children.map(child => child.text)).toEqual(['最初の子', '次の子']);
-  expect((await read()).roots[0].children[1].children[0].text).toBe('孫ノード');
+  expect((await read()).roots.map(child => child.text)).toEqual(['最初の子', '次の子']);
+  expect((await read()).roots[1].children[0].text).toBe('孫ノード');
   await page.getByRole('button', {name: 'Undo', exact: true}).click();
-  expect((await read()).roots[0].children[1].children).toHaveLength(0);
+  expect((await read()).roots[1].children).toHaveLength(0);
 });
 
 test('recovers unfinished node entry without saving a placeholder and confirms it on the map background', async ({page}) => {
@@ -499,9 +504,9 @@ test('narrow map opens secondary actions from the menu and the node context menu
   await menu.click();
   await expect(note).toBeVisible();
   await menu.click();
-  await page.getByRole('button', {name: '項目', exact: true}).click({button: 'right'});
+  await page.getByRole('button', {name: '無題', exact: true}).click({button: 'right'});
   await expect(note).toBeVisible();
-  await expect(page.getByRole('button', {name: '項目', exact: true})).toHaveClass(/selected/);
+  await expect(page.getByRole('button', {name: '無題', exact: true})).toHaveClass(/selected/);
 });
 
 test('Markdown retains matched arrows and waits for explicit consent before removing unmatched arrows', async ({page}) => {
@@ -529,8 +534,9 @@ test('Markdown retains matched arrows and waits for explicit consent before remo
 
 test('arrow navigation and Shift+Enter insert a sibling above the focused node', async ({page}) => {
   await page.goto('/one/');
+  await page.getByRole('button', {name: '＋ 子項目'}).click();
   const root = page.getByRole('button', {name: '無題', exact: true});
-  const first = page.getByRole('button', {name: '項目', exact: true});
+  const first = page.getByRole('button', {name: '新しい項目', exact: true});
   await root.focus();
   await root.press('ArrowRight');
   await expect(first).toBeFocused();
@@ -538,7 +544,7 @@ test('arrow navigation and Shift+Enter insert a sibling above the focused node',
   await page.getByRole('textbox', {name: '項目名'}).fill('上の項目');
   await page.getByRole('button', {name: '確定', exact: true}).click();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
-  expect(saved.roots.map(node => node.text)).toEqual(['上の項目', '項目']);
+  expect(saved.roots.map(node => node.text)).toEqual(['上の項目', '新しい項目']);
 });
 
 test('an active map drag auto-scrolls near the viewport boundary and stops at drag end', async ({page}) => {
@@ -683,7 +689,7 @@ test('protects a draft owned by another tab and offers export for a mismatched r
   await page.goto('/one/');
   const other = await context.newPage();
   await other.goto(page.url());
-  const node = tab => tab.getByRole('button', {name: '項目', exact: true});
+  const node = tab => tab.getByRole('button', {name: '無題', exact: true});
   const draft = tab => tab.getByRole('textbox', {name: '項目名'});
   await node(page).dblclick();
   await draft(page).fill('最初の下書き');
@@ -762,7 +768,7 @@ test('VS Code save shortcut commits the draft before requesting the file save', 
 test('storage quota failure preserves the original and exports current edits', async ({page}) => {
   const key = 'totonou-phase1:/one/:document';
   await page.goto('/one/');
-  const node = page.getByRole('button', {name:'項目', exact:true});
+  const node = page.getByRole('button', {name:'無題', exact:true});
   await node.dblclick();
   await page.getByRole('textbox', {name:'項目名'}).fill('保存済み');
   await page.getByRole('button', {name:'確定', exact:true}).click();
@@ -794,4 +800,94 @@ test('Phase 8 baseline measurements', async ({browser}) => {
   test.setTimeout(180000);
   const {measureBaseline} = await import('./phase8-baseline.mjs');
   await measureBaseline(browser, 'http://127.0.0.1:4173/one/');
+});
+
+/** @brief New local documents start with the theme only, without changing restored documents. */
+test('initial document contains only the theme node', async ({page}) => {
+  await page.goto('/one/');
+  await expect(page.locator('[data-map-node]')).toHaveCount(1);
+  await expect(page.getByRole('button', {name: '無題', exact: true})).toHaveClass(/root/);
+});
+
+/** @brief Native Return, stable input focus, scale locking and multiline geometry on a small touch viewport. */
+test('mobile software Return keeps a focused sibling entry and preserves page scale', async ({browser}) => {
+  const context = await browser.newContext({hasTouch: true, isMobile: true, viewport: {width: 390, height: 844},
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'});
+  try {
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:4173/one/');
+    const meta = page.locator('meta[name=viewport]');
+    const originalMeta = await meta.getAttribute('content');
+    const slider = page.getByRole('slider', {name: '倍率'});
+    await page.getByRole('button', {name: '縮小', exact: true}).tap();
+    await expect(slider).toHaveValue('90');
+    await page.getByRole('button', {name: 'この項目の子を入力'}).tap();
+    const field = page.getByRole('textbox', {name: '項目名'});
+    await expect(field).toBeFocused();
+    await expect(meta).toHaveAttribute('content', /minimum-scale=1,maximum-scale=1/);
+    const initial = await field.boundingBox();
+    await field.fill('1行目\n2行目\n3行目\n4行目');
+    expect((await field.boundingBox()).height).toBeGreaterThan(initial.height);
+    const handle = await field.elementHandle();
+    const submitReturn = () => field.evaluate(editor => editor.dispatchEvent(new InputEvent('beforeinput', {inputType: 'insertLineBreak', bubbles: true, cancelable: true})));
+    await field.dispatchEvent('compositionstart');
+    await submitReturn();
+    await expect(field).toHaveValue('1行目\n2行目\n3行目\n4行目');
+    await field.dispatchEvent('compositionend');
+    await submitReturn();
+    await expect(field).toHaveValue('');
+    await expect(field).toBeFocused();
+    expect(await handle.evaluate(element => element === document.activeElement)).toBe(true);
+    await field.fill('2番目');
+    await submitReturn();
+    await expect(field).toHaveValue('');
+    await submitReturn();
+    await expect(field).toHaveCount(0);
+    await expect(meta).toHaveAttribute('content', originalMeta);
+    await expect(slider).toHaveValue('90');
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')).roots.map(node => node.text))).toEqual(['1行目\n2行目\n3行目\n4行目', '2番目']);
+    expect(await page.evaluate(() => window.visualViewport.scale)).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    // Closing the keyboard mid-composition must wait for conversion to finish.
+    const node = page.getByRole('button', {name: '2番目', exact: true});
+    await node.tap();
+    await node.tap();
+    await expect(field).toBeFocused();
+    await field.fill('変換確定');
+    await field.dispatchEvent('compositionstart');
+    await field.evaluate(editor => editor.blur());
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await expect(field).toHaveValue('変換確定');
+    await field.dispatchEvent('compositionend');
+    await expect(field).toHaveCount(0);
+    await expect(page.getByRole('button', {name: '変換確定', exact: true})).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+/** @brief Selected branches drag immediately, without taking scrolling away from unselected branches. */
+test('selected mobile node supports direct drag', async ({browser}) => {
+  const context = await browser.newContext({hasTouch: true, isMobile: true, viewport: {width: 390, height: 844}});
+  try {
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:4173/one/');
+    const value = {schemaVersion: 1, title: '計画', roots: [{text: '移動元', children: []}, {text: '移動先', children: []}]};
+    await page.locator('input[type=file]').setInputFiles({name: 'drag.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value))});
+    const from = page.getByRole('button', {name: '移動元', exact: true});
+    const to = page.getByRole('button', {name: '移動先', exact: true});
+    await from.tap();
+    await expect(from).toHaveCSS('touch-action', 'none');
+    await expect(to).toHaveCSS('touch-action', 'manipulation');
+    const start = await from.boundingBox();
+    const end = await to.boundingBox();
+    const client = await context.newCDPSession(page);
+    await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: start.x + start.width / 2, y: start.y + start.height / 2}]});
+    await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: end.x + end.width / 2, y: end.y + end.height / 2}]});
+    await expect(from).toHaveClass(/dragging/);
+    await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')).roots[0].children[0]?.text)).toBe('移動元');
+  } finally {
+    await context.close();
+  }
 });

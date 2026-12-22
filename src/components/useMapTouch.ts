@@ -11,7 +11,7 @@ export function dropPosition(bounds: DOMRect, y: number): DropPosition {
   return relative < 0.25 ? 'before' : relative > 0.75 ? 'after' : 'child';
 }
 
-/** @brief Start touch dragging only after a stationary press on a movable node. */
+/** @brief Drag selected nodes directly; allow unselected nodes to scroll before a long press. */
 export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: boolean,
   move: (id: string, target: string, position: DropPosition) => void, edit: (id: string) => void, menu: (id: string) => void) {
   const handlers = useRef({move, edit, menu});
@@ -21,7 +21,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
   useEffect(() => {
     const target = viewport.current;
     if (!target || disabled) return;
-    let finger: {id: string; movable: boolean; x: number; y: number; started: number} | undefined;
+    let finger: {id: string; movable: boolean; direct: boolean; x: number; y: number; started: number} | undefined;
     let dragging = false;
     let timer: number | undefined;
     let lastTap: {id: string; at: number} | undefined;
@@ -58,7 +58,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
       const id = node?.dataset.mapNode;
       if (!id) return;
       const touch = event.touches[0];
-      finger = {id, movable: node.dataset.root !== 'true', x: touch.clientX, y: touch.clientY, started: Date.now()};
+      finger = {id, movable: node.dataset.root !== 'true', direct: node.dataset.root !== 'true' && node.classList.contains('selected'), x: touch.clientX, y: touch.clientY, started: Date.now()};
       if (finger.movable) {
         timer = window.setTimeout(() => {
           if (!finger) return;
@@ -73,11 +73,15 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
       if (!finger || event.touches.length !== 1) return;
       const touch = event.touches[0];
       if (!dragging) {
-        if (Math.hypot(touch.clientX - finger.x, touch.clientY - finger.y) > 9) {
+        if (Math.hypot(touch.clientX - finger.x, touch.clientY - finger.y) <= 9) return;
+        if (!finger.direct) {
           reset();
           lastTap = undefined;
+          return;
         }
-        return;
+        window.clearTimeout(timer);
+        dragging = true;
+        setActive(finger.id);
       }
       if (event.cancelable) {
         event.preventDefault();
@@ -136,7 +140,7 @@ export function useMapTouch(viewport: RefObject<HTMLElement | null>, disabled: b
 
     /** @brief Suppress the native menu while this editor owns a node long press. */
     function contextMenu(event: MouseEvent) {
-      if (finger?.movable) {
+      if (finger) {
         event.preventDefault();
       }
     }

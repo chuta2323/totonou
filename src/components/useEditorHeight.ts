@@ -13,11 +13,15 @@ export function useEditorHeight(editing: boolean) {
 
     /** @brief Keep the editor inside the visible viewport without disabling zoom. */
     function measure() {
-      setHeight(Math.round(viewport!.height));
+      setHeight(Math.abs(viewport!.scale - 1) <= .01 ? Math.round(viewport!.height) : undefined);
     }
     measure();
     viewport.addEventListener('resize', measure);
-    return () => viewport.removeEventListener('resize', measure);
+    viewport.addEventListener('scroll', measure);
+    return () => {
+      viewport.removeEventListener('resize', measure);
+      viewport.removeEventListener('scroll', measure);
+    };
   }, [editing]);
   return height;
 }

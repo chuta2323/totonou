@@ -126,3 +126,17 @@ test('wrapping respects complete graphemes and exact widths at all map sizes', (
   const ascii = {title:'文書', roots:[Tree.node('a'.repeat(100), [], 'list')]};
   assert.equal(Tree.layout(ascii, undefined, 120).nodes[1].lines[0].length, Math.floor((120 - 28) / 8));
 });
+
+/** @brief The layout draft follows actual insertion order and never mutates the saved model. */
+test('preview entry is temporary and matches child and sibling placement', async () => {
+  const {previewEntry, PENDING_ENTRY_ID} = await import('../src/application/node-entry.ts');
+  const original = readDocument('# Theme\n- First\n- Second\n', 'markdown');
+  const before = writeDocument(original, 'json');
+  const after = previewEntry(original, original.roots[0].id, 'after');
+  assert.deepEqual(after.roots.map(node => node.id), [original.roots[0].id, PENDING_ENTRY_ID, original.roots[1].id]);
+  const child = previewEntry(original, original.roots[1].id, 'child');
+  assert.equal(child.roots[1].children[0].id, PENDING_ENTRY_ID);
+  const root = previewEntry({title: 'Theme', roots: []}, ROOT_ID, 'child');
+  assert.equal(root.roots[0].id, PENDING_ENTRY_ID);
+  assert.equal(writeDocument(original, 'json'), before);
+});
