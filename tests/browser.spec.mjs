@@ -768,7 +768,8 @@ test('VS Code save shortcut commits the draft before requesting the file save', 
 test('storage quota failure preserves the original and exports current edits', async ({page}) => {
   const key = 'totonou-phase1:/one/:document';
   await page.goto('/one/');
-  const node = page.getByRole('button', {name:'無題', exact:true});
+  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  const node = page.getByRole('button', {name:'新しい項目', exact:true});
   await node.dblclick();
   await page.getByRole('textbox', {name:'項目名'}).fill('保存済み');
   await page.getByRole('button', {name:'確定', exact:true}).click();
