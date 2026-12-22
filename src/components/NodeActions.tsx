@@ -11,7 +11,7 @@ export function NodeActions({id, wide, children}: {id: string; wide: boolean; ch
     const panel = ref.current;
     const shell = panel?.closest<HTMLElement>('.shell');
     const viewport = shell?.querySelector<HTMLElement>('.map-viewport');
-    if (!panel || !shell || !viewport || !wide) return;
+    if (!panel || !shell || !viewport) return;
     const toolbar = panel;
     const editor = shell;
     const map = viewport;
@@ -26,6 +26,11 @@ export function NodeActions({id, wide, children}: {id: string; wide: boolean; ch
       const base = editor.getBoundingClientRect();
       const width = toolbar.offsetWidth;
       const height = toolbar.offsetHeight;
+      if (!wide) {
+        toolbar.style.left = Math.max(8, (bounds.width - width) / 2 + bounds.left - base.left) + 'px';
+        toolbar.style.top = Math.max(bounds.top, bounds.bottom - height - 8) - base.top + 'px';
+        return;
+      }
       const x = Math.max(bounds.left + 8, Math.min(box.x + box.width / 2 - width / 2, bounds.right - width - 8));
       const obstacles = Array.from(map.querySelectorAll('[data-map-node], .note, .node-branch-control'), item => item.getBoundingClientRect())
         .filter(item => item.right > x - 4 && item.left < x + width + 4);

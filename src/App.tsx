@@ -2,16 +2,18 @@
 import {EditorIcon} from './components/EditorIcon.tsx';
 import {NodeActions} from './components/NodeActions.tsx';
 import {lazy, Suspense, useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
+import {flushSync} from 'react-dom';
 import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {useEditorHeight} from './components/useEditorHeight.ts';
+import {useInlineEditor} from './components/useInlineEditor.ts';
 import {Header} from './components/Header.tsx';
 import {Footer} from './components/Footer.tsx';
 import {Mindmap} from './components/Mindmap.tsx';
 import {useBranchClipboard} from './application/useBranchClipboard.ts';
 import {useMapRecovery} from './application/useMapRecovery.ts';
 import {nodeAtPath} from './domain/map-view.ts';
-import {insertText, renameText} from './application/node-entry.ts';
+import {insertText, renameText, previewEntry, PENDING_ENTRY_ID} from './application/node-entry.ts';
 import {applyEdit, applyMarkdown, UnmatchedArrows} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
@@ -27,6 +29,7 @@ export function App({platform}:{platform:Platform}) {
   const writingText = useRef(false);
   const composing = useRef(false);
   const textField = useRef<HTMLTextAreaElement>(null);
+  const finishInput = useRef<() => void>(() => {});
   const [placement, setPlacement] = useState<Insertion>('child');
   const [arrowLoss, setArrowLoss] = useState(0);
   const [selected,setSelected]=useState(ROOT_ID);
@@ -64,6 +67,21 @@ export function App({platform}:{platform:Platform}) {
   const {zoom, setZoom, mapScroll, folded, setFolded, restoreMap, trackScroll} = useMapRecovery(platform, state);
   const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
     [state?.doc, folded, nodeWidth, wide, evenSpacing]);
+  const editingInline = !markdown && draft !== null && ['rename', 'new-node', 'note'].includes(draftKind);
+  const inlineId = draftKind === 'new-node' ? PENDING_ENTRY_ID : selected;
+  const editorSize = useInlineEditor(textField, editingInline, draft ?? '', nodeWidth, event => {
+    if (!['insertParagraph', 'insertLineBreak'].includes(event.inputType) || draftKind === 'note' || composing.current || event.isComposing) return;
+    if (event.cancelable) {
+      event.preventDefault();
+      void advanceEntry();
+    }
+  });
+  const preview = useMemo(() => state && editingInline && draftKind === 'new-node'
+    ? previewEntry(state.doc, selected, placement) : state?.doc,
+    [state?.doc, editingInline, draftKind, selected, placement]);
+  const displayedLayout = useMemo(() => preview && editingInline
+    ? Tree.layout(preview, folded, nodeWidth, undefined, {id: inlineId, ...editorSize}, !wide || !evenSpacing)
+    : layout, [preview, editingInline, folded, nodeWidth, inlineId, editorSize, wide, evenSpacing, layout]);
   const focusMembers = useMemo(() => {
     const item = focusId && state && Tree.find(state.doc.roots, focusId)?.item;
     if (!item) return;
@@ -127,7 +145,7 @@ export function App({platform}:{platform:Platform}) {
   const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && !deleteTarget && state.format === 'json');
   const {copied, copySelection, pasteDevice, pasteValue, handleCopy, handlePaste} =
     useBranchClipboard({state, id, enabled: canClipboard, notify: setError, apply});
-  if (!state || !layout || !target) return <main>読み込み中…</main>;
+  if (!state || !layout || !displayedLayout || !target) return <main>読み込み中…</main>;
   const doc = state.doc;
   const selectedNode = target.root ? undefined : Tree.find(doc.roots, id)?.item;
   const table = Tree.tableInfo(selectedNode?.text ?? '');
@@ -175,10 +193,12 @@ export function App({platform}:{platform:Platform}) {
       return;
     }
     if (nodeId !== ROOT_ID && (!node || !Tree.isTextNode(node))) return;
-    setSelected(nodeId);
-    setDraftKind('rename');
-    setDraft(node?.text ?? state.doc.title);
-    setDraftRevision(state.revision);
+    flushSync(() => {
+      setSelected(nodeId);
+      setDraftKind('rename');
+      setDraft(node?.text ?? state.doc.title);
+      setDraftRevision(state.revision);
+    });
   }
 
   /** @brief Edit an existing media node or insert a child node. */
@@ -200,13 +220,23 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Open an unsaved entry anchored to a node in the current document. */
   function startEntry(anchor: string, nextPlacement: Insertion, revision: number) {
-    setSelected(anchor);
-    setDraftKind('new-node');
-    setPlacement(nextPlacement);
-    setDraftRevision(revision);
-    setDraft('');
-    setError('');
-    requestAnimationFrame(() => textField.current?.focus({preventScroll: true}));
+    flushSync(() => {
+      if (nextPlacement === 'child') {
+        setFolded(previous => {
+          if (!previous.has(anchor)) return previous;
+          const next = new Set(previous);
+          next.delete(anchor);
+          return next;
+        });
+      }
+      setSelected(anchor);
+      setDraftKind('new-node');
+      setPlacement(nextPlacement);
+      setDraftRevision(revision);
+      setDraft('');
+      setError('');
+    });
+    textField.current?.focus({preventScroll: true});
   }
 
   /** @brief Commit one text edit and optionally continue at its sibling or child. */
@@ -220,9 +250,13 @@ export function App({platform}:{platform:Platform}) {
     if (draftKind === 'new-node' && !text) {
       if (save) platform.save();
       setDraft(null);
-      if (selection) {
-        setSelected(selection);
-      }
+      const destination = selection ?? id;
+      setSelected(destination);
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          document.querySelector<HTMLElement>(`[data-map-node="${CSS.escape(destination)}"]`)?.focus({preventScroll: true});
+        }
+      });
       return;
     }
     writingText.current = true;
@@ -230,7 +264,10 @@ export function App({platform}:{platform:Platform}) {
       const entry = draftKind === 'new-node' ? insertText(doc, id, placement, text) : renameText(doc, id, text);
       const selectedPath = selection ? Tree.pathFor(entry.document.roots, selection) : null;
       if (entry.document !== doc) {
-        await platform.commit(entry.document, state.revision);
+        const committed = platform.commit(entry.document, state.revision);
+        if (committed) {
+          await committed;
+        }
       }
       if (save) platform.save();
       const latest = currentSnapshot.current ?? state;
@@ -249,12 +286,22 @@ export function App({platform}:{platform:Platform}) {
       } else {
         setDraft(null);
         setSelected(anchor ?? ROOT_ID);
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) {
+            document.querySelector<HTMLElement>(`[data-map-node="${CSS.escape(anchor ?? ROOT_ID)}"]`)?.focus({preventScroll: true});
+          }
+        });
       }
     } catch (failure) {
       setError(String(failure));
     } finally {
       writingText.current = false;
     }
+  }
+
+  /** @brief Return commits the label and opens a sibling entry, except for the theme node. */
+  function advanceEntry() {
+    return confirmText(id === ROOT_ID && draftKind !== 'new-node' ? undefined : 'after');
   }
 
   /** @brief Dispatch the active editor's draft as one history operation. */
@@ -275,10 +322,11 @@ export function App({platform}:{platform:Platform}) {
     if (draft === null) {
       startEntry(node, 'child', state.revision);
     } else if (draftKind === 'rename' || draftKind === 'new-node') {
+      if (node === PENDING_ENTRY_ID && !draft.trim()) return;
       if (draftKind === 'new-node' && !draft.trim()) {
         startEntry(node, 'child', state.revision);
       } else {
-        void confirmText('child', node === id ? undefined : node);
+        void confirmText('child', node === PENDING_ENTRY_ID || (draftKind === 'rename' && node === id) ? undefined : node);
       }
     }
   }
@@ -290,11 +338,24 @@ export function App({platform}:{platform:Platform}) {
     }
   }
 
+  finishInput.current = finishOnBackground;
+
+  /** @brief Commit a touch keyboard dismissal only after IME finishes.
+   * @param [in] editor Input that lost focus. */
+  function finishAfterKeyboardDismissal(editor: HTMLTextAreaElement) {
+    if (!window.matchMedia('(pointer: coarse)').matches) return;
+    requestAnimationFrame(() => {
+      if (textField.current === editor && !document.hidden && document.activeElement === document.body && !composing.current && !writingText.current) {
+        finishInput.current();
+      }
+    });
+  }
+
   /** @brief Keep drafts intact when the host sends a status update. */
   function select(nodeId: string) {
     if (!state || state.busy || composing.current) return;
     if (draft !== null) {
-      if (nodeId !== id && (draftKind === 'rename' || draftKind === 'new-node')) {
+      if (nodeId !== PENDING_ENTRY_ID && (nodeId !== id || draftKind === 'new-node') && (draftKind === 'rename' || draftKind === 'new-node')) {
         void confirmText(undefined, nodeId);
       }
       return;
@@ -428,7 +489,7 @@ export function App({platform}:{platform:Platform}) {
             insertLineBreak();
           }
         } else {
-          void confirmText(id === ROOT_ID && draftKind !== 'new-node' ? undefined : 'after');
+          void advanceEntry();
         }
       }
       return;
@@ -531,9 +592,16 @@ export function App({platform}:{platform:Platform}) {
     setSourceDraft(value);
   }
 
-  const inlineEdit = draft !== null && (draftKind === 'rename' || draftKind === 'new-node' || draftKind === 'note')
-    ? <textarea className="map-inline-edit" ref={textField} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}} aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} autoFocus value={draft}
-              onChange={event => setDraft(event.target.value)}/>
+  const inlineEdit = editingInline
+    ? <textarea className="map-inline-edit" ref={textField} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={event => {
+        composing.current = false;
+        finishAfterKeyboardDismissal(event.currentTarget);
+      }} aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} enterKeyHint={draftKind === 'note' ? undefined : 'enter'} value={draft ?? ''} rows={1}
+        onChange={event => setDraft(event.target.value)} onBlur={event => {
+          if (!event.relatedTarget) {
+            finishAfterKeyboardDismissal(event.currentTarget);
+          }
+        }}/>
     : undefined;
 
   return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
@@ -583,13 +651,17 @@ export function App({platform}:{platform:Platform}) {
       arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/></Suspense>
       : <Mindmap addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
         foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
-        folded={folded} inlineEdit={inlineEdit} editNote={editNote} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
+        folded={folded} inlineEdit={inlineEdit} inlineId={editingInline ? inlineId : undefined} editNote={editNote} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
         ? (node, checked, body) => void apply({kind: 'rename', id: node, text: (checked ? '[ ] ' : '[x] ') + body})
-        : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={layout} selected={id} select={select} edit={begin}
+        : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={displayedLayout} selected={editingInline ? inlineId : id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
         move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
     {!markdown && (draft !== null || deleteTarget !== null ? <section className="actions" aria-label="編集中の操作">
-      {draft !== null ? <form className="draft-form" onSubmit={event => {
+      {draft !== null ? <form className="draft-form" onPointerDown={event => {
+        if (editingInline && event.target instanceof Element && event.target.closest('button')) {
+          event.preventDefault();
+        }
+      }} onSubmit={event => {
         event.preventDefault();
         commitDraft();
       }}>

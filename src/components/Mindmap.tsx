@@ -7,7 +7,7 @@ import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions, editNote, inlineEdit}: {
+export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions, editNote, inlineEdit, inlineId}: {
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
@@ -27,10 +27,11 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   openActions: (id: string) => void;
   editNote: (id: string) => void;
   inlineEdit?: React.ReactNode;
+  inlineId?: string;
   fitRef: React.RefObject<(() => void) | undefined>;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
-  useViewportPan(viewport, !disabled);
+  useViewportPan(viewport, true);
   const touch = useMapTouch(viewport, disabled, move, edit, openActions);
   const dragged = useRef<string | null>(null);
   const scroll = useRef<ReturnType<typeof createEdgeScroll> | undefined>(undefined);
@@ -67,6 +68,46 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     viewport.current?.scrollTo(initialScroll.left, initialScroll.top);
   }, []);
 
+  const editorNode = inlineId && layout.nodes.find(node => (node.id ?? ROOT_ID) === inlineId);
+  useLayoutEffect(() => {
+    const map = viewport.current;
+    if (!map || !editorNode) return;
+    /** @brief Scroll only the map, keeping the editor above a resized software keyboard. */
+    function reveal() {
+      const editor = map!.querySelector<HTMLElement>('.map-inline-box');
+      if (!editor || !editor.contains(document.activeElement)) return;
+      const rect = editor.getBoundingClientRect();
+      const bounds = map!.getBoundingClientRect();
+      const right = bounds.left + map!.clientWidth;
+      const bottom = bounds.top + map!.clientHeight;
+      if (rect.left < bounds.left + 8 || rect.width > map!.clientWidth - 16) {
+        map!.scrollLeft += rect.left - bounds.left - 8;
+      } else if (rect.right > right - 8) {
+        map!.scrollLeft += rect.right - right + 8;
+      }
+      const field = editor.querySelector('textarea');
+      if (rect.height > map!.clientHeight - 16 && field) {
+        // A long input may not fit; follow its caret instead of scrolling the entire page.
+        const lineHeight = parseFloat(getComputedStyle(field).lineHeight) || 20;
+        const lines = field.value.slice(0, field.selectionEnd).split('\n').length;
+        const caret = Math.min(rect.bottom, rect.top + (lines * lineHeight + 16) * zoom);
+        if (caret > bottom - 8) {
+          map!.scrollTop += caret - bottom + 8;
+        } else if (caret < bounds.top + 8) {
+          map!.scrollTop += caret - bounds.top - 8;
+        }
+      } else if (rect.top < bounds.top + 8) {
+        map!.scrollTop += rect.top - bounds.top - 8;
+      } else if (rect.bottom > bottom - 8) {
+        map!.scrollTop += rect.bottom - bottom + 8;
+      }
+    }
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(map);
+    return () => resize.disconnect();
+  }, [viewport, editorNode, zoom]);
+
   useLayoutEffect(() => {
     fitRef.current = () => {
       const element = viewport.current;
@@ -87,6 +128,12 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   }
 
   return <main ref={viewport} className="map-viewport" aria-label="マインドマップ"
+    onPointerDown={event => {
+      if (inlineEdit && event.target instanceof Element && event.target.closest('button')) {
+        // Keep the keyboard open when confirming a label by selecting a node or its child control.
+        event.preventDefault();
+      }
+    }}
     onClick={event => {
       if (event.target instanceof Element && !event.target.closest('button, a, textarea, input, select, [contenteditable]')) {
         finishOnBackground();
@@ -118,10 +165,15 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
       return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
         <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
-          style={{left: node.x, top: node.y, width: node.w, height: node.h}}
-          onClick={() => select(id)} onDoubleClick={() => edit(id)}
+          style={{left: node.x, top: node.y, width: node.w, height: node.h, visibility: inlineId === id ? 'hidden' : undefined}}
+          onClick={event => {
+            if (!inlineEdit) {
+              event.currentTarget.focus({preventScroll: true});
+            }
+            select(id);
+          }} onDoubleClick={() => edit(id)}
           onContextMenu={event => {
-            if (!disabled) {
+            if (!disabled && !event.defaultPrevented) {
               event.preventDefault();
               openActions(id);
             }
@@ -152,8 +204,6 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
                 </Fragment>)
               : node.lines.join('\n')}
         </button>
-        {selected === id && inlineEdit && <div className="map-inline-box"
-          style={{left: node.x, top: node.y, width: node.w, minHeight: node.h}}>{inlineEdit}</div>}
         {(showFold || addChild) && <button type="button" className="node-branch-control"
           disabled={zoom < 0.7}
           aria-label={showFold ? (folded.has(id) ? 'この枝を展開' : 'この枝を折りたたむ') : 'この項目の子を入力'}
@@ -168,6 +218,7 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
         {node.noteBox && <button type="button" className="note" disabled={disabled || zoom < 0.7} aria-label={'注釈を表示・編集: ' + node.note} onClick={() => editNote(id)} style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</button>}
       </div>;
     })}
+    {editorNode && inlineEdit && <div className="map-inline-box" style={{left: editorNode.x, top: editorNode.y, width: editorNode.w, height: editorNode.h}}>{inlineEdit}</div>}
     </div></div>
   </main>;
 }

@@ -20,3 +20,23 @@ export function renameText(doc: Document, id: string, text: string) {
   const document = previous === text ? doc : editDocument(doc, {kind: 'rename', id, text});
   return {document, id, path: Tree.pathFor(document.roots, id) ?? []};
 }
+
+/** @brief Identifier reserved for the unsaved visual entry; never written to storage. */
+export const PENDING_ENTRY_ID = '__pending-entry__';
+
+/** @brief Place a display-only draft at its real insertion position without touching the document.
+ * @param [in] doc Committed document.
+ * @param [in] anchor Parent or sibling ID.
+ * @param [in] placement Relative position.
+ * @return Display document containing the provisional node. */
+export function previewEntry(doc: Document, anchor: string, placement: Insertion): Document {
+  const preview = structuredClone(doc);
+  const found = Tree.find(preview.roots, anchor);
+  const node = {id: PENDING_ENTRY_ID, text: '', children: [], format: 'list' as const};
+  if (placement === 'child') {
+    Tree.appendListItem(found?.item.children ?? preview.roots, node);
+  } else if (found) {
+    found.siblings.splice(found.index + (placement === 'after' ? 1 : 0), 0, node);
+  }
+  return preview;
+}
