@@ -86,14 +86,20 @@
 .node-actions button:hover:not(:disabled) { background: var(--soft); }
 @media (max-width: 760px) {
   .brand-row, .document-line, .view-tools, .map-tools { padding-inline: 8px; }
-  .brand-row { min-height: 42px; flex-wrap: wrap; gap: 3px; }
-  .brand-row .brand { font-size: 17px; }
-  .brand-row select { width: 84px; min-width: 0; }
+  .brand-row { min-height: 42px; flex-wrap: wrap; gap: 2px; padding-inline: 6px; }
+  .brand-row .brand { font-size: 16px; }
+  .brand-row select { width: 76px; min-width: 0; }
   .tagline { display: none; }
   .map-controls, .map-tools, .view-tools { gap: 3px; flex-wrap: wrap; min-width: 0; }
   .shell input:not([type="range"]), .shell textarea, .shell select { font-size: 16px; }
   .map-inline-edit { font-size: 16px; }
+  .brand-row select, .map-controls select { font-size: 14px; }
+  .map-controls { flex-wrap: nowrap; gap: 2px; }
+  .map-controls label { display: flex; align-items: center; gap: 2px; white-space: nowrap; font-size: 12px; }
+  .map-controls select { width: 66px; }
+  .map-tools .zoom-control { gap: 2px; }
   .map-tools .zoom-control input { width: clamp(18px, 6vw, 46px); }
+  .map-tools .zoom-control span { width: 4ch; text-align: center; font-size: 12px; }
   .node-actions { max-height: 35%; overflow: auto; }
 }
 @media print { .node-actions { display: none; } }
