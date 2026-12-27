@@ -1672,7 +1672,7 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, toggleArrow, setNodeFormat, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, pathFor, expandAncestors, normalizeNote, extractNotes, splitNote, node, normalize, find, move, moveByArrow, imageInfo, tableInfo, tableText, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toMarkdown, rootsKey, isTextNode, toOpml, toJson, inlineRuns, createHeadingAnchor, fragmentId, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_LABEL};
+  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, toggleArrow, nodeFormat, setNodeFormat, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, pathFor, expandAncestors, normalizeNote, extractNotes, splitNote, node, normalize, find, move, moveByArrow, imageInfo, tableInfo, tableText, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toMarkdown, rootsKey, isTextNode, toOpml, toJson, inlineRuns, createHeadingAnchor, fragmentId, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_LABEL};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
 

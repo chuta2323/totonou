@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 test('edit, history, persistence, isolation and offline restart',async({page,context})=>{
   await page.goto('/one/');
   await page.getByRole('button',{name:'無題',exact:true}).click();
-  await page.getByRole('button',{name:'編集',exact:true}).click();
+  await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
   await page.getByRole('button',{name:'確定'}).click();
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
@@ -135,7 +135,7 @@ test('shared VS Code webview sends edits and renders authoritative responses',as
   });
   await page.goto('/one/');
   await page.getByRole('button',{name:'項目',exact:true}).click();
-  await page.getByRole('button',{name:'編集',exact:true}).click();
+  await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更');
   await page.getByRole('button',{name:'確定'}).click();
   await expect(page.getByRole('button',{name:'変更',exact:true})).toBeVisible();
@@ -157,7 +157,7 @@ test('JSON import/export, invalid input, theme changes and reference timing',asy
   await page.locator('input[type=file]').setInputFiles({name:'example.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(source))});
   await expect(page.getByRole('button',{name:'親',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'親',exact:true}).click();
-  await page.getByRole('button',{name:'編集',exact:true}).click();
+  await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
   const editStart=Date.now();
   await page.getByRole('button',{name:'確定'}).click();
@@ -219,7 +219,9 @@ test('opens a legacy recovery document and leaves the recovery record intact', a
   await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(legacy));
   await page.goto('/one/');
   await expect(page.getByRole('button', {name: '旧版', exact: true})).toBeVisible();
-  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  await page.getByRole('button', {name: 'この項目の子を入力'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('新しい項目');
+  await page.keyboard.press('F2');
   await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
   const state = await page.evaluate(() => localStorage.getItem('totonou:recovery:/one/'));
   expect(JSON.parse(state)).toEqual(legacy);
@@ -238,7 +240,7 @@ test('keeps the draft on rejected VS Code updates', async ({page}) => {
     }});
   });
   await page.goto('/one/');
-  await page.getByRole('button', {name: '編集', exact: true}).click();
+  await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox', {name: '項目名'}).fill('入力中の見出し');
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect(page.getByRole('status')).toContainText('競合');
@@ -247,7 +249,7 @@ test('keeps the draft on rejected VS Code updates', async ({page}) => {
 
 test('table and text drafts survive reload without entering undo history before confirmation', async ({page}) => {
   await page.goto('/one/');
-  await page.getByRole('button', {name: '編集', exact: true}).click();
+  await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox', {name: '項目名'}).fill('保存前タイトル');
   await page.reload();
   await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('保存前タイトル');
@@ -442,7 +444,9 @@ test('map display controls, checklist toggling and keyboard undo work independen
 
 test('new document asks before replacing content and supports undo', async ({page}) => {
   await page.goto('/one/');
-  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  await page.getByRole('button', {name: 'この項目の子を入力'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('新しい項目');
+  await page.keyboard.press('F2');
   const button = page.getByRole('button', {name: '新規', exact: true});
   page.once('dialog', dialog => dialog.dismiss());
   await button.click();
@@ -454,12 +458,51 @@ test('new document asks before replacing content and supports undo', async ({pag
   await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
 });
 
+for (const hasTouch of [false, true]) {
+  test.describe(hasTouch ? 'touch panel' : 'desktop panel', () => {
+    test.use({hasTouch});
+    test('compact commands, exclusive list formats and undoable branch deletion', async ({page}) => {
+      await page.goto('/one/');
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'branch.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+          schemaVersion: 1, title: '計画', roots: [{text: '親', children: [{text: '子', children: []}]}],
+        })),
+      });
+      const parent = page.getByRole('button', {name: '親', exact: true});
+      const child = page.getByRole('button', {name: '子', exact: true});
+      await parent.click();
+      const panel = page.locator('.node-actions');
+      for (const name of ['編集', '＋ 子項目']) {
+        await expect(panel.getByRole('button', {name, exact: true})).toHaveCount(0);
+      }
+      for (const name of ['枝をコピー', '貼り付け', '削除']) {
+        await expect(panel.getByRole('button', {name, exact: true})).toHaveCount(hasTouch ? 1 : 0);
+      }
+      const formats = panel.getByRole('group', {name: 'リスト形式'});
+      for (const name of ['番号付き', 'チェック項目', '箇条書き']) {
+        await formats.getByRole('button', {name}).click();
+        await expect(formats.getByRole('button', {pressed: true})).toHaveAccessibleName(name);
+      }
+      if (hasTouch) {
+        await panel.getByRole('button', {name: '削除', exact: true}).tap();
+      } else {
+        await parent.press('Delete');
+      }
+      await expect(parent).toHaveCount(0);
+      await expect(child).toHaveCount(0);
+      await page.getByRole('button', {name: 'Undo'}).click();
+      await expect(child).toBeVisible();
+    });
+  });
+}
+
 test('node entry confirms one edit at a time and continues with child and sibling entries', async ({page}) => {
   await page.goto('/one/');
   const item = page.getByRole('button', {name: '無題', exact: true});
   await item.locator('..').getByRole('button', {name: 'この項目の子を入力'}).click();
   let editor = page.getByRole('textbox', {name: '項目名'});
   await expect(editor).toBeFocused();
+  await expect(page.locator('.draft-form')).toHaveCount(0);
   const originalEditor = await editor.elementHandle();
   await editor.fill('最初の子');
   await editor.dispatchEvent('compositionstart');
@@ -536,7 +579,9 @@ test('Markdown retains matched arrows and waits for explicit consent before remo
 
 test('arrow navigation and Shift+Enter insert a sibling above the focused node', async ({page}) => {
   await page.goto('/one/');
-  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  await page.getByRole('button', {name: 'この項目の子を入力'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('新しい項目');
+  await page.keyboard.press('F2');
   const root = page.getByRole('button', {name: '無題', exact: true});
   const first = page.getByRole('button', {name: '新しい項目', exact: true});
   await root.focus();
@@ -544,7 +589,8 @@ test('arrow navigation and Shift+Enter insert a sibling above the focused node',
   await expect(first).toBeFocused();
   await first.press('Shift+Enter');
   await page.getByRole('textbox', {name: '項目名'}).fill('上の項目');
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await expect(page.locator('.draft-form')).toHaveCount(0);
+  await page.keyboard.press('F2');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
   expect(saved.roots.map(node => node.text)).toEqual(['上の項目', '新しい項目']);
 });
@@ -612,7 +658,10 @@ test('header and footer separate document commands from map controls', async ({p
     await page.setViewportSize({width, height: 700});
     const tools = page.locator('footer .map-tools');
     await expect(tools).toBeVisible();
+    await expect(tools.locator('.map-controls > :last-child')).toHaveAttribute('aria-label', '全体表示');
     const box = await tools.boundingBox();
+    expect(box.height).toBeLessThanOrEqual(28);
+    await expect(tools.getByRole('button', {name: '拡大'})).toHaveCSS('height', '26px');
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeCloseTo(width - (width > 760 ? 14 : 8), 0);
     expect(await tools.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -620,7 +669,10 @@ test('header and footer separate document commands from map controls', async ({p
   await header.getByRole('button', {name: 'Markdownへ'}).click();
   await expect(page.locator('footer .map-tools')).toHaveCount(0);
   await header.getByRole('button', {name: 'キーボードショートカット'}).click();
-  await expect(page.locator('#shortcutPanel')).toContainText('箇条書きを続ける');
+  const shortcuts = page.locator('#shortcutPanel table');
+  await expect(shortcuts.getByRole('row', {name: /箇条書きを続ける/})).toContainText('Enter');
+  await page.keyboard.press('Escape');
+  await expect(shortcuts).toBeHidden();
 });
 
 /** @brief Protect a recovered edit and allow replacement after a JSON backup. */
@@ -785,7 +837,9 @@ test('VS Code save shortcut commits the draft before requesting the file save', 
 test('storage quota failure preserves the original and exports current edits', async ({page}) => {
   const key = 'totonou-phase1:/one/:document';
   await page.goto('/one/');
-  await page.getByRole('button', {name: '＋ 子項目'}).click();
+  await page.getByRole('button', {name: 'この項目の子を入力'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).fill('新しい項目');
+  await page.keyboard.press('F2');
   const node = page.getByRole('button', {name:'新しい項目', exact:true});
   await node.dblclick();
   await page.getByRole('textbox', {name:'項目名'}).fill('保存済み');

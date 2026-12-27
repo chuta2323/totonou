@@ -36,7 +36,6 @@ export function App({platform}:{platform:Platform}) {
   const [draft,setDraft]=useState<string|null>(null);
   const [error,setError]=useState('');
   const [moreActions, setMoreActions] = useState(false);
-  const [deleteTarget,setDeleteTarget]=useState<string|null>(null);
   const [preferences, setPreferences] = useState(() =>
     platform.readMapPreferences?.() ?? {nodeWidth: Tree.DEFAULT_NODE_WIDTH, evenSpacing: false});
   const {nodeWidth, evenSpacing} = preferences;
@@ -142,7 +141,7 @@ export function App({platform}:{platform:Platform}) {
   }, [platform, state?.doc, state?.revision, draft, draftKind, sourceDraft, selected, draftRevision, insertMedia, placement]);
   const target = layout?.nodes.find(node => (node.id ?? ROOT_ID) === selected) ?? layout?.nodes[0];
   const id = target?.id ?? ROOT_ID;
-  const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && !deleteTarget && state.format === 'json');
+  const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && state.format === 'json');
   const {copied, copySelection, pasteDevice, pasteValue, handleCopy, handlePaste} =
     useBranchClipboard({state, id, enabled: canClipboard, notify: setError, apply});
   if (!state || !layout || !displayedLayout || !target) return <main>読み込み中…</main>;
@@ -151,6 +150,7 @@ export function App({platform}:{platform:Platform}) {
   const table = Tree.tableInfo(selectedNode?.text ?? '');
   const image = Tree.imageInfo(selectedNode?.text ?? '');
   const block = selectedNode ? Tree.nodeBlock(selectedNode) : null;
+  const activeFormat = selectedNode && Tree.nodeFormat(selectedNode, Boolean(target.heading));
   const editable = target.root || Boolean(selectedNode && Tree.isTextNode(selectedNode));
   /** @brief Apply and forward an edit through the selected host.
    * @param [in] edit Logical edit */
@@ -176,7 +176,6 @@ export function App({platform}:{platform:Platform}) {
       }
       if (save) platform.save();
       setDraft(null);
-      setDeleteTarget(null);
       setError('');
     }
     catch(error){setError(String(error));}
@@ -371,7 +370,6 @@ export function App({platform}:{platform:Platform}) {
     }
     setSelected(nodeId);
     setMoreActions(false);
-    setDeleteTarget(null);
   }
 
   /** @brief Switch the view while retaining the selected document. */
@@ -462,6 +460,10 @@ export function App({platform}:{platform:Platform}) {
   /** @brief Route the map keyboard shortcuts without intercepting native text shortcuts. */
   function editorKey(event: KeyboardEvent) {
     if (event.defaultPrevented || composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || state?.busy) return;
+    if (event.key === 'Escape' && shortcutHelp) {
+      setShortcutHelp(false);
+      return;
+    }
     const shortcut = event.ctrlKey || event.metaKey;
     if (platform.kind === 'vscode' && shortcut && event.key.toLowerCase() === 's' &&
         (draft !== null || sourceDraft !== undefined)) {
@@ -498,10 +500,6 @@ export function App({platform}:{platform:Platform}) {
     if (event.key === '?' && !shortcut && !event.altKey && !event.repeat) {
       event.preventDefault();
       setShortcutHelp(previous => !previous);
-      return;
-    }
-    if (event.key === 'Escape' && shortcutHelp) {
-      setShortcutHelp(false);
       return;
     }
     if (event.key === 'Escape' && arrowStart) {
@@ -548,7 +546,7 @@ export function App({platform}:{platform:Platform}) {
       begin(nodeId ?? id);
     } else if (!markdown && event.key === 'Delete' && id !== ROOT_ID && !shortcut) {
       event.preventDefault();
-      setDeleteTarget(id);
+      void apply({kind: 'delete', id});
     } else if (!markdown && event.ctrlKey && event.code === 'Space') {
       event.preventDefault();
       if (!event.repeat) {
@@ -608,24 +606,42 @@ export function App({platform}:{platform:Platform}) {
     <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
       shortcutHelp={shortcutHelp} toggleHelp={() => setShortcutHelp(value => !value)} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
     {shortcutHelp && <section id="shortcutPanel" className="actions" aria-label="キーボードショートカット">
-      <dl>
-        {markdown ? <>
-          <dt>箇条書きを続ける</dt><dd><kbd>Enter</kbd></dd>
-          <dt>箇条書き内で改行</dt><dd><kbd>Shift + Enter</kbd></dd>
-          <dt>階層を変える</dt><dd><kbd>Tab / Shift + Tab</kbd></dd>
-          <dt>項目の順序変更</dt><dd><kbd>Alt + ↑ / ↓</kbd></dd>
-        </> : <>
-          <dt>編集・確定</dt><dd><kbd>F2</kbd></dd>
-          <dt>子項目を追加</dt><dd><kbd>Tab</kbd></dd>
-          <dt>兄弟を追加</dt><dd><kbd>Enter / Shift + Enter</kbd></dd>
-          <dt>枝の順序・階層を変更</dt><dd><kbd>Ctrl + ↑ ↓ ← →</kbd></dd>
-          <dt>兄弟の順序変更</dt><dd><kbd>Alt + ↑ / ↓</kbd></dd>
-          <dt>フォーカスを切替</dt><dd><kbd>Ctrl + Space</kbd></dd>
-        </>}
-        <dt>元に戻す／やり直す</dt><dd><kbd>Ctrl・⌘ + Z / Shift + Z</kbd></dd>
-        <dt>編集を取り消す／一覧を閉じる</dt><dd><kbd>Esc</kbd></dd>
-      </dl>
-      <button type="button" onClick={() => setShortcutHelp(false)}>閉じる</button>
+      <div className="shortcut-heading">
+        <strong>{markdown ? 'Markdown' : 'マインドマップ'}のショートカット</strong>
+        <button type="button" onClick={() => setShortcutHelp(false)}>閉じる</button>
+      </div>
+      <table aria-label="キーボードショートカット">
+        <thead><tr><th scope="col">操作</th><th scope="col">キー</th></tr></thead>
+        <tbody>
+          {(markdown ? [
+            ['箇条書きを続ける', 'Enter'],
+            ['箇条書き内で改行', 'Shift + Enter'],
+            ['階層を下げる', 'Tab'],
+            ['階層を上げる', 'Shift + Tab'],
+            ['項目の順序を変更', 'Alt + ↑ / ↓'],
+            ['変更を確定', 'Ctrl / ⌘ + Enter'],
+          ] : [
+            ['編集・確定', 'F2'],
+            ['子項目を追加', 'Tab'],
+            ['下に兄弟を追加', 'Enter'],
+            ['上に兄弟を追加', 'Shift + Enter'],
+            ['枝の順序・階層を変更', 'Ctrl + ↑ ↓ ← →'],
+            ['兄弟の順序を変更', 'Alt + ↑ / ↓'],
+            ['フォーカスを切替', 'Ctrl + Space'],
+            ['枝をコピー', 'Ctrl / ⌘ + C'],
+            ['貼り付け', 'Ctrl / ⌘ + V'],
+            ['選択した枝を削除', 'Delete'],
+            ['編集を取り消す', 'Esc'],
+          ]).map(([action, keys]) => (
+            <tr key={action}><th scope="row">{action}</th><td><kbd>{keys}</kbd></td></tr>
+          ))}
+        </tbody>
+        <tbody>
+          <tr><th scope="row">元に戻す</th><td><kbd>Ctrl / ⌘ + Z</kbd></td></tr>
+          <tr><th scope="row">やり直す</th><td><kbd>Ctrl / ⌘ + Shift + Z</kbd></td></tr>
+          <tr><th scope="row">一覧を閉じる</th><td><kbd>Esc</kbd></td></tr>
+        </tbody>
+      </table>
     </section>}
     {printing && <Suspense fallback={null}><PrintView doc={doc} markdown={markdown} finish={finishPrint}/></Suspense>}
     {markdown ? <Suspense fallback={<main aria-busy="true"/>}><MarkdownEditor
@@ -640,8 +656,8 @@ export function App({platform}:{platform:Platform}) {
         : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={displayedLayout} selected={editingInline ? inlineId : id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
         move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
-    {!markdown && (draft !== null || deleteTarget !== null ? <section className="actions" aria-label="編集中の操作">
-      {draft !== null ? <form className="draft-form" onPointerDown={event => {
+    {!markdown && draft !== null && draftKind !== 'new-node' && <section className="actions" aria-label="編集中の操作">
+      <form className="draft-form" onPointerDown={event => {
         if (editingInline && event.target instanceof Element && event.target.closest('button')) {
           event.preventDefault();
         }
@@ -653,24 +669,21 @@ export function App({platform}:{platform:Platform}) {
           : draftKind === 'image' ? <ImageFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
           : draftKind === 'block' ? <BlockFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
           : null}
-        {(draftKind === 'new-node' || (draftKind === 'rename' && id !== ROOT_ID && selectedNode?.format !== 'heading')) &&
+        {draftKind === 'rename' && id !== ROOT_ID && selectedNode?.format !== 'heading' &&
           <button type="button" disabled={state.busy} onClick={insertLineBreak}>改行</button>}
-        {(draftKind === 'rename' || draftKind === 'new-node') && (id !== ROOT_ID || draftKind === 'new-node') && state.format === 'json' &&
+        {draftKind === 'rename' && id !== ROOT_ID && state.format === 'json' &&
           <button type="button" disabled={state.busy} onClick={() => confirmText('before')}>上に追加</button>}
         <button type="submit" disabled={state.busy}>確定</button>
         <button type="button" disabled={state.busy} onClick={() => {composing.current = false; setDraft(null);}}>取消</button>
-      </form> : <><span>項目、子項目、関連する矢印を削除しますか？</span>
-        <button onClick={() => {if (deleteTarget !== null) void apply({kind:'delete', id:deleteTarget});}}>削除を確定</button>
-        <button onClick={() => setDeleteTarget(null)}>取消</button></>}
-    </section> : <NodeActions id={id} wide={wide}>
-        <button disabled={!editable||state.busy} aria-label="編集" title="編集" onClick={() => begin()}><EditorIcon name="edit"/></button>
-        <button disabled={!editable || state.busy} aria-label="＋ 子項目" title="＋ 子項目" onClick={() => apply({kind:'add',id})}><EditorIcon name="add"/></button>
+      </form>
+    </section>}
+    {!markdown && draft === null && <NodeActions id={id} wide={wide}>
         {state.format === 'json' && <>
-          <button disabled={!canClipboard || target.root} aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
-          <button disabled={!canClipboard} aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
+          <button disabled={!canClipboard || target.root} className="touch-action" aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
+          <button disabled={!canClipboard} className="touch-action" aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
         </>}
         <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
-        <button disabled={target.root||state.busy} aria-label="削除" title="削除" onClick={()=>{setDeleteTarget(id);}}><EditorIcon name="remove"/></button>
+        <button disabled={target.root||state.busy} className="touch-action" aria-label="削除" title="削除" onClick={() => void apply({kind: 'delete', id})}><EditorIcon name="remove"/></button>
         {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
@@ -678,21 +691,20 @@ export function App({platform}:{platform:Platform}) {
           <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'ブロックを編集' : 'コードブロックを追加'} title={block ? 'ブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
           <button disabled={state.busy || (!editable && !image)} aria-label={image ? '画像を編集' : '画像を追加'} title={image ? '画像を編集' : '画像を追加'} onClick={() => beginMedia('image')}><EditorIcon name="image"/></button>
         </>}
-        {state.format === 'json' && copied && <button disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
-        {state.format === 'json' && editable && !target.root && ([
-          ['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目'],
-        ] as const).map(([format, label]) =>
-          <button key={format} disabled={state.busy} title={label} aria-label={label}
-            onClick={() => apply({kind: 'format', id, format})}><EditorIcon name={format}/></button>)}
-
+        {state.format === 'json' && copied && <button className="touch-action" disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
         <button disabled={state.format !== 'json' || state.busy} title="矢印"
           aria-label={arrowStart ? '矢印を取消' : '矢印'} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
           <EditorIcon name="arrow"/>
         </button>
         <button disabled={!target.childCount} title={folded.has(id) ? '展開' : '折りたたむ'}
           aria-label={folded.has(id) ? '展開' : '折りたたむ'} onClick={() => toggleFold()}><EditorIcon name="fold"/></button>
+        {state.format === 'json' && editable && !target.root && <div className="node-formats" role="group" aria-label="リスト形式">
+          {([['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目']] as const).map(([format, label]) =>
+            <button key={format} disabled={state.busy} title={label} aria-label={label} aria-pressed={activeFormat === format}
+              onClick={() => apply({kind: 'format', id, format})}><EditorIcon name={format}/></button>)}
+        </div>}
         </>}
-    </NodeActions>)}
+    </NodeActions>}
     {state.recoveryDraft && <aside className="actions" aria-label="下書きの復元">
       <span>この文書に適用できない下書きが残っています。</span>
       <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
@@ -700,13 +712,13 @@ export function App({platform}:{platform:Platform}) {
     </aside>}
     <Footer message={error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
       mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
-        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
           onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>
           {Tree.NODE_WIDTH_OPTIONS.map(width => <option value={width} key={width}>{width} px</option>)}
         </select></label>
         {wide && <button aria-pressed={evenSpacing} aria-label="等間隔" title="等間隔" onClick={() => changePreferences(nodeWidth, !evenSpacing)}><EditorIcon name="align"/></button>}
         <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} aria-label="フォーカス" title="フォーカス" onClick={toggleFocus}><EditorIcon name="focus"/></button>
+        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
       </div>}/>
   </div>;
 }
