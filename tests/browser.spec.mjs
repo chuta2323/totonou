@@ -1094,3 +1094,37 @@ test('touch reconnect supports tapping the start handle and cancelling on blank 
     await page.close();
   }
 });
+
+test('map keeps a single checkbox and consistent text insets', async ({page}) => {
+  await page.goto('/one/');
+  const labels = ['iiiiiiiiiiiiiii', 'WWWWWWWW', '文字幅の確認', '[ ] チェック項目'];
+  await page.locator('input[type=file]').setInputFiles({name:'widths.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1,title:'一覧',titleHeading:true,roots:labels.map(text=>({text,children:[],format:'list'})),
+  }))});
+  await expect(page.locator('.task-toggle')).toHaveCount(1);
+  await expect(page.locator('.node .run-task')).toHaveCount(0);
+  const gaps = await page.locator('.node:not(.root)').evaluateAll(nodes => nodes.map(node => {
+    const text = node.querySelector('span').getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return box.right - text.right;
+  }));
+  for (const gap of gaps) expect(Math.abs(gap - 14)).toBeLessThan(2);
+});
+
+test('toolbar stays close to a middle sibling on desktop and to a lone node on mobile', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/one/');
+  const panel = page.locator('.node-actions');
+  const root = await page.locator('.node.root').boundingBox();
+  expect((await panel.boundingBox()).y - root.y - root.height).toBeCloseTo(8, 0);
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('input[type=file]').setInputFiles({name:'siblings.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1,title:'親',titleHeading:true,roots:Array.from({length:8},(_,i)=>({text:'項目'+i,children:[]})),
+  }))});
+  const item = page.getByRole('button',{name:'項目4',exact:true});
+  await item.click();
+  const box = await item.boundingBox();
+  const tools = await panel.boundingBox();
+  expect(Math.abs(box.y - tools.y)).toBeLessThan(10);
+  expect(tools.x - box.x - box.width).toBeLessThan(42);
+});

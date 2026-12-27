@@ -1462,7 +1462,7 @@ const Tree = (() => {
   }
   const NODE_WIDTH_OPTIONS = Object.freeze([120,180,240,320,400,480]);
   const DEFAULT_NODE_WIDTH = 180;
-  const MIN_NODE_WIDTH = 64;
+  const MIN_NODE_WIDTH = 44;
   const NODE_TEXT_INSET = 28;
   /** @brief 文字ノードの最大幅を検証する。
    * @param [in] value 設定値
@@ -1491,12 +1491,13 @@ const Tree = (() => {
    * @param [in] measureRun 装飾付き文字列の幅を計測する関数
    * @param [in] editorSize 編集中ノードの表示サイズ（任意）
    * @param [in] minimal 親の幅を基準にした省スペース配置
+   * @param [in] controlWidth マップのチェック・枝操作ボタンの幅。静的出力では0。
    * @return ノード、接続線、サイズ */
-  function layout(doc: Document, collapsed: Set<string> | null = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize: {id: string; w: number; h: number; baseNodes?: Map<string, MeasureContent>} | null = null, minimal = false) {
+  function layout(doc: Document, collapsed: Set<string> | null = null, maxTextWidth = DEFAULT_NODE_WIDTH, measureRun = estimateRunWidth, editorSize: {id: string; w: number; h: number; baseNodes?: Map<string, MeasureContent>} | null = null, minimal = false, controlWidth = 0) {
     const WIDTH = 180, GAP_X = minimal ? 40 : 76, GAP_Y = 20, PAD = 40;
     const NOTE_HEIGHT = 30, NOTE_GAP = -8;
     maxTextWidth = normalizeNodeWidth(maxTextWidth);
-    const lineLimit = maxTextWidth - NODE_TEXT_INSET;
+
     let segmenter: Intl.Segmenter | undefined;
     const nodes: LayoutNode[] = [], edges: Edge[] = [], widths: number[] = [];
     const levels = headingPlan(doc.roots), numbers = orderedNumbers(doc.roots);
@@ -1511,7 +1512,8 @@ const Tree = (() => {
      * @param [in] runs 装飾付き文字列
      * @param [in] root 中心ノードか
      * @return 表示行とノード幅 */
-    function linesOf(runs: InlineRun[],root: boolean) {
+    function linesOf(runs: InlineRun[],root: boolean, gutter: number) {
+      const lineLimit = maxTextWidth - NODE_TEXT_INSET - gutter;
       const lines: TextRun[][] = [[]];
       let width = 0, widest = 0, wrapped = false;
       /** @brief 次の表示行を開始する。 */
@@ -1572,7 +1574,7 @@ const Tree = (() => {
         }
       }
       widest = Math.max(widest,width);
-      const naturalWidth = Math.ceil(widest + NODE_TEXT_INSET);
+      const naturalWidth = Math.ceil(widest + NODE_TEXT_INSET + gutter);
       return {lines,w:wrapped ? maxTextWidth : Math.max(MIN_NODE_WIDTH,Math.min(maxTextWidth,naturalWidth))};
     }
     /** @brief ノードの本文を表示用の行と寸法に変換する。
@@ -1581,15 +1583,15 @@ const Tree = (() => {
     function measureContent(item: NodeContent): MeasureContent {
       const image = item.id ? imageInfo(item.text) : null, table = item.id ? tableInfo(item.text) : null, block = item.id ? nodeBlock(item) : null, task = item.id && !levels.get(item.id) ? taskInfo(item.text) : null, ordinal = numbers.get(item.id ?? "");
       const prefix: TextRun[] = ordinal !== undefined ? [{kind:'text',text:ordinal+'. '}] : [];
-      if (task) {
+      if (task && !controlWidth) {
         prefix.push({kind:'task',text:task.checked?'☑ ':'☐ '});
       }
       const blockLines = block ? (block.kind === 'rule' ? ['────────────'] : [...(block.kind==='codeBlock'&&block.language?[block.language]:[]),...block.body.split('\n')]) : [];
-      const textLayout = image || table || block ? null : linesOf(item.id ? [...prefix,...(task?.body ?? item.text).split('\n').flatMap<InlineRun>((line,i)=>i ? [{kind:'break'},...inlineRuns(line)] : inlineRuns(line))] : [{kind:'text',text:item.text}],!item.id);
+      const textLayout = image || table || block ? null : linesOf(item.id ? [...prefix,...(task?.body ?? item.text).split('\n').flatMap<InlineRun>((line,i)=>i ? [{kind:'break'},...inlineRuns(line)] : inlineRuns(line))] : [{kind:'text',text:item.text}],!item.id, task ? controlWidth : 0);
       const w = table ? Math.max(WIDTH, table.rows[0].length * TABLE_CELL_WIDTH + 20) : block && block.kind !== 'rule' ? 320 : textLayout?.w ?? WIDTH;
       const styledLines: TextRun[][] = image || table ? [[]] : block ? blockLines.slice(0,10).map<TextRun[]>(line=>[{kind:block.kind==='codeBlock'?'code':'text',text:Array.from(line).slice(0,34).join('')+(Array.from(line).length>34?'…':'')}]).concat(blockLines.length>10?[[{kind:'text',text:'…'}]]:[]) : textLayout!.lines;
       const lines = styledLines.map(line => line.map(run => run.text).join(''));
-      const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : Math.max(48, 24 + lines.length * 20);
+      const h = table ? table.rows.length * TABLE_ROW_HEIGHT + 20 : image ? 144 : 24 + lines.length * 20;
       return {image,table,block,task,ordinal,lines,styledLines,w,h};
     }
     /** @brief 部分木の高さを計算する。
@@ -1630,7 +1632,7 @@ const Tree = (() => {
       }
     }
     place(center, PAD, PAD + totalH / 2, null);
-    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 74 : 0)), 0) + PAD;
+    const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 74 : controlWidth)), 0) + PAD;
     const byId = new Map(nodes.map(node=>[node.id ?? DOCUMENT_ROOT_ID,node]));
     const crossLinks = (doc.crossLinks ?? []).filter(link=>byId.has(link.from)&&byId.has(link.to)).map(link=>({from:byId.get(link.from)!,to:byId.get(link.to)!}));
     return {nodes, edges, crossLinks, width, height: totalH + PAD * 2};

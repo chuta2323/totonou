@@ -10,7 +10,7 @@ import {useEditorHeight} from './components/useEditorHeight.ts';
 import {useInlineEditor} from './components/useInlineEditor.ts';
 import {Header, type OutputFormat} from './components/Header.tsx';
 import {Footer} from './components/Footer.tsx';
-import {Mindmap} from './components/Mindmap.tsx';
+import {Mindmap, CONTROL_WIDTH} from './components/Mindmap.tsx';
 import {useBranchClipboard} from './application/useBranchClipboard.ts';
 import {useMapRecovery} from './application/useMapRecovery.ts';
 import {nodeAtPath} from './domain/map-view.ts';
@@ -68,8 +68,20 @@ export function App({platform}:{platform:Platform}) {
   const restored = useRef(false);
   const [arrowStart, setArrowStart] = useState<{id: string; revision: number; previous?: {from: string; to: string}; end?: 'from' | 'to'}>();
   const {zoom, setZoom, mapScroll, folded, setFolded, restoreMap, trackScroll} = useMapRecovery(platform, state);
-  const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
-    [state?.doc, folded, nodeWidth, wide, evenSpacing]);
+  const measureRun = useMemo(() => {
+    const context = document.createElement('canvas').getContext('2d');
+    if (!context) return undefined;
+    const {fontFamily, fontSize} = getComputedStyle(document.body);
+    return (run: import('./domain/tree.ts').TextRun, root: boolean) => {
+      const weight = root || run.kind === 'bold' || run.kind === 'boldItalic' ? 700 : 400;
+      const italic = run.kind === 'italic' || run.kind === 'boldItalic' ? 'italic' : 'normal';
+      const family = run.kind === 'code' ? 'monospace' : fontFamily;
+      context.font = `${italic} ${weight} ${fontSize} ${family}`;
+      return context.measureText(run.text.replaceAll('\t', '    ')).width;
+    };
+  }, []);
+  const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, measureRun, undefined, !wide || !evenSpacing, CONTROL_WIDTH) : null,
+    [state?.doc, folded, nodeWidth, measureRun, wide, evenSpacing]);
   const editingInline = !markdown && draft !== null && ['rename', 'new-node'].includes(draftKind);
   const modal = !markdown && draft !== null && !editingInline;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -98,8 +110,8 @@ export function App({platform}:{platform:Platform}) {
     ? previewEntry(state.doc, selected, placement) : state?.doc,
     [state?.doc, editingInline, draftKind, selected, placement]);
   const displayedLayout = useMemo(() => preview && editingInline
-    ? Tree.layout(preview, folded, nodeWidth, undefined, {id: inlineId, ...editorSize}, !wide || !evenSpacing)
-    : layout, [preview, editingInline, folded, nodeWidth, inlineId, editorSize, wide, evenSpacing, layout]);
+    ? Tree.layout(preview, folded, nodeWidth, measureRun, {id: inlineId, ...editorSize}, !wide || !evenSpacing, CONTROL_WIDTH)
+    : layout, [preview, editingInline, folded, nodeWidth, measureRun, inlineId, editorSize, wide, evenSpacing, layout]);
   const focusMembers = useMemo(() => {
     const item = focusId && state && Tree.find(state.doc.roots, focusId)?.item;
     if (!item) return;
@@ -797,7 +809,7 @@ export function App({platform}:{platform:Platform}) {
         </div>
       </form>
     </dialog>}
-    {!markdown && draft === null && !arrowStart?.previous && <NodeActions id={id} wide={wide}>
+    {!markdown && draft === null && !arrowStart?.previous && <NodeActions id={id}>
         {state.format === 'json' && <>
           <button disabled={!canClipboard || target.root} className="touch-action" aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
           <button disabled={!canClipboard} className="touch-action" aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>

@@ -6,6 +6,9 @@ import {useViewportPan} from './useViewportPan.ts';
 import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
+const CONTROL_WIDTH = 26;
+export {CONTROL_WIDTH};
+
 /** @brief Render the computed layout and forward selection gestures. */
 export function Mindmap({connector, activeEnd, pickArrow, layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions, editNote, inlineEdit, inlineId}: {
   connector?: {from: string; to: string};
@@ -194,7 +197,7 @@ export function Mindmap({connector, activeEnd, pickArrow, layout, selected, sele
       return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
         <button data-connector-target={pointer?.node === id || undefined} data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
-          style={{left: node.x, top: node.y, width: node.w, height: node.h, visibility: inlineId === id ? 'hidden' : undefined}}
+          style={{left: node.x, top: node.y, width: node.w, height: node.h, paddingLeft: node.task ? 6 + CONTROL_WIDTH : undefined, visibility: inlineId === id ? 'hidden' : undefined}}
           onClick={event => {
             if (!inlineEdit) {
               event.currentTarget.focus({preventScroll: true});
@@ -240,10 +243,10 @@ export function Mindmap({connector, activeEnd, pickArrow, layout, selected, sele
           onClick={() => showFold ? foldBranch?.(id) : addChild?.(id)}>
           {showFold && !folded.has(id) ? '−' : '＋'}
         </button>}
-        {node.task && toggleTask && <button type="button" className="task-toggle" disabled={disabled || zoom < 0.7}
+        {node.task && inlineId !== id && <button type="button" className="task-toggle" disabled={!toggleTask || disabled || zoom < 0.7}
           aria-label={node.task.checked ? 'チェックを外す' : '完了にする'} aria-pressed={node.task.checked}
           style={{left: node.x + 3, top: node.y + (node.h - 26) / 2}}
-          onClick={() => toggleTask(id, node.task!.checked, node.task!.body)}>{node.task.checked ? '☑' : '☐'}</button>}
+          onClick={() => toggleTask?.(id, node.task!.checked, node.task!.body)}>{node.task.checked ? '☑' : '☐'}</button>}
         {node.noteBox && <button type="button" className="note" disabled={disabled || zoom < 0.7} aria-label={'注釈を表示・編集: ' + node.note} onClick={() => editNote(id)} style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</button>}
       </div>;
     })}
