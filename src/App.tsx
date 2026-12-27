@@ -173,7 +173,7 @@ export function App({platform}:{platform:Platform}) {
   const target = layout?.nodes.find(node => (node.id ?? ROOT_ID) === selected) ?? layout?.nodes[0];
   const id = target?.id ?? ROOT_ID;
   const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && state.format === 'json');
-  const {copied, copySelection, pasteDevice, pasteValue, handleCopy, handlePaste} =
+  const {copySelection, pasteDevice, handleCopy, handlePaste} =
     useBranchClipboard({state, id, enabled: canClipboard, notify: setError, apply});
   if (!state || !layout || !displayedLayout || !target) return <main>読み込み中…</main>;
   const doc = state.doc;
@@ -734,6 +734,11 @@ export function App({platform}:{platform:Platform}) {
         }}/>
     : undefined;
 
+  const arrowButton = <button disabled={state.format !== 'json' || state.busy} title="矢印"
+    aria-label={arrowStart ? '矢印を取消' : '矢印'} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
+    <EditorIcon name="arrow"/>
+  </button>;
+
   return <div className="shell" onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
     <div className="editor-body" style={editorBounds}>
     <Header copyDocument={copyDocument} platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
@@ -815,8 +820,9 @@ export function App({platform}:{platform:Platform}) {
           <button disabled={!canClipboard || target.root} className="touch-action" aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
           <button disabled={!canClipboard} className="touch-action" aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
         </>}
-        <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
         <button disabled={target.root||state.busy} className="touch-action" aria-label="削除" title="削除" onClick={() => void apply({kind: 'delete', id})}><EditorIcon name="remove"/></button>
+        <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
+        {!wide && arrowButton}
         {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
@@ -824,11 +830,7 @@ export function App({platform}:{platform:Platform}) {
           <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'コードブロックを編集' : 'コードブロックを追加'} title={block ? 'コードブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
           <button disabled={state.busy || (!editable && !image)} aria-label={image ? '画像を編集' : '画像を追加'} title={image ? '画像を編集' : '画像を追加'} onClick={() => beginMedia('image')}><EditorIcon name="image"/></button>
         </>}
-        {state.format === 'json' && copied && <button className="touch-action" disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
-        <button disabled={state.format !== 'json' || state.busy} title="矢印"
-          aria-label={arrowStart ? '矢印を取消' : '矢印'} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
-          <EditorIcon name="arrow"/>
-        </button>
+        {wide && arrowButton}
         {state.format === 'json' && editable && !target.root && <div className="node-formats" role="group" aria-label="リスト形式">
           {([['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目']] as const).map(([format, label]) =>
             <button key={format} disabled={state.busy} title={label} aria-label={label} aria-pressed={activeFormat === format}

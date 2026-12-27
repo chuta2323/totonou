@@ -1,5 +1,5 @@
 /** @file @brief Bind branch clipboard commands to the current document and selection. */
-import {useRef, useState, type ClipboardEvent} from 'react';
+import {useRef, type ClipboardEvent} from 'react';
 import {BRANCH_TYPE, copyBranch, readBranch, readDeviceBranch, writeBranch} from './branch-clipboard.ts';
 import type {Edit} from '../domain/document.ts';
 import type {Snapshot} from '../platform/types.ts';
@@ -12,21 +12,19 @@ export function useBranchClipboard({state, id, enabled, notify, apply}: {
   notify: (message: string) => void;
   apply: (edit: Edit) => Promise<void>;
 }) {
-  const [copied, setCopied] = useState<ReturnType<typeof copyBranch>>();
   const clipboardContext = useRef<{revision: number; id: string; enabled: boolean} | undefined>(undefined);
   clipboardContext.current = {revision: state?.revision ?? -1, id, enabled};
 
-  /** @brief Keep the copied branch locally if the device clipboard is unavailable. */
+  /** @brief Report device clipboard failures without retaining a stale branch. */
   async function copySelection() {
     if (!enabled) return;
     const data = state && copyBranch(state.doc, id);
     if (!data) return;
-    setCopied(data);
     try {
       await writeBranch(data);
       notify('枝をコピーしました。');
     } catch {
-      notify('枝をアプリ内にコピーしました。「直前の枝を貼り付け」を使えます。');
+      notify('クリップボードにコピーできませんでした。');
     }
   }
 
@@ -68,7 +66,6 @@ export function useBranchClipboard({state, id, enabled, notify, apply}: {
     if (!clipboardAllowed(event) || window.getSelection()?.toString()) return;
     const data = state && copyBranch(state.doc, id);
     if (!data) return;
-    setCopied(data);
     event.clipboardData.setData(BRANCH_TYPE, data.json);
     event.clipboardData.setData('text/html', data.html);
     event.clipboardData.setData('text/plain', data.markdown);
@@ -87,5 +84,5 @@ export function useBranchClipboard({state, id, enabled, notify, apply}: {
     pasteValue(json, html, plain);
   }
 
-  return {copied, copySelection, pasteDevice, pasteValue, handleCopy, handlePaste};
+  return {copySelection, pasteDevice, handleCopy, handlePaste};
 }

@@ -1010,6 +1010,9 @@ test.describe('compact touch editors', () => {
     await page.goto('/one/');
     const panel = page.locator('.node-actions');
     const dialog = page.locator('dialog:modal');
+    await expect(panel.getByRole('button')).toHaveCount(6);
+    const labels = await panel.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+    expect(labels).toEqual(['枝をコピー', '貼り付け', '削除', '注釈', '矢印', 'その他の編集操作']);
     await panel.getByRole('button', {name: 'その他の編集操作'}).tap();
     for (const name of ['注釈', '表を追加', 'コードブロックを追加']) {
       await panel.getByRole('button', {name, exact: true}).tap();
