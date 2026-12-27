@@ -1,19 +1,20 @@
 /** @file @brief Keep the active edit form visible above a mobile software keyboard. */
 import {useEffect, useState} from 'react';
 
-/** @brief Follow the visual viewport while editing on a touch device. */
-export function useEditorHeight(editing: boolean) {
-  const [height, setHeight] = useState<number>();
+/** @brief Follow keyboard panning without moving the footer.
+ * @return Visible editor bounds at normal page scale. */
+export function useEditorHeight() {
+  const [bounds, setBounds] = useState<{maxHeight: number; marginTop: number}>();
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!editing || !viewport || !window.matchMedia('(pointer: coarse)').matches) {
-      setHeight(undefined);
-      return;
-    }
+    if (!viewport || !window.matchMedia('(pointer: coarse)').matches) return;
 
     /** @brief Keep the editor inside the visible viewport without disabling zoom. */
     function measure() {
-      setHeight(Math.abs(viewport!.scale - 1) <= .01 ? Math.round(viewport!.height) : undefined);
+      setBounds(Math.abs(viewport!.scale - 1) <= .01 ? {
+        maxHeight: Math.round(viewport!.height),
+        marginTop: Math.max(0, Math.round(viewport!.offsetTop)),
+      } : undefined);
     }
     measure();
     viewport.addEventListener('resize', measure);
@@ -22,6 +23,6 @@ export function useEditorHeight(editing: boolean) {
       viewport.removeEventListener('resize', measure);
       viewport.removeEventListener('scroll', measure);
     };
-  }, [editing]);
-  return height;
+  }, []);
+  return bounds;
 }

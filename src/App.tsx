@@ -61,7 +61,7 @@ export function App({platform}:{platform:Platform}) {
   const finishPrint = useCallback(() => setPrinting(false), []);
   const [markdown, setMarkdown] = useState(false);
   const [sourceDraft, setSourceDraft] = useState<string>();
-  const editorHeight = useEditorHeight(draft !== null || sourceDraft !== undefined);
+  const editorBounds = useEditorHeight();
   const [draftRevision, setDraftRevision] = useState<number>();
   const [draftKind, setDraftKind] = useState<'rename' | 'note' | 'new-node' | MediaKind>('rename');
   const [insertMedia, setInsertMedia] = useState(false);
@@ -734,7 +734,8 @@ export function App({platform}:{platform:Platform}) {
         }}/>
     : undefined;
 
-  return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
+  return <div className="shell" onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
+    <div className="editor-body" style={editorBounds}>
     <Header copyDocument={copyDocument} platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
       shortcutHelp={shortcutHelp} toggleHelp={() => setShortcutHelp(value => !value)} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
     {shortcutHelp && <section id="shortcutPanel" className="actions" aria-label="キーボードショートカット">
@@ -840,6 +841,7 @@ export function App({platform}:{platform:Platform}) {
       <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
       <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
     </aside>}
+    </div>
     <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart?.previous ? '端点をドラッグするか、接続するノードを選択してください。余白で取消。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
       mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}

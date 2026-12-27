@@ -28,7 +28,7 @@
 @media print {
   body { background: white; }
   .shell:has(.print-view) { display: block; height: auto; }
-  .shell:has(.print-view) > :not(.print-view) { display: none; }
+  .shell:has(.print-view) > footer, .editor-body:has(.print-view) > :not(.print-view) { display: none; }
   .print-view { display: block; overflow-wrap: anywhere; }
   .print-view img { max-width: 100%; height: auto; }
 }
@@ -49,7 +49,7 @@
 .task-toggle { position: absolute; width: 26px; height: 26px; padding: 0; background: transparent; border: none; font-size: 18px; }
 .node-branch-control { position: absolute; width: 26px; height: 26px; padding: 0; }
 @media (max-width: 760px) {
-  .shell > .actions { max-height: 40%; overflow-y: auto; }
+  .editor-body > .actions { max-height: 40%; overflow-y: auto; }
 }
 
 .map-inline-box { position: absolute; display: flex; z-index: 2; }
@@ -57,7 +57,7 @@
 .note { font-size: .75rem; line-height: 1.1; border: none; }
 @media (max-width: 760px) {
   header { gap: 4px; padding: 6px 8px; }
-  header button, .shell > .actions button { padding: 5px 7px; }
+  header button, .editor-body > .actions button { padding: 5px 7px; }
 }
 
 
@@ -158,3 +158,16 @@ footer { padding: 2px 14px; border-top: 1px solid var(--line); }
 .connector-handle[aria-pressed="true"] { background-color: var(--signal); }
 .connector-preview { stroke: var(--signal); stroke-width: 2; stroke-dasharray: 5 3; }
 .node[data-connector-target] { outline: 3px solid var(--signal); }
+
+.editor-body { display: contents; }
+@media screen and (pointer: coarse) {
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  .shell { position: fixed; inset: 0; height: auto; overflow: clip; }
+  .editor-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .editor-body > main { min-height: 0; overscroll-behavior: contain; }
+  .shell > footer { flex: none; margin-top: auto; }
+}
+
+@media (pointer: coarse) and (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .editor-header [aria-controls="shortcutPanel"], #shortcutPanel { display: none; }
+}

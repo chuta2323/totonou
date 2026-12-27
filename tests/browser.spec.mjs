@@ -976,6 +976,36 @@ test('selected mobile node supports direct drag', async ({browser}) => {
 
 test.describe('compact touch editors', () => {
   test.use({hasTouch: true, isMobile: true, viewport: {width: 360, height: 680}});
+  /** @brief Simulate keyboard resize and Safari panning while the document stays fixed. */
+  for (const markdown of [false, true]) {
+    test(`keeps mobile bars anchored in ${markdown ? 'Markdown' : 'map'} view`, async ({page}) => {
+      await page.goto('/one/');
+      await expect(page.locator('header [aria-controls="shortcutPanel"]')).toBeHidden();
+      if (markdown) {
+        await page.getByRole('button', {name: 'Markdownへ'}).tap();
+        await page.locator('.source').fill('line\n'.repeat(120));
+      } else {
+        await page.getByRole('button', {name: 'この項目の子を入力'}).tap();
+        await page.locator('.map-inline-edit').fill('line\n'.repeat(30));
+      }
+      const footer = page.locator('footer');
+      const before = await footer.boundingBox();
+      await page.evaluate(() => {
+        Object.defineProperties(visualViewport, {height: {value: 350}, offsetTop: {value: 40}});
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      await expect.poll(async () => (await page.locator('header').boundingBox()).y).toBe(40);
+      const main = page.locator('main');
+      const box = await main.boundingBox();
+      expect(box.y + box.height).toBe(390);
+      expect(await main.evaluate(element => {
+        element.scrollTop = 80;
+        return element.scrollTop;
+      })).toBeGreaterThan(0);
+      expect(await footer.boundingBox()).toEqual(before);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    });
+  }
   test('opens native image selection, cancels replacements and folds on the node', async ({page}) => {
     await page.goto('/one/');
     const panel = page.locator('.node-actions');
