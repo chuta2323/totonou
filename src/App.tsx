@@ -3,19 +3,19 @@ import {EditorIcon} from './components/EditorIcon.tsx';
 import {NodeActions} from './components/NodeActions.tsx';
 import {lazy, Suspense, useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
 import {flushSync} from 'react-dom';
-import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
+import {ROOT_ID, Tree, writeDocument, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {prepareImage} from './platform/browser/embedded-image.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {useEditorHeight} from './components/useEditorHeight.ts';
 import {useInlineEditor} from './components/useInlineEditor.ts';
-import {Header} from './components/Header.tsx';
+import {Header, type OutputFormat} from './components/Header.tsx';
 import {Footer} from './components/Footer.tsx';
 import {Mindmap} from './components/Mindmap.tsx';
 import {useBranchClipboard} from './application/useBranchClipboard.ts';
 import {useMapRecovery} from './application/useMapRecovery.ts';
 import {nodeAtPath} from './domain/map-view.ts';
 import {insertText, renameText, previewEntry, PENDING_ENTRY_ID} from './application/node-entry.ts';
-import {applyEdit, applyMarkdown, UnmatchedArrows} from './application/commands.ts';
+import {applyEdit, applyMarkdown, parseMarkdownDraft, UnmatchedArrows} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
 const MarkdownEditor = lazy(async () => ({default: (await import('./components/Markdown/Editor.tsx')).MarkdownEditor}));
@@ -35,6 +35,9 @@ export function App({platform}:{platform:Platform}) {
   const [arrowLoss, setArrowLoss] = useState(0);
   const [selected,setSelected]=useState(ROOT_ID);
   const [draft,setDraft]=useState<string|null>(null);
+  const [copyNotice, setCopyNotice] = useState('');
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const [error,setError]=useState('');
   const [moreActions, setMoreActions] = useState(false);
   const [preferences, setPreferences] = useState(() =>
@@ -161,7 +164,7 @@ export function App({platform}:{platform:Platform}) {
   const selectedNode = target.root ? undefined : Tree.find(doc.roots, id)?.item;
   const table = Tree.tableInfo(selectedNode?.text ?? '');
   const image = Tree.imageInfo(selectedNode?.text ?? '');
-  const block = selectedNode ? Tree.nodeBlock(selectedNode) : null;
+  const block = selectedNode && Tree.nodeBlock(selectedNode)?.kind === 'codeBlock';
   const activeFormat = selectedNode && Tree.nodeFormat(selectedNode, Boolean(target.heading));
   const editable = target.root || Boolean(selectedNode && Tree.isTextNode(selectedNode));
   /** @brief Apply and forward an edit through the selected host.
@@ -197,7 +200,7 @@ export function App({platform}:{platform:Platform}) {
     if (!state || state.busy || draft !== null) return;
     const node = Tree.find(state.doc.roots, nodeId)?.item;
     if (node && state.format === 'json' && !Tree.isTextNode(node)) {
-      const kind = Tree.tableInfo(node.text) ? 'table' : Tree.imageInfo(node.text) ? 'image' : Tree.nodeBlock(node) ? 'block' : undefined;
+      const kind = Tree.tableInfo(node.text) ? 'table' : Tree.imageInfo(node.text) ? 'image' : Tree.nodeBlock(node)?.kind === 'codeBlock' ? 'block' : undefined;
       if (kind) {
         beginMedia(kind, nodeId);
       }
@@ -425,12 +428,16 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Switch the view while retaining the selected document. */
   function toggleView() {
+    if (markdown && sourceDraft !== undefined) {
+      void saveSource(false, false, true);
+      return;
+    }
     setMarkdown(!markdown);
     setError('');
   }
 
   /** @brief Validate a raw source edit against the version it started from. */
-  async function saveSource(allowArrowRemoval = false, save = false) {
+  async function saveSource(allowArrowRemoval = false, save = false, returnToMap = false) {
     if (!state || state.busy || sourceDraft === undefined) return;
     try {
       if (draftRevision !== state.revision) throw Error('文書が更新されました。原文と入力内容を確認してください。');
@@ -438,6 +445,9 @@ export function App({platform}:{platform:Platform}) {
       if (save) platform.save();
       setArrowLoss(0);
       setSourceDraft(undefined);
+      if (returnToMap) {
+        setMarkdown(false);
+      }
       setError('');
     } catch (failure) {
       if (failure instanceof UnmatchedArrows) {
@@ -639,7 +649,50 @@ export function App({platform}:{platform:Platform}) {
       setDraftRevision(state.revision);
     }
     setArrowLoss(0);
+    setError('');
     setSourceDraft(value);
+  }
+
+  /** @brief Copy the full document with pending text edits without changing history.
+   * @param [in] format Selected clipboard representation.
+   */
+  async function copyDocument(format: OutputFormat) {
+    if (!state) return;
+    try {
+      let current = doc;
+      if (editingInline && draft !== null) {
+        const text = draft.trim();
+        if (draftKind === 'rename') {
+          current = renameText(doc, id, text).document;
+        } else if (text) {
+          current = insertText(doc, id, placement, text).document;
+        }
+      }
+      if (sourceDraft !== undefined && format !== 'md') {
+        current = parseMarkdownDraft(state, sourceDraft);
+      }
+      if (format === 'png') {
+        if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+          throw Error('この環境ではPNGのコピーに対応していません。');
+        }
+        const svg = Tree.toSvg(current);
+        const png = import('./platform/browser/image-export.ts').then(module => module.default.create(svg));
+        await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+      } else {
+        const text = {
+          json: () => writeDocument(current, 'json'),
+          md: () => sourceDraft ?? current.originalMarkdown ?? Tree.toMarkdown(current),
+          opml: () => Tree.toOpml(current),
+          svg: () => Tree.toSvg(current),
+        }[format]();
+        await navigator.clipboard.writeText(text);
+      }
+      setCopyNotice((format === 'md' ? 'Markdown' : format.toUpperCase()) + 'をコピーしました。');
+    } catch (failure) {
+      setCopyNotice(failure instanceof Error && failure.name === 'Error' ? failure.message : 'クリップボードにコピーできませんでした。');
+    }
+    window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopyNotice(''), 2500);
   }
 
   const inlineEdit = editingInline
@@ -655,7 +708,7 @@ export function App({platform}:{platform:Platform}) {
     : undefined;
 
   return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
-    <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
+    <Header copyDocument={copyDocument} platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
       shortcutHelp={shortcutHelp} toggleHelp={() => setShortcutHelp(value => !value)} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
     {shortcutHelp && <section id="shortcutPanel" className="actions" aria-label="キーボードショートカット">
       <div className="shortcut-heading">
@@ -699,7 +752,7 @@ export function App({platform}:{platform:Platform}) {
     {markdown ? <Suspense fallback={<main aria-busy="true"/>}><MarkdownEditor
       source={sourceDraft ?? doc.originalMarkdown ?? Tree.toMarkdown(doc)}
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
-      change={changeSource} commit={() => saveSource()} cancel={() => {setSourceDraft(undefined); setArrowLoss(0);}}
+      change={changeSource} commit={() => saveSource()} error={error} cancel={() => {setSourceDraft(undefined); setArrowLoss(0); setError('');}}
       arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/></Suspense>
       : <Mindmap addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
         foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
@@ -724,23 +777,6 @@ export function App({platform}:{platform:Platform}) {
         </div>
       </form>
     </dialog>}
-    {!markdown && draft !== null && draftKind === 'rename' && <section className="actions" aria-label="編集中の操作">
-      <form className="draft-form" onPointerDown={event => {
-        if (editingInline && event.target instanceof Element && event.target.closest('button')) {
-          event.preventDefault();
-        }
-      }} onSubmit={event => {
-        event.preventDefault();
-        commitDraft();
-      }}>
-        {id !== ROOT_ID && selectedNode?.format !== 'heading' &&
-          <button type="button" disabled={state.busy} onClick={insertLineBreak}>改行</button>}
-        {id !== ROOT_ID && state.format === 'json' &&
-          <button type="button" disabled={state.busy} onClick={() => confirmText('before')}>上に追加</button>}
-        <button type="submit" disabled={state.busy}>確定</button>
-        <button type="button" disabled={state.busy} onClick={() => {composing.current = false; setDraft(null);}}>取消</button>
-      </form>
-    </section>}
     {!markdown && draft === null && <NodeActions id={id} wide={wide}>
         {state.format === 'json' && <>
           <button disabled={!canClipboard || target.root} className="touch-action" aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
@@ -752,7 +788,7 @@ export function App({platform}:{platform:Platform}) {
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
           <button disabled={state.busy || (!editable && !table)} aria-label={table ? '表を編集' : '表を追加'} title={table ? '表を編集' : '表を追加'} onClick={() => beginMedia('table')}><EditorIcon name="table"/></button>
-          <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'ブロックを編集' : 'コードブロックを追加'} title={block ? 'ブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
+          <button disabled={state.busy || (!editable && !block)} aria-label={block ? 'コードブロックを編集' : 'コードブロックを追加'} title={block ? 'コードブロックを編集' : 'コードブロックを追加'} onClick={() => beginMedia('block')}><EditorIcon name="code"/></button>
           <button disabled={state.busy || (!editable && !image)} aria-label={image ? '画像を編集' : '画像を追加'} title={image ? '画像を編集' : '画像を追加'} onClick={() => beginMedia('image')}><EditorIcon name="image"/></button>
         </>}
         {state.format === 'json' && copied && <button className="touch-action" disabled={!canClipboard} onClick={() => pasteValue(copied.json)}>直前の枝を貼り付け</button>}
@@ -772,7 +808,7 @@ export function App({platform}:{platform:Platform}) {
       <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
       <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
     </aside>}
-    <Footer message={error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
+    <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
       mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
           onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>

@@ -3,18 +3,23 @@ import {useRef, type ChangeEvent} from 'react';
 import {EditorIcon} from './EditorIcon.tsx';
 import type {Platform, Snapshot} from '../platform/types.ts';
 
+const FORMATS = ['json', 'md', 'opml', 'svg', 'png'] as const;
+/** @brief Document output formats. */
+export type OutputFormat = typeof FORMATS[number];
+
 /** @brief Render host commands without accessing any storage APIs. */
-export function Header({platform, state, editing, markdown, toggleView, print, shortcutHelp, toggleHelp}: {
+export function Header({platform, state, editing, markdown, toggleView, copyDocument, print, shortcutHelp, toggleHelp}: {
   platform: Platform;
   state: Snapshot;
   editing: boolean;
   markdown: boolean;
   toggleView: () => void;
+  copyDocument: (format: OutputFormat) => void;
   print?: () => void;
   shortcutHelp: boolean;
   toggleHelp: () => void;
 }) {
-  const menu = useRef<HTMLDivElement>(null);
+
   const file = useRef<HTMLInputElement>(null);
   const disabled = state.busy || editing;
 
@@ -48,17 +53,26 @@ export function Header({platform, state, editing, markdown, toggleView, print, s
     </>}
     <button disabled={disabled} className="primary" popoverTarget={platform.exportFile ? 'save-options' : undefined}
       onClick={platform.exportFile ? undefined : () => platform.save()} title="保存" aria-label="保存"><EditorIcon name="save"/>{platform.exportFile && ' ▾'}</button>
-    {platform.exportFile && <div id="save-options" ref={menu} popover="auto" role="group" aria-label="保存形式">
-      <button onClick={() => {menu.current?.hidePopover(); platform.save();}}>JSON</button>
-      {(['md', 'opml', 'svg', 'png'] as const).map(format =>
-        <button key={format} onClick={() => {menu.current?.hidePopover(); void platform.exportFile?.(format);}}>
-          {format === 'md' ? 'Markdown' : format.toUpperCase()}
-        </button>)}
-    </div>}
-    {print && <button disabled={disabled} onClick={print} title="印刷・PDF保存" aria-label="印刷"><EditorIcon name="print"/></button>}
+    <button type="button" className="copy-document" disabled={state.busy} onMouseDown={event => event.preventDefault()}
+      popoverTarget="copy-options" title="クリップボードにコピー" aria-label="クリップボードにコピー"><EditorIcon name="copy"/> ▾</button>
+    {(['save', 'copy'] as const).map(action => (action === 'copy' || platform.exportFile) &&
+      <div key={action} id={action + '-options'} className="output-options" popover="auto" role="group"
+        aria-label={action === 'copy' ? 'コピー形式' : '保存形式'}>
+        {FORMATS.map(format => <button key={format} type="button" onMouseDown={event => event.preventDefault()} onClick={event => {
+          event.currentTarget.parentElement?.hidePopover();
+          if (action === 'copy') {
+            copyDocument(format);
+          } else if (format === 'json') {
+            platform.save();
+          } else {
+            void platform.exportFile?.(format);
+          }
+        }}>{format === 'md' ? 'Markdown' : format.toUpperCase()}</button>)}
+      </div>)}
+    {print && <button disabled={disabled} onClick={print} title="印刷" aria-label="印刷"><EditorIcon name="print"/></button>}
     </div>
     <div className="view-tools">
-      <button disabled={disabled} title={markdown ? 'Mindmap（発散）' : 'Markdown（整理・保存）'}
+      <button className="view-switch" disabled={state.busy || (!markdown && editing)} onMouseDown={event => event.preventDefault()} title={markdown ? 'Mindmap（発散）' : 'Markdown（整理・保存）'}
         aria-label={markdown ? 'Mindmapへ' : 'Markdownへ'} onClick={toggleView}><EditorIcon name={markdown ? 'map' : 'markdown'}/></button>
       <div className="spacer"/>
       <button type="button" aria-label="キーボードショートカット" title="キーボードショートカット" aria-expanded={shortcutHelp} aria-controls="shortcutPanel" onClick={toggleHelp}><EditorIcon name="keyboard"/></button>

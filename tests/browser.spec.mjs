@@ -5,7 +5,7 @@ test('edit, history, persistence, isolation and offline restart',async({page,con
   await page.getByRole('button',{name:'無題',exact:true}).click();
   await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
-  await page.getByRole('button',{name:'確定'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Undo'}).click();
   await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
@@ -61,7 +61,7 @@ test('no-recovery isolates the document, history and draft from storage', async 
   const item = page.getByRole('button', {name: '無題', exact: true});
   await item.dblclick();
   await page.getByRole('textbox', {name: '項目名'}).fill('隔離モード');
-  await page.getByRole('button', {name: '確定'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button', {name: '隔離モード', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Undo'}).click();
   await expect(item).toBeVisible();
@@ -137,7 +137,7 @@ test('shared VS Code webview sends edits and renders authoritative responses',as
   await page.getByRole('button',{name:'項目',exact:true}).click();
   await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更');
-  await page.getByRole('button',{name:'確定'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button',{name:'変更',exact:true})).toBeVisible();
   const sent=await page.evaluate(()=>window.sent);
   expect(sent.filter(message=>message.type==='edit')).toHaveLength(1);
@@ -160,7 +160,7 @@ test('JSON import/export, invalid input, theme changes and reference timing',asy
   await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
   const editStart=Date.now();
-  await page.getByRole('button',{name:'確定'}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   console.log('Edit click to visible node (ms):',Date.now()-editStart);
   const download=page.waitForEvent('download');
@@ -242,7 +242,7 @@ test('keeps the draft on rejected VS Code updates', async ({page}) => {
   await page.goto('/one/');
   await page.locator('.node.selected').dblclick();
   await page.getByRole('textbox', {name: '項目名'}).fill('入力中の見出し');
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('status')).toContainText('競合');
   await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('入力中の見出し');
 });
@@ -253,7 +253,7 @@ test('table and text drafts survive reload without entering undo history before 
   await page.getByRole('textbox', {name: '項目名'}).fill('保存前タイトル');
   await page.reload();
   await expect(page.getByRole('textbox', {name: '項目名'})).toHaveValue('保存前タイトル');
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button', {name: '保存前タイトル', exact: true})).toBeVisible();
   await page.getByRole('button', {name: '表を追加', exact: true}).click();
   await expect(page.locator('dialog:modal')).toBeVisible();
@@ -315,7 +315,7 @@ test('migrates unfinished legacy Markdown without changing its recovery record',
   await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(old));
   await page.goto('/one/');
   await expect(page.getByRole('textbox', {name: 'Markdown原文'})).toHaveValue(old.markdown);
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Markdown原文'}).press('Control+Enter');
   await expect(page.getByRole('main', {name: 'Markdown', exact: true})).toContainText('入力中');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou:recovery:/one/')))).toEqual(old);
   await page.reload();
@@ -358,10 +358,12 @@ test('Markdown list commands and inline styles update the source without changin
   await source.press('End');
   await source.press('Enter');
   await expect(source).toHaveValue('# 文書\n- 一つ\n- ');
-  await source.evaluate(element => element.setSelectionRange(7, 9));
-  await page.getByRole('button', {name: '太字', exact: true}).click();
-  await expect(source).toHaveValue('# 文書\n- **一つ**\n- ');
+  await expect(page.getByRole('button', {name: /^(確定|取消)$/})).toHaveCount(0);
+  await expect(page.getByRole('toolbar', {name: 'Markdownの書式'})).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toBeNull();
+  await source.fill('# 文書\n- **一つ**');
+  await page.getByRole('button', {name: 'Mindmapへ'}).click();
+  await expect(page.locator('.map-viewport')).toContainText('一つ');
 });
 
 test('structured clipboard copies a branch in one undo step without dropping its metadata', async ({page}) => {
@@ -399,9 +401,12 @@ test('restores a legacy code block draft and opens a dedicated editor on double 
   await page.getByRole('button', {name: '確定', exact: true}).click();
   const codeNode = page.getByRole('button', {name: /const x = 1/});
   await codeNode.dblclick();
+  await expect(page.locator('dialog select, dialog input')).toHaveCount(0);
   await page.getByRole('textbox', {name: '内容', exact: true}).fill('const x = 2;');
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect(page.getByRole('button', {name: /const x = 2/})).toBeVisible();
+  await page.getByRole('button', {name: 'Markdownへ'}).click();
+  await expect(page.getByLabel('Markdown原文')).toHaveValue(/`{3}js/);
 });
 
 test('migrates legacy zoom, scroll and collapsed branches without altering the old record', async ({page}) => {
@@ -566,14 +571,14 @@ test('Markdown retains matched arrows and waits for explicit consent before remo
   await page.getByRole('button', {name: 'Markdownへ'}).click();
   const editor = page.getByRole('textbox', {name: 'Markdown原文'});
   await editor.fill('# リンク\n- 甲\n- 乙\n');
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Markdown原文'}).press('Control+Enter');
   const choice = page.getByRole('alertdialog', {name: '矢印の解除を確認'});
   await expect(choice).toContainText('1件');
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
   expect((await read()).crossLinks).toEqual(data.crossLinks);
   await choice.getByRole('button', {name: '編集に戻る'}).click();
   await expect(editor).toHaveValue('# リンク\n- 甲\n- 乙\n');
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await page.getByRole('textbox', {name: 'Markdown原文'}).press('Control+Enter');
   await choice.getByRole('button', {name: '該当する矢印を解除して反映'}).click();
   await expect(choice).toHaveCount(0);
   expect((await read()).crossLinks).toEqual([{from: [], to: [0]}]);
@@ -723,7 +728,7 @@ test('Markdown compacts embedded images without changing saved bytes', async ({p
   await source.press('N');
   const expected = 'data:image/png;base64,' + image;
   await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document:draft'))).toContain(expected);
-  await page.getByRole('button', {name: '確定', exact: true}).click();
+  await source.blur();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('totonou-phase1:/one/:document'))).toContain(expected);
 });
 
@@ -768,7 +773,7 @@ test('protects a draft owned by another tab and offers export for a mismatched r
   await draft(page).fill('最初の下書き');
   await node(other).dblclick();
   await draft(other).fill('別タブの入力');
-  await other.getByRole('button', {name: '確定', exact: true}).click();
+  await other.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(other.getByRole('status')).toContainText('別のタブに入力途中');
   const original = await page.evaluate(key => localStorage.getItem(key + ':draft'), key);
   expect(original).toContain('最初の下書き');
@@ -847,7 +852,7 @@ test('storage quota failure preserves the original and exports current edits', a
   const node = page.getByRole('button', {name:'新しい項目', exact:true});
   await node.dblclick();
   await page.getByRole('textbox', {name:'項目名'}).fill('保存済み');
-  await page.getByRole('button', {name:'確定', exact:true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('status')).toContainText('自動保存済み');
   const original = await page.evaluate(key => localStorage.getItem(key), key);
   expect(original).toContain('保存済み');
@@ -860,7 +865,7 @@ test('storage quota failure preserves the original and exports current edits', a
   }, key);
   await page.getByRole('button', {name:'保存済み', exact:true}).dblclick();
   await page.getByRole('textbox', {name:'項目名'}).fill('救出する編集');
-  await page.getByRole('button', {name:'確定', exact:true}).click();
+  await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button', {name:'救出する編集', exact:true})).toBeVisible();
   await expect(page.getByRole('status')).toContainText('自動保存不可');
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(original);
@@ -1002,4 +1007,38 @@ test.describe('compact touch editors', () => {
     await page.getByLabel('この枝を展開').tap();
     await expect(image).toBeVisible();
   });
+});
+
+test('header copies the entire document including uncommitted text in either view', async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {window.copied = text;},
+      write: async ([item]) => {window.copied = (await item.getType('image/png')).type;}}});
+  });
+  await page.setViewportSize({width: 320, height: 680});
+  await page.goto('/one/');
+  const header = page.locator('.brand-row');
+  const copy = header.getByRole('button', {name: 'クリップボードにコピー'});
+  await expect(header.getByRole('button', {name: '印刷'})).toHaveAttribute('title', '印刷');
+  await expect(copy).toBeVisible();
+  await page.locator('.node.root').dblclick();
+  await page.getByLabel('項目名').fill('テスト');
+  await copy.click();
+  await page.locator('#copy-options').getByText('Markdown', {exact: true}).click();
+  expect(await page.evaluate(() => window.copied)).toContain('# テスト');
+  await page.keyboard.press('F2');
+  await page.getByLabel('Markdownへ').click();
+  const source = page.getByLabel('Markdown原文');
+  const raw = '# テスト\n- 項目1\n- 項目2';
+  await source.fill(raw);
+  await copy.click();
+  await page.locator('#copy-options').getByText('Markdown', {exact: true}).click();
+  expect(await page.evaluate(() => window.copied)).toBe(raw);
+  await expect(page.getByRole('status')).toContainText('Markdownをコピーしました');
+  await expect(page.getByText('Markdownをコピー', {exact: true})).toHaveCount(0);
+  for (const [name, marker] of [['JSON', 'schemaVersion'], ['SVG', '<svg'], ['OPML', '<opml'], ['PNG', 'image/png']]) {
+    await copy.click();
+    await page.locator('#copy-options').getByText(name, {exact: true}).click();
+    await expect.poll(() => page.evaluate(() => window.copied)).toContain(marker);
+  }
+  await expect(source).toHaveValue(raw);
 });

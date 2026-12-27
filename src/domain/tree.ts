@@ -1048,7 +1048,7 @@ const Tree = (() => {
     function noteRef(note?: string) {
       if (!note) return '';
       let id;
-      do { id = 'totonou-note-'+(++ordinal); } while (reserved.has(id));
+      do { id = String(++ordinal); } while (reserved.has(id));
       const lines = note.split('\n');
       definitions.push('[^'+id+']: '+lines[0]+lines.slice(1).map(line => '\n    '+line).join(''));
       return ' [^'+id+']';

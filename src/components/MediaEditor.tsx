@@ -127,16 +127,8 @@ export function BlockFields({value, change, disabled}: {
 }) {
   const block = JSON.parse(value) as Block;
   return <fieldset disabled={disabled} className="block-fields">
-    <legend>ブロックを編集</legend>
-    <label>種類 <select value={block.kind} onChange={event =>
-      change(JSON.stringify({...block, kind: event.target.value}))}>
-      <option value="codeBlock">コードブロック</option>
-      <option value="quote">引用</option>
-      <option value="rule">水平線</option>
-    </select></label>
-    {block.kind === 'codeBlock' && <label>言語 <input value={block.language ?? ''} maxLength={32} placeholder="typescript"
-      onChange={event => change(JSON.stringify({...block, language: event.target.value}))}/></label>}
-    {block.kind !== 'rule' && <label>内容 <textarea value={block.body} rows={6} autoFocus
-      onChange={event => change(JSON.stringify({...block, body: event.target.value}))}/></label>}
+    <legend>コードブロック</legend>
+    <label>内容 <textarea value={block.body} rows={8} autoFocus
+      onChange={event => change(JSON.stringify({...block, body: event.target.value}))}/></label>
   </fieldset>;
 }

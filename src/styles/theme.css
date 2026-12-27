@@ -82,10 +82,10 @@ footer .map-tools svg { width: 18px; height: 18px; }
 footer .map-controls { gap: 4px; }
 footer .map-controls select { height: 24px; }
 footer { padding: 2px 14px; border-top: 1px solid var(--line); }
-#save-options { margin: 0; inset: 48px 12px auto auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 4px 14px #33281820; }
-#save-options:popover-open { display: grid; }
-#save-options button { border: none; justify-content: start; padding-inline: 14px; }
-#save-options button:hover { background: var(--soft); }
+.output-options { margin: 0; inset: 48px 12px auto auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 4px 14px #33281820; }
+.output-options:popover-open { display: grid; }
+.output-options button { border: none; justify-content: start; padding-inline: 14px; }
+.output-options button:hover { background: var(--soft); }
 .editor-header button, .node-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 34px; padding: 3px 5px; }
 .editor-header button.primary { font-weight: 650; }
 .node-actions { position: absolute; z-index: 5; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 14px #33281820; width: max-content; max-width: calc(100% - 16px); padding: 4px; gap: 3px; background: var(--surface); }

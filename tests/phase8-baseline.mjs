@@ -36,7 +36,7 @@ export async function measureBaseline(browser, base) {
       const input = page.getByRole('textbox',{name:'項目名'});
       await input.fill('Changed');
       await page.evaluate(()=>{window.editAt=performance.now();});
-      await page.getByRole('button',{name:'確定',exact:true}).click();
+      await input.press('F2');
       const changed = page.getByRole('button',{name:'Changed',exact:true});
       await changed.waitFor();
       const visible = await page.evaluate(()=>performance.now()-window.editAt);
@@ -102,7 +102,7 @@ export async function measureBaseline(browser, base) {
       const field = page.getByRole('textbox',{name:'項目名'});
       await field.waitFor();
       await capture('edit');
-      await page.getByRole('button',{name:'取消',exact:true}).click();
+      await field.press('Escape');
       await page.getByRole('button',{name:'Markdownへ',exact:true}).click();
       await page.getByRole('textbox',{name:'Markdown原文'}).waitFor();
       await page.locator('[data-markdown-preview]').filter({hasText:'調査'}).waitFor({state:'attached'});

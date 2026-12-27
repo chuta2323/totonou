@@ -19,6 +19,16 @@ export class UnmatchedArrows extends Error {
 
 /** @brief Apply an intentional raw Markdown edit to a Markdown file. */
 export function applyMarkdown(platform: Platform, snapshot: Snapshot, source: string, allowArrowRemoval = false) {
+  return platform.commit(parseMarkdownDraft(snapshot, source, allowArrowRemoval), snapshot.revision);
+}
+
+/** @brief Convert an edited source without touching the document or undo history.
+ * @param [in] snapshot Original document.
+ * @param [in] source Current Markdown.
+ * @param [in] allowArrowRemoval Whether unresolved arrows may be discarded.
+ * @return Converted document.
+ */
+export function parseMarkdownDraft(snapshot: Snapshot, source: string, allowArrowRemoval = false) {
   const original = snapshot.doc;
   const parsed = readDocument(source, 'markdown', original.title + '.md');
   if (snapshot.format === 'json') {
@@ -30,5 +40,5 @@ export function applyMarkdown(platform: Platform, snapshot: Snapshot, source: st
     parsed.crossLinks = mapped.links;
     delete parsed.originalMarkdown;
   }
-  return platform.commit(parsed, snapshot.revision);
+  return parsed;
 }

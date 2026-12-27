@@ -140,3 +140,10 @@ test('preview entry is temporary and matches child and sibling placement', async
   assert.equal(root.roots[0].id, PENDING_ENTRY_ID);
   assert.equal(writeDocument(original, 'json'), before);
 });
+
+test('short footnote IDs avoid collisions and preserve legacy notes', () => {
+  const doc = readDocument('# 題名 [^totonou-note-1]\n- 参照 [^1]\n\n[^totonou-note-1]: メモ\n', 'markdown');
+  const source = Tree.toMarkdown(doc);
+  assert.ok(source.includes('[^2]: メモ'));
+  assert.equal(readDocument(source, 'markdown').note, 'メモ');
+});
