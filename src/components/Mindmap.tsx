@@ -7,7 +7,10 @@ import {useMapZoom} from './useMapZoom.ts';
 import {ROOT_ID, Tree} from '../domain/document.ts';
 
 /** @brief Render the computed layout and forward selection gestures. */
-export function Mindmap({layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions, editNote, inlineEdit, inlineId}: {
+export function Mindmap({connector, activeEnd, pickArrow, layout, selected, select, edit, move, disabled, zoom, changeZoom, initialScroll, onScroll, focus, toggleTask, fitRef, addChild, foldBranch, folded, finishOnBackground, openActions, editNote, inlineEdit, inlineId}: {
+  connector?: {from: string; to: string};
+  activeEnd?: 'from' | 'to';
+  pickArrow?: (from: string, to: string, end: 'from' | 'to') => void;
   layout: ReturnType<typeof Tree.layout>;
   selected: string;
   select: (id: string) => void;
@@ -31,7 +34,14 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
   fitRef: React.RefObject<(() => void) | undefined>;
 }) {
   const viewport = useMapZoom(zoom, changeZoom);
-  useViewportPan(viewport, true);
+  useViewportPan(viewport, !connector);
+  const connection = connector && layout.crossLinks.find(edge =>
+    (edge.from.id ?? ROOT_ID) === connector.from && (edge.to.id ?? ROOT_ID) === connector.to);
+  const ends = connection && Tree.crossEnds(connection);
+  const [pointer, setPointer] = useState<{x: number; y: number; node?: string}>();
+  const origin = useRef<{x: number; y: number} | undefined>(undefined);
+  useEffect(() => { setPointer(undefined); }, [connection]);
+
   const touch = useMapTouch(viewport, disabled, move, edit, openActions);
   const dragged = useRef<string | null>(null);
   const scroll = useRef<ReturnType<typeof createEdgeScroll> | undefined>(undefined);
@@ -157,13 +167,32 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
     <svg width={layout.width} height={layout.height} aria-label="接続線" className="edges">
       {layout.edges.map((edge, index) => <path key={index} d={Tree.edgePath(edge)}
       className={focus && !focus.has(edge.to.id ?? ROOT_ID) ? 'dimmed' : undefined}/>)}
-      {layout.crossLinks.map((edge, index) => <path key={index} d={Tree.crossPath(edge)} className={'arrow' + (focus && (!focus.has(edge.from.id ?? ROOT_ID) || !focus.has(edge.to.id ?? ROOT_ID)) ? ' dimmed' : '')}/>)}
+      {layout.crossLinks.map((edge, index) => {
+        const from = edge.from.id ?? ROOT_ID;
+        const to = edge.to.id ?? ROOT_ID;
+        const path = Tree.crossPath(edge);
+        return <g key={index} className={focus && (!focus.has(from) || !focus.has(to)) ? 'dimmed' : undefined}>
+          <path d={path} className={edge === connection ? 'arrow selected-arrow' : 'arrow'}/>
+          {pickArrow && <path d={path} className="arrow-hit" role="button" tabIndex={0}
+            aria-label={`矢印を選択: ${edge.from.text} → ${edge.to.text}`}
+            onClick={event => {event.stopPropagation(); pickArrow(from, to, 'to');}}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                pickArrow(from, to, 'to');
+              }
+            }}/>}
+        </g>;
+      })}
+      {ends && pointer && <line className="connector-preview" x1={activeEnd === 'from' ? ends.x2 : ends.x1}
+        y1={activeEnd === 'from' ? ends.y2 : ends.y1} x2={pointer.x} y2={pointer.y}/>}
     </svg>
     {layout.nodes.map(node => {
       const id = node.id ?? ROOT_ID;
       const showFold = node.childCount > 0 && Boolean(foldBranch);
       return <div key={id} className={focus && !focus.has(id) ? 'dimmed' : undefined}>
-        <button data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
+        <button data-connector-target={pointer?.node === id || undefined} data-map-node={id} data-root={node.root} data-drop={touch.destination?.id === id ? touch.destination.position : dropHint?.id === id ? dropHint.position : undefined}
           className={'node' + (node.root ? ' root' : '') + (selected === id ? ' selected' : '') + (touch.active === id ? ' dragging' : '')}
           style={{left: node.x, top: node.y, width: node.w, height: node.h, visibility: inlineId === id ? 'hidden' : undefined}}
           onClick={event => {
@@ -218,6 +247,40 @@ export function Mindmap({layout, selected, select, edit, move, disabled, zoom, c
         {node.noteBox && <button type="button" className="note" disabled={disabled || zoom < 0.7} aria-label={'注釈を表示・編集: ' + node.note} onClick={() => editNote(id)} style={{left: node.noteBox.x, top: node.noteBox.y, width: node.noteBox.w, height: node.noteBox.h}}>{node.note}</button>}
       </div>;
     })}
+    {connector && ends && pickArrow && (['from', 'to'] as const).map(end =>
+      <button key={end} className="connector-handle" aria-label={end === 'from' ? '始点を変更' : '終点を変更'}
+        aria-pressed={activeEnd === end}
+        style={{left: end === 'from' ? ends.x1 : ends.x2, top: end === 'from' ? ends.y1 : ends.y2,
+          transform: `translate(-50%, -50%) scale(${1 / zoom})`}}
+        onClick={event => {
+          if (event.detail === 0) {
+            pickArrow(connector.from, connector.to, end);
+          }
+        }}
+        onPointerDown={event => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          origin.current = {x: event.clientX, y: event.clientY};
+          pickArrow(connector.from, connector.to, end);
+        }}
+        onPointerMove={event => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId) || !origin.current) return;
+          if (Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y) < 5) return;
+          const box = event.currentTarget.parentElement!.getBoundingClientRect();
+          const node = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-map-node]');
+          setPointer({x: (event.clientX - box.left) / zoom, y: (event.clientY - box.top) / zoom, node: node?.dataset.mapNode});
+        }}
+        onPointerCancel={() => {origin.current = undefined; setPointer(undefined);}}
+        onPointerUp={event => {
+          const start = origin.current;
+          origin.current = undefined;
+          setPointer(undefined);
+          if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
+          const node = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-map-node]');
+          if (node?.dataset.mapNode) {
+            select(node.dataset.mapNode);
+          }
+        }}/>)}
     {editorNode && inlineEdit && <div className="map-inline-box" style={{left: editorNode.x, top: editorNode.y, width: editorNode.w, height: editorNode.h}}>{inlineEdit}</div>}
     </div></div>
   </main>;

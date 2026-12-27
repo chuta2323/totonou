@@ -1042,3 +1042,55 @@ test('header copies the entire document including uncommitted text in either vie
   }
   await expect(source).toHaveValue(raw);
 });
+
+test('task labels hide Markdown and retain completion after editing', async ({page}) => {
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({name:'tasks.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1, title:'予定', titleHeading:true, roots:['[x] 完了', '[ ] 予定分'].map(text => ({text, children:[], format:'list'})),
+  }))});
+  for (const body of ['完了','予定分']) {
+    await page.locator('.node').filter({hasText:body}).dblclick();
+    const input = page.getByLabel('項目名');
+    await expect(input).toHaveValue(body);
+    await input.fill(body + '追記');
+    await input.press('F2');
+  }
+  await page.getByLabel('Markdownへ').click();
+  await expect(page.getByLabel('Markdown原文')).toHaveValue(/\[x\] 完了追記[\s\S]*\[ \] 予定分追記/);
+});
+
+test('arrow endpoint click and drag reconnect one link with undo', async ({page}) => {
+  await page.goto('/one/');
+  await page.locator('input[type=file]').setInputFiles({name:'arrow.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1, title:'計画', titleHeading:true, roots:['甲','乙','丙'].map(text => ({text, children:[], format:'list'})), crossLinks:[{from:[0],to:[1]}],
+  }))});
+  const links = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')).crossLinks);
+  const arrow = page.locator('.arrow-hit');
+  await arrow.click();
+  await page.getByRole('button', {name:'丙',exact:true}).click();
+  expect(await links()).toEqual([{from:[0],to:[2]}]);
+  await page.getByLabel('Undo').click();
+  expect(await links()).toEqual([{from:[0],to:[1]}]);
+  await arrow.click();
+  await page.getByLabel('始点を変更').dragTo(page.getByRole('button', {name:'丙',exact:true}));
+  expect(await links()).toEqual([{from:[2],to:[1]}]);
+});
+
+test('touch reconnect supports tapping the start handle and cancelling on blank space', async ({browser}) => {
+  const page = await browser.newPage({hasTouch:true, isMobile:true, viewport:{width:390,height:844}});
+  try {
+    await page.goto('http://127.0.0.1:4173/one/');
+    await page.locator('input[type=file]').setInputFiles({name:'touch.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+      schemaVersion:1,title:'地図',titleHeading:true,roots:['北','南','東'].map(text=>({text,children:[],format:'list'})),crossLinks:[{from:[0],to:[1]}],
+    }))});
+    await page.locator('.arrow-hit').tap();
+    await page.getByLabel('始点を変更').tap();
+    await page.getByRole('button',{name:'東',exact:true}).tap();
+    await expect(page.locator('.arrow-hit')).toHaveAttribute('aria-label','矢印を選択: 東 → 南');
+    await page.locator('.arrow-hit').tap();
+    await page.locator('.map-viewport').tap({position:{x:6,y:6}});
+    await expect(page.locator('.connector-handle')).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});

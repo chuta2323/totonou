@@ -34,7 +34,7 @@ export interface Block {kind: 'codeBlock' | 'quote' | 'rule'; language?: string;
 export type Insertion = 'child' | 'before' | 'after';
 export type Edit = {kind: 'format'; id: string; format: 'list' | 'ordered' | 'task'} | {kind: MediaKind; id: string; value: string; insert: boolean} | {kind: 'rename' | 'note'; id: string; text: string} | {kind: 'add' | 'delete'; id: string} | {kind: 'move'; id: string; direction: string} |
   {kind: 'drop'; id: string; target: string; position: 'before' | 'after' | 'child'} |
-  {kind: 'arrow'; id: string; target: string} | {kind: 'paste'; id: string; branch: Document} | {kind: 'insert-text'; id: string; node: Node; position: Insertion};
+  {kind: 'arrow'; id: string; target: string; previous?: {from: string; to: string}} | {kind: 'paste'; id: string; branch: Document} | {kind: 'insert-text'; id: string; node: Node; position: Insertion};
 export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
 
 /** @brief Read using the existing parser.
@@ -245,7 +245,17 @@ export function editDocument(doc: Document, edit: Edit): Document {
       transfer(item, pasted);
     }
   } else if (edit.kind === 'arrow') {
-    if (!Tree.toggleArrow(next, edit.id, edit.target)) return doc;
+    if (edit.previous) {
+      const {from, to} = edit.previous;
+      const links = next.crossLinks ?? [];
+      const link = links.find(item => item.from === from && item.to === to);
+      if (!link || edit.id === edit.target || links.some(item => item.from === edit.id && item.to === edit.target)) return doc;
+      if (edit.target !== ROOT_ID && !Tree.find(next.roots, edit.target)) return doc;
+      link.from = edit.id;
+      link.to = edit.target;
+    } else if (!Tree.toggleArrow(next, edit.id, edit.target)) {
+      return doc;
+    }
   } else if (edit.kind === 'drop') {
     if (!Tree.move(next.roots, edit.id, edit.target, edit.position)) return doc;
   } else if (edit.kind === 'move') {

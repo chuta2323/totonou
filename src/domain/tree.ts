@@ -1420,15 +1420,22 @@ const Tree = (() => {
     }
     return lost;
   }
-  /** @brief 表示位置の間を結ぶクロスリンクのパスと矢じり。
+  /** @brief ノードの位置から矢印の両端を求める。
    * @param [in] edge 接続線
-   * @return SVGパス文字列 */
-  function crossPath(edge: Edge) {
+   * @return 端点座標 */
+  function crossEnds(edge: Edge) {
     const a=edge.from,b=edge.to, ax=a.x+a.w/2, ay=a.y+a.h/2, bx=b.x+b.w/2, by=b.y+b.h/2;
     const dx=bx-ax, dy=by-ay;
     const startScale=1/Math.max(Math.abs(dx)/(a.w/2),Math.abs(dy)/(a.h/2));
     const endScale=1/Math.max(Math.abs(dx)/(b.w/2+3),Math.abs(dy)/(b.h/2+3));
     const x1=ax+dx*startScale,y1=ay+dy*startScale,x2=bx-dx*endScale,y2=by-dy*endScale;
+    return {x1,y1,x2,y2};
+  }
+  /** @brief Draw an arrow between node boundaries.
+   * @param [in] edge Connected nodes.
+   * @return SVG path data. */
+  function crossPath(edge: Edge) {
+    const {x1,y1,x2,y2} = crossEnds(edge);
     const angle=Math.atan2(y2-y1,x2-x1), size=9;
     return 'M '+x1+' '+y1+' L '+x2+' '+y2+' M '+(x2-size*Math.cos(angle-.5))+' '+(y2-size*Math.sin(angle-.5))+' L '+x2+' '+y2+' L '+(x2-size*Math.cos(angle+.5))+' '+(y2-size*Math.sin(angle+.5));
   }
@@ -1672,7 +1679,7 @@ const Tree = (() => {
     if (typeof title !== 'string' || title.length > 120 || /[^\u0009\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(title)) throw Error('文書名は1行・120文字以内で入力してください。');
     return title.trim() || '無題';
   }
-  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, toggleArrow, nodeFormat, setNodeFormat, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, pathFor, expandAncestors, normalizeNote, extractNotes, splitNote, node, normalize, find, move, moveByArrow, imageInfo, tableInfo, tableText, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toMarkdown, rootsKey, isTextNode, toOpml, toJson, inlineRuns, createHeadingAnchor, fragmentId, reconcileLinks, layout, edgePath, crossPath, toSvg, MAX_LABEL};
+  return {DOCUMENT_ROOT_ID, copyBranch, pasteBranch, appendListItem, toggleArrow, nodeFormat, setNodeFormat, pruneArrows, remapArrows, validateHeadings, readHardBreak, NODE_WIDTH_OPTIONS, DEFAULT_NODE_WIDTH, pathFor, expandAncestors, normalizeNote, extractNotes, splitNote, node, normalize, find, move, moveByArrow, imageInfo, tableInfo, tableText, readBlock, blockInfo, nodeBlock, blockNode, taskInfo, tableCellLabel, MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_LENGTH, MAX_IMAGES, MAX_IMAGE_TOTAL, parse, validateTitle, toMarkdown, rootsKey, isTextNode, toOpml, toJson, inlineRuns, createHeadingAnchor, fragmentId, reconcileLinks, layout, edgePath, crossEnds, crossPath, toSvg, MAX_LABEL};
 })();
 if (typeof module !== 'undefined') { module.exports = Tree; }
 

@@ -1,9 +1,10 @@
 /** @file @brief Icons used by the editor toolbar and selection controls. */
 const PATHS = {
-  new: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6 M12 12v6 M9 15h6',
-  open: 'M3 7h7l2 2h9v11H3Z M12 11v6 M9 14l3 3 3-3',
-  save: 'M12 15V3 M7 8l5-5 5 5 M4 17v4h16v-4',
-  print: 'M6 9V3h12v6M6 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6zM18 12h1',
+  new: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z M14 2v6h6 M12 12v6 M9 15h6',
+  open: 'M2 18V5a2 2 0 0 1 2-2h5l3 3h7a2 2 0 0 1 2 2 M2 18l3-7h17l-3 9H4a2 2 0 0 1-2-2Z',
+  save: 'M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h9V3 M7 21v-8h10v8',
+  clipboard: 'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1 M9 3h6v4H9Z M15 5h2a2 2 0 0 1 2 2v2 M10 14h12 M18 10l4 4-4 4',
+  print: 'M6 8V3h12v5 M6 18H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2 M6 14h12v7H6Z M17 11h1',
   undo: 'M9 6 3 12l6 6 M3 12h12a5 5 0 0 1 5 5v2',
   redo: 'm15 6 6 6-6 6 M21 12H9a5 5 0 0 0-5 5v2',
   keyboard: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 15h10',

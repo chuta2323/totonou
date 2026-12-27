@@ -66,7 +66,7 @@ export function App({platform}:{platform:Platform}) {
   const [draftKind, setDraftKind] = useState<'rename' | 'note' | 'new-node' | MediaKind>('rename');
   const [insertMedia, setInsertMedia] = useState(false);
   const restored = useRef(false);
-  const [arrowStart, setArrowStart] = useState<{id: string; revision: number}>();
+  const [arrowStart, setArrowStart] = useState<{id: string; revision: number; previous?: {from: string; to: string}; end?: 'from' | 'to'}>();
   const {zoom, setZoom, mapScroll, folded, setFolded, restoreMap, trackScroll} = useMapRecovery(platform, state);
   const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
     [state?.doc, folded, nodeWidth, wide, evenSpacing]);
@@ -83,7 +83,11 @@ export function App({platform}:{platform:Platform}) {
     }
   }, [modal, selected, markdown, draft !== null]);
   const inlineId = draftKind === 'new-node' ? PENDING_ENTRY_ID : selected;
-  const editorSize = useInlineEditor(textField, editingInline, draft ?? '', nodeWidth, event => {
+  // Keep persisted drafts in Markdown form and expose only the task body to the editor.
+  const taskPrefix = editingInline && draftKind === 'rename' && layout?.nodes.find(node => node.id === selected)?.task
+    ? draft?.match(/^\[[ xX]\][ \t]+/)?.[0] ?? '' : '';
+  const label = draft?.slice(taskPrefix.length) ?? '';
+  const editorSize = useInlineEditor(textField, editingInline, label, nodeWidth, event => {
     if (!['insertParagraph', 'insertLineBreak'].includes(event.inputType) || composing.current || event.isComposing) return;
     if (event.cancelable) {
       event.preventDefault();
@@ -299,7 +303,11 @@ export function App({platform}:{platform:Platform}) {
       setError('文書が更新されました。入力内容を確認し、開き直してください。');
       return;
     }
-    const text = draft.trim();
+    const text = taskPrefix ? taskPrefix + label.trim() : draft.trim();
+    if (taskPrefix && !label.trim()) {
+      setDraft(null);
+      return;
+    }
     if (draftKind === 'new-node' && !text) {
       if (save) platform.save();
       setDraft(null);
@@ -386,6 +394,7 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Commit the current label when the map background is clicked. */
   function finishOnBackground() {
+    setArrowStart(undefined);
     if (draft !== null && (draftKind === 'rename' || draftKind === 'new-node')) {
       void confirmText();
     }
@@ -419,7 +428,12 @@ export function App({platform}:{platform:Platform}) {
         setError('文書が更新されました。矢印の接続先を選び直してください。');
         return;
       }
-      void apply({kind: 'arrow', id: arrowStart.id, target: nodeId});
+      const {previous, end} = arrowStart;
+      if (previous && end === 'from') {
+        void apply({kind: 'arrow', id: nodeId, target: previous.to, previous});
+      } else {
+        void apply({kind: 'arrow', id: arrowStart.id, target: nodeId, previous});
+      }
       return;
     }
     setSelected(nodeId);
@@ -428,6 +442,7 @@ export function App({platform}:{platform:Platform}) {
 
   /** @brief Switch the view while retaining the selected document. */
   function toggleView() {
+    setArrowStart(undefined);
     if (markdown && sourceDraft !== undefined) {
       void saveSource(false, false, true);
       return;
@@ -626,7 +641,7 @@ export function App({platform}:{platform:Platform}) {
     const editor = textField.current;
     if (!editor || draft === null || composing.current) return;
     const {selectionStart, selectionEnd} = editor;
-    setDraft(draft.slice(0, selectionStart) + '\n' + draft.slice(selectionEnd));
+    setDraft(taskPrefix + label.slice(0, selectionStart) + '\n' + label.slice(selectionEnd));
     requestAnimationFrame(() => {
       editor.focus({preventScroll: true});
       editor.setSelectionRange(selectionStart + 1, selectionStart + 1);
@@ -661,7 +676,7 @@ export function App({platform}:{platform:Platform}) {
     try {
       let current = doc;
       if (editingInline && draft !== null) {
-        const text = draft.trim();
+        const text = taskPrefix ? taskPrefix + label.trim() : draft.trim();
         if (draftKind === 'rename') {
           current = renameText(doc, id, text).document;
         } else if (text) {
@@ -699,8 +714,8 @@ export function App({platform}:{platform:Platform}) {
     ? <textarea className="map-inline-edit" ref={textField} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={event => {
         composing.current = false;
         finishAfterKeyboardDismissal(event.currentTarget);
-      }} aria-label="項目名" disabled={state.busy} enterKeyHint="enter" value={draft ?? ''} rows={1}
-        onChange={event => setDraft(event.target.value)} onBlur={event => {
+      }} aria-label="項目名" disabled={state.busy} enterKeyHint="enter" value={label} rows={1}
+        onChange={event => setDraft(taskPrefix + event.target.value)} onBlur={event => {
           if (!event.relatedTarget) {
             finishAfterKeyboardDismissal(event.currentTarget);
           }
@@ -754,7 +769,12 @@ export function App({platform}:{platform:Platform}) {
       disabled={Boolean(state.busy)} dirty={sourceDraft !== undefined}
       change={changeSource} commit={() => saveSource()} error={error} cancel={() => {setSourceDraft(undefined); setArrowLoss(0); setError('');}}
       arrowLoss={arrowLoss} confirmArrowLoss={() => saveSource(true)} dismissArrowLoss={() => setArrowLoss(0)}/></Suspense>
-      : <Mindmap addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
+      : <Mindmap connector={arrowStart?.previous} activeEnd={arrowStart?.end}
+        pickArrow={state.format === 'json' && !state.busy && draft === null ? (from, to, end) => {
+          setError('');
+          setArrowStart({id: from, revision: state.revision, previous: {from, to}, end});
+        } : undefined}
+        addChild={state.format === 'json' && !state.busy && !arrowStart && (draft === null || draftKind === 'rename' || draftKind === 'new-node') ? addAtNode : undefined}
         foldBranch={draft === null && !state.busy && !arrowStart ? toggleFold : undefined}
         folded={folded} inlineEdit={inlineEdit} inlineId={editingInline ? inlineId : undefined} editNote={editNote} openActions={node => {select(node); setMoreActions(true);}} finishOnBackground={finishOnBackground} fitRef={fitMap} focus={focusMembers} toggleTask={state.format === 'json'
         ? (node, checked, body) => void apply({kind: 'rename', id: node, text: (checked ? '[ ] ' : '[x] ') + body})
@@ -777,7 +797,7 @@ export function App({platform}:{platform:Platform}) {
         </div>
       </form>
     </dialog>}
-    {!markdown && draft === null && <NodeActions id={id} wide={wide}>
+    {!markdown && draft === null && !arrowStart?.previous && <NodeActions id={id} wide={wide}>
         {state.format === 'json' && <>
           <button disabled={!canClipboard || target.root} className="touch-action" aria-label="枝をコピー" title="枝をコピー" onClick={copySelection}><EditorIcon name="copy"/></button>
           <button disabled={!canClipboard} className="touch-action" aria-label="貼り付け" title="貼り付け" onClick={pasteDevice}><EditorIcon name="paste"/></button>
@@ -808,7 +828,7 @@ export function App({platform}:{platform:Platform}) {
       <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
       <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
     </aside>}
-    <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
+    <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart?.previous ? '端点をドラッグするか、接続するノードを選択してください。余白で取消。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
       mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
           onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>

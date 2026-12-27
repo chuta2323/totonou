@@ -17,7 +17,7 @@ export function useViewportPan(viewport: RefObject<HTMLElement | null>, enabled:
     element.addEventListener('pointerdown', event => {
       suppressClick = false;
       if (event.pointerType === 'touch' || event.button !== 0 || !(event.target instanceof Element) ||
-          event.target.closest('button, a, input, textarea, select, [contenteditable]')) return;
+          event.target.closest('.arrow-hit, button, a, input, textarea, select, [contenteditable]')) return;
       const bounds = element.getBoundingClientRect();
       if (event.clientX - bounds.left >= element.clientWidth || event.clientY - bounds.top >= element.clientHeight) return;
       drag = {id: event.pointerId, x: event.clientX, y: event.clientY, active: false};

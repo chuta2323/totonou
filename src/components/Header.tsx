@@ -54,7 +54,7 @@ export function Header({platform, state, editing, markdown, toggleView, copyDocu
     <button disabled={disabled} className="primary" popoverTarget={platform.exportFile ? 'save-options' : undefined}
       onClick={platform.exportFile ? undefined : () => platform.save()} title="保存" aria-label="保存"><EditorIcon name="save"/>{platform.exportFile && ' ▾'}</button>
     <button type="button" className="copy-document" disabled={state.busy} onMouseDown={event => event.preventDefault()}
-      popoverTarget="copy-options" title="クリップボードにコピー" aria-label="クリップボードにコピー"><EditorIcon name="copy"/> ▾</button>
+      popoverTarget="copy-options" title="クリップボードにコピー" aria-label="クリップボードにコピー"><EditorIcon name="clipboard"/> ▾</button>
     {(['save', 'copy'] as const).map(action => (action === 'copy' || platform.exportFile) &&
       <div key={action} id={action + '-options'} className="output-options" popover="auto" role="group"
         aria-label={action === 'copy' ? 'コピー形式' : '保存形式'}>
