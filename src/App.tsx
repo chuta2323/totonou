@@ -606,23 +606,7 @@ export function App({platform}:{platform:Platform}) {
 
   return <div className="shell" style={editorHeight === undefined ? undefined : {height: editorHeight}} onKeyDown={editorKey} onCopy={handleCopy} onPaste={handlePaste}>
     <Header platform={platform} state={state} editing={draft !== null || sourceDraft !== undefined} markdown={markdown} toggleView={toggleView}
-      zoom={zoom} changeZoom={setZoom} renameTitle={(title, revision) => {
-        if (revision !== state.revision) {
-          setError('文書が更新されました。タイトルを入力し直してください。');
-        } else {
-          void apply({kind: 'rename', id: ROOT_ID, text: title});
-        }
-      }} mapControls={<div className="map-controls" aria-label="表示設定">
-        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
-        <button type="button" aria-label="キーボードショートカット" aria-expanded={shortcutHelp} aria-controls="shortcutPanel"
-          onClick={() => setShortcutHelp(value => !value)}><EditorIcon name="keyboard"/></button>
-        <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
-          onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>
-          {Tree.NODE_WIDTH_OPTIONS.map(width => <option value={width} key={width}>{width} px</option>)}
-        </select></label>
-        {wide && <button aria-pressed={evenSpacing} aria-label="等間隔" title="等間隔" onClick={() => changePreferences(nodeWidth, !evenSpacing)}><EditorIcon name="align"/></button>}
-        <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} aria-label="フォーカス" title="フォーカス" onClick={toggleFocus}><EditorIcon name="focus"/></button>
-      </div>} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
+      shortcutHelp={shortcutHelp} toggleHelp={() => setShortcutHelp(value => !value)} print={platform.kind === 'browser' ? () => setPrinting(true) : undefined}/>
     {shortcutHelp && <section id="shortcutPanel" className="actions" aria-label="キーボードショートカット">
       <dl>
         {markdown ? <>
@@ -714,6 +698,15 @@ export function App({platform}:{platform:Platform}) {
       <button onClick={platform.exportRecoveryDraft}>下書きを書き出す</button>
       <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
     </aside>}
-    <Footer message={error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount}/>
+    <Footer message={error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
+      mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
+        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
+        <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
+          onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>
+          {Tree.NODE_WIDTH_OPTIONS.map(width => <option value={width} key={width}>{width} px</option>)}
+        </select></label>
+        {wide && <button aria-pressed={evenSpacing} aria-label="等間隔" title="等間隔" onClick={() => changePreferences(nodeWidth, !evenSpacing)}><EditorIcon name="align"/></button>}
+        <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} aria-label="フォーカス" title="フォーカス" onClick={toggleFocus}><EditorIcon name="focus"/></button>
+      </div>}/>
   </div>;
 }

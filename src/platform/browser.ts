@@ -378,7 +378,6 @@ export function browserPlatform(): Platform {
     },
     undo(){const prev=undo.pop();if(prev){remember(redo,state.doc);replace(prev);}},
     redo(){const next=redo.pop();if(next){remember(undo,state.doc);replace(next);}},
-    importText,
     async open(file){
       const revision=state.revision;
       try {

@@ -60,8 +60,6 @@
   header button, .shell > .actions button { padding: 5px 7px; }
 }
 
-.import-form { display: grid; gap: var(--gap); min-width: min(22rem, 70vw); }
-.import-form textarea { width: 100%; }
 
 .node .run-bold, .node .run-boldItalic { font-weight: 700; }
 .node .run-italic, .node .run-boldItalic { font-style: italic; }
@@ -70,30 +68,33 @@
 
 .shell { position: relative; min-width: 0; overflow: hidden; }
 .editor-header { display: block; padding: 0; flex: none; }
-.brand-row, .document-line, .view-tools, .map-tools { display: flex; align-items: center; gap: 6px; }
+.brand-row, .view-tools, .map-tools { display: flex; align-items: center; gap: 6px; }
 .brand-row { padding: 6px 14px; min-height: 52px; }
 .brand-row .brand { font-family: Georgia, serif; font-weight: 400; white-space: nowrap; }
 .brand-row .brand span { color: var(--signal); }
-.tagline, .document-line span { color: var(--muted); font-size: 12px; }
-.document-line { background: var(--soft); justify-content: space-between; padding: 5px 14px; overflow: hidden; }
-.document-line strong, .document-line span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.view-tools, .map-tools { padding: 3px 14px; border-top: 1px solid var(--line); }
-.map-tools { justify-content: space-between; }
+.tagline { color: var(--muted); font-size: 12px; }
+.view-tools { padding: 3px 14px; border-top: 1px solid var(--line); }
+.map-tools { margin-left: auto; justify-content: flex-end; flex-wrap: wrap; }
+footer [role="status"] { display: flex; gap: 4px 12px; flex-wrap: wrap; }
+footer { padding: 4px 14px; border-top: 1px solid var(--line); }
+#save-options { margin: 0; inset: 48px 12px auto auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 4px 14px #33281820; }
+#save-options:popover-open { display: grid; }
+#save-options button { border: none; justify-content: start; padding-inline: 14px; }
+#save-options button:hover { background: var(--soft); }
 .editor-header button, .node-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 34px; padding: 3px 5px; }
 .editor-header button.primary { font-weight: 650; }
 .node-actions { position: absolute; z-index: 5; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 14px #33281820; width: max-content; max-width: calc(100% - 16px); padding: 4px; gap: 3px; background: var(--surface); }
 .node-actions button { border-color: transparent; }
 .node-actions button:hover:not(:disabled) { background: var(--soft); }
 @media (max-width: 760px) {
-  .brand-row, .document-line, .view-tools, .map-tools { padding-inline: 8px; }
+  .brand-row, .view-tools { padding-inline: 8px; }
   .brand-row { min-height: 42px; flex-wrap: wrap; gap: 2px; padding-inline: 6px; }
   .brand-row .brand { font-size: 16px; }
-  .brand-row select { width: 76px; min-width: 0; }
   .tagline { display: none; }
   .map-controls, .map-tools, .view-tools { gap: 3px; flex-wrap: wrap; min-width: 0; }
   .shell input:not([type="range"]), .shell textarea, .shell select { font-size: 16px; }
   .map-inline-edit { font-size: 16px; }
-  .brand-row select, .map-controls select { font-size: 14px; }
+  .map-controls select { font-size: 14px; }
   .map-controls { flex-wrap: nowrap; gap: 2px; }
   .map-controls label { display: flex; align-items: center; gap: 2px; white-space: nowrap; font-size: 12px; }
   .map-controls select { width: 66px; }
@@ -106,12 +107,10 @@
 
 .map-viewport.viewport-dragging { cursor: grabbing; user-select: none; }
 
-.document-line input { flex: 1; min-width: 4em; border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--ink); }
-#shortcutPanel { position: absolute; z-index: 10; top: 120px; right: 12px; max-width: calc(100% - 24px); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 14px #33281820; }
+#shortcutPanel { position: absolute; z-index: 10; top: 92px; right: 12px; max-width: calc(100% - 24px); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 14px #33281820; }
 
 @media (max-width: 760px) {
   footer { padding: 5px 8px; gap: 2px 8px; }
-  footer .footer-status { flex: 1 0 100%; }
   #shortcutPanel { top: 100px; }
 }
 #shortcutPanel dl { display: grid; grid-template-columns: 1fr auto; gap: .35rem .8rem; margin: 4px; }

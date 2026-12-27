@@ -33,6 +33,5 @@ export interface Platform {
   undo(): void;
   redo(): void;
   exportFile?(format: 'md' | 'opml' | 'svg' | 'png'): Promise<void>;
-  importText?(text: string, format: ImportFormat, name?: string): void;
   open?(file: File): Promise<void>;
 }

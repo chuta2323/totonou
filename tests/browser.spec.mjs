@@ -91,6 +91,7 @@ test('legacy JSON keeps structure, links and unknown metadata', async ({page}) =
   await page.getByRole('button', {name: 'Undo'}).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name: '保存', exact: true}).click();
+  await page.getByRole('button', {name: 'JSON', exact: true}).click();
   const {readFile} = await import('node:fs/promises');
   const exported = await download;
   expect(exported.suggestedFilename()).toBe('旧形式.json');
@@ -164,6 +165,7 @@ test('JSON import/export, invalid input, theme changes and reference timing',asy
   console.log('Edit click to visible node (ms):',Date.now()-editStart);
   const download=page.waitForEvent('download');
   await page.getByRole('button',{name:'保存',exact:true}).click();
+  await page.getByRole('button', {name: 'JSON', exact: true}).click();
   const path=await (await download).path();
   const {readFile}=await import('node:fs/promises');
   const data=JSON.parse(await readFile(path,'utf8'));
@@ -590,21 +592,35 @@ test('compact toolbar keeps the map usable and opens notes in place', async ({pa
   await expect(page.getByRole('button', {name: '注釈を表示・編集: 確認事項'})).toBeVisible();
 });
 
-/** @brief Validate the paste import path and preserve a document when replacement is canceled. */
-test('pasted outline supports explicit format and cancels replacement', async ({page}) => {
+test('save menu downloads each format', async ({page}) => {
   await page.goto('/one/');
-  const open = page.getByRole('button', {name: '貼り付けて開く', exact: true});
-  await open.click();
-  await page.getByRole('combobox', {name: '形式', exact: true}).selectOption('outline');
-  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill('親\n  子');
-  await page.getByRole('button', {name: '読み込む', exact: true}).click();
-  await expect(page.getByRole('button', {name: '子', exact: true})).toBeVisible();
-  await open.click();
-  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill('# 別文書\n- 置き換え');
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('button', {name: '読み込む', exact: true}).click();
-  await expect(page.getByRole('button', {name: '子', exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: '置き換え', exact: true})).toHaveCount(0);
+  for (const [label, extension] of Object.entries({JSON: 'json', Markdown: 'md', OPML: 'opml', SVG: 'svg', PNG: 'png'})) {
+    await page.getByRole('button', {name: '保存', exact: true}).click();
+    const download = page.waitForEvent('download');
+    await page.locator('#save-options').getByRole('button', {name: label}).click();
+    expect((await download).suggestedFilename()).toBe('無題.' + extension);
+    await expect(page.locator('#save-options')).toBeHidden();
+  }
+});
+
+test('header and footer separate document commands from map controls', async ({page}) => {
+  await page.goto('/one/');
+  const header = page.locator('header');
+  await expect(header.locator('.view-tools [aria-label="キーボードショートカット"]')).toBeVisible();
+  await expect(header.locator('.document-line, .paste-import, .map-tools')).toHaveCount(0);
+  for (const width of [320, 390, 1024]) {
+    await page.setViewportSize({width, height: 700});
+    const tools = page.locator('footer .map-tools');
+    await expect(tools).toBeVisible();
+    const box = await tools.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeCloseTo(width - (width > 760 ? 14 : 8), 0);
+    expect(await tools.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await header.getByRole('button', {name: 'Markdownへ'}).click();
+  await expect(page.locator('footer .map-tools')).toHaveCount(0);
+  await header.getByRole('button', {name: 'キーボードショートカット'}).click();
+  await expect(page.locator('#shortcutPanel')).toContainText('箇条書きを続ける');
 });
 
 /** @brief Protect a recovered edit and allow replacement after a JSON backup. */
@@ -628,6 +644,7 @@ test('replacement distinguishes a recovered edit from a JSON backup', async ({pa
 
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name: '保存', exact: true}).click();
+  await page.getByRole('button', {name: 'JSON', exact: true}).click();
   expect((await download).suggestedFilename()).toBe('計画.json');
   await page.reload();
   await loadMarkdown('second.md', '# 別の計画\n- 新しい項目\n');
@@ -731,13 +748,13 @@ test('floating toolbar leaves the parent node clickable', async ({page}) => {
   await expect(page.getByRole('status')).toContainText('3 項目');
 });
 
-test('auto detects pasted JSON regardless of its first property', async ({page}) => {
+test('auto detects imported JSON regardless of its first property', async ({page}) => {
   await page.goto('/one/');
-  await page.getByRole('button', {name: '貼り付けて開く'}).click();
-  await page.getByRole('textbox', {name: '読み込むテキスト'}).fill(JSON.stringify({
-    custom: '保持', schemaVersion: 1, titleHeading: true, title: '計画', roots: [{text: '準備', children: []}],
-  }, null, 2));
-  await page.getByRole('button', {name: '読み込む', exact: true}).click();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      custom: '保持', schemaVersion: 1, titleHeading: true, title: '計画', roots: [{text: '準備', children: []}],
+    })),
+  });
   await expect(page.getByRole('button', {name: '準備', exact: true})).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')).custom)).toBe('保持');
 });
@@ -791,6 +808,7 @@ test('storage quota failure preserves the original and exports current edits', a
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(original);
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name:'保存', exact:true}).click();
+  await page.getByRole('button', {name: 'JSON', exact: true}).click();
   const {readFile} = await import('node:fs/promises');
   expect(JSON.parse(await readFile(await (await download).path(), 'utf8')).roots[0].text).toBe('救出する編集');
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(original);
