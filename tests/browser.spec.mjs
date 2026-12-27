@@ -256,6 +256,7 @@ test('table and text drafts survive reload without entering undo history before 
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect(page.getByRole('button', {name: '保存前タイトル', exact: true})).toBeVisible();
   await page.getByRole('button', {name: '表を追加', exact: true}).click();
+  await expect(page.locator('dialog:modal')).toBeVisible();
   await page.getByRole('textbox', {name: '1行1列', exact: true}).fill('科目');
   await page.getByRole('button', {name: '行を追加', exact: true}).click();
   await page.getByRole('textbox', {name: '3行1列', exact: true}).fill('数学');
@@ -270,8 +271,9 @@ test('table and text drafts survive reload without entering undo history before 
 test('loads a local image and prepares full-document print content', async ({page}) => {
   await page.addInitScript(() => { window.print = () => { window.printed = true; }; });
   await page.goto('/one/');
+  const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', {name: '画像を追加'}).click();
-  await page.getByLabel('画像ファイル').setInputFiles({
+  await (await chooser).setFiles({
     name: 'one.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=', 'base64'),
   });
@@ -629,6 +631,7 @@ test('compact toolbar keeps the map usable and opens notes in place', async ({pa
   const canvas = await page.locator('.map-viewport').boundingBox();
   expect(canvas.height).toBeGreaterThanOrEqual(627);
   await page.getByRole('button', {name: '注釈を表示・編集: 確認事項'}).click();
+  await expect(page.locator('dialog:modal')).toBeVisible();
   const note = page.getByRole('textbox', {name: '注釈', exact: true});
   await note.click();
   await note.fill('変更済み');
@@ -659,6 +662,7 @@ test('header and footer separate document commands from map controls', async ({p
     const tools = page.locator('footer .map-tools');
     await expect(tools).toBeVisible();
     await expect(tools.locator('.map-controls > :last-child')).toHaveAttribute('aria-label', '全体表示');
+    await expect(tools.getByRole('button', {name: '拡大'})).toHaveCSS('border-radius', '50%');
     const box = await tools.boundingBox();
     expect(box.height).toBeLessThanOrEqual(28);
     await expect(tools.getByRole('button', {name: '拡大'})).toHaveCSS('height', '26px');
@@ -963,4 +967,39 @@ test('selected mobile node supports direct drag', async ({browser}) => {
   } finally {
     await context.close();
   }
+});
+
+test.describe('compact touch editors', () => {
+  test.use({hasTouch: true, isMobile: true, viewport: {width: 360, height: 680}});
+  test('opens native image selection, cancels replacements and folds on the node', async ({page}) => {
+    await page.goto('/one/');
+    const panel = page.locator('.node-actions');
+    const dialog = page.locator('dialog:modal');
+    await panel.getByRole('button', {name: 'その他の編集操作'}).tap();
+    for (const name of ['注釈', '表を追加', 'コードブロックを追加']) {
+      await panel.getByRole('button', {name, exact: true}).tap();
+      await expect(dialog).toBeVisible();
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await dialog.getByText('取消').tap();
+    }
+    const file = {name: 'sample.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=', 'base64')};
+    const picker = page.waitForEvent('filechooser');
+    await panel.getByRole('button', {name: '画像を追加'}).tap();
+    await (await picker).setFiles(file);
+    await dialog.getByLabel('代替テキスト').fill('原本');
+    await dialog.getByText('確定').tap();
+    const image = page.getByRole('img', {name: '原本'});
+    await image.tap();
+    const replacement = page.waitForEvent('filechooser');
+    await image.tap();
+    await (await replacement).setFiles(file);
+    await expect(dialog.getByLabel('代替テキスト')).toHaveValue('原本');
+    await dialog.getByText('取消').tap();
+    await expect(panel.getByRole('button', {name: '折りたたむ'})).toHaveCount(0);
+    await page.getByLabel('この枝を折りたたむ').tap();
+    await expect(image).toHaveCount(0);
+    await page.getByLabel('この枝を展開').tap();
+    await expect(image).toBeVisible();
+  });
 });

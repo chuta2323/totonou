@@ -4,6 +4,7 @@ import {NodeActions} from './components/NodeActions.tsx';
 import {lazy, Suspense, useCallback,useEffect,useMemo,useRef,useState, type KeyboardEvent} from 'react';
 import {flushSync} from 'react-dom';
 import {ROOT_ID, Tree, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
+import {prepareImage} from './platform/browser/embedded-image.ts';
 import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {useEditorHeight} from './components/useEditorHeight.ts';
 import {useInlineEditor} from './components/useInlineEditor.ts';
@@ -66,10 +67,21 @@ export function App({platform}:{platform:Platform}) {
   const {zoom, setZoom, mapScroll, folded, setFolded, restoreMap, trackScroll} = useMapRecovery(platform, state);
   const layout = useMemo(() => state ? Tree.layout(state.doc, folded, nodeWidth, undefined, undefined, !wide || !evenSpacing) : null,
     [state?.doc, folded, nodeWidth, wide, evenSpacing]);
-  const editingInline = !markdown && draft !== null && ['rename', 'new-node', 'note'].includes(draftKind);
+  const editingInline = !markdown && draft !== null && ['rename', 'new-node'].includes(draftKind);
+  const modal = !markdown && draft !== null && !editingInline;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const imageRequest = useRef(0);
+  useEffect(() => {
+    imageRequest.current++;
+    if (modal) {
+      const editor = dialog.current!;
+      editor.showModal();
+      return () => editor.close();
+    }
+  }, [modal, selected, markdown, draft !== null]);
   const inlineId = draftKind === 'new-node' ? PENDING_ENTRY_ID : selected;
   const editorSize = useInlineEditor(textField, editingInline, draft ?? '', nodeWidth, event => {
-    if (!['insertParagraph', 'insertLineBreak'].includes(event.inputType) || draftKind === 'note' || composing.current || event.isComposing) return;
+    if (!['insertParagraph', 'insertLineBreak'].includes(event.inputType) || composing.current || event.isComposing) return;
     if (event.cancelable) {
       event.preventDefault();
       void advanceEntry();
@@ -200,16 +212,55 @@ export function App({platform}:{platform:Platform}) {
     });
   }
 
+  /** @brief Open the device picker in the initiating gesture and ignore stale selections.
+   * @param [in] nodeId Image or parent node.
+   * @param [in] revision Document revision at the time of the gesture.
+   * @param [in] previous Existing image, if replacing one.
+   */
+  function chooseImage(nodeId: string, revision: number, previous: ReturnType<typeof Tree.imageInfo>) {
+    const request = ++imageRequest.current;
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'image/png,image/jpeg,image/webp';
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      try {
+        const src = await prepareImage(file);
+        if (request !== imageRequest.current) return;
+        if (currentSnapshot.current?.revision !== revision) {
+          setError('文書が更新されました。画像を選び直してください。');
+          return;
+        }
+        setError('');
+        setSelected(nodeId);
+        setDraftKind('image');
+        setInsertMedia(!previous);
+        setDraftRevision(revision);
+        setDraft(JSON.stringify({src, alt: previous?.alt ?? ''}));
+      } catch (failure) {
+        if (request === imageRequest.current) {
+          setError(String(failure));
+        }
+      }
+    };
+    picker.click();
+  }
+
   /** @brief Edit an existing media node or insert a child node. */
   function beginMedia(kind: MediaKind, nodeId = id) {
     if (!state || state.busy || draft !== null) return;
-    setDraftKind(kind);
     const node = Tree.find(state.doc.roots, nodeId)?.item;
-    const existing = node ? {table: Tree.tableInfo(node.text), image: Tree.imageInfo(node.text), block: Tree.nodeBlock(node)}[kind] : null;
+    if (kind === 'image') {
+      chooseImage(nodeId, state.revision, Tree.imageInfo(node?.text ?? ''));
+      return;
+    }
+    setError('');
+    setDraftKind(kind);
+    const existing = node ? {table: Tree.tableInfo(node.text), block: Tree.nodeBlock(node)}[kind] : null;
     setSelected(nodeId);
     const initial = {
       table: {rows: [['見出し', '見出し'], ['', '']], align: ['', '']},
-      image: {alt: '', src: ''},
       block: {kind: 'codeBlock', language: '', body: ''},
     };
     setInsertMedia(!existing);
@@ -401,6 +452,7 @@ export function App({platform}:{platform:Platform}) {
     if (!state || state.busy) return;
     const note = nodeId === ROOT_ID ? state.doc.note : Tree.find(state.doc.roots, nodeId)?.item.note;
     setSelected(nodeId);
+    setError('');
     setDraftKind('note');
     setDraft(note ?? '');
     setDraftRevision(state.revision);
@@ -594,7 +646,7 @@ export function App({platform}:{platform:Platform}) {
     ? <textarea className="map-inline-edit" ref={textField} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={event => {
         composing.current = false;
         finishAfterKeyboardDismissal(event.currentTarget);
-      }} aria-label={draftKind === 'note' ? '注釈' : '項目名'} disabled={state.busy} enterKeyHint={draftKind === 'note' ? undefined : 'enter'} value={draft ?? ''} rows={1}
+      }} aria-label="項目名" disabled={state.busy} enterKeyHint="enter" value={draft ?? ''} rows={1}
         onChange={event => setDraft(event.target.value)} onBlur={event => {
           if (!event.relatedTarget) {
             finishAfterKeyboardDismissal(event.currentTarget);
@@ -656,7 +708,23 @@ export function App({platform}:{platform:Platform}) {
         : undefined} initialScroll={mapScroll.current} onScroll={trackScroll} zoom={zoom} changeZoom={setZoom} layout={displayedLayout} selected={editingInline ? inlineId : id} select={select} edit={begin}
         disabled={Boolean(state.busy || draft !== null || arrowStart)}
         move={(source, destination, position) => apply({kind: 'drop', id: source, target: destination, position})}/>}
-    {!markdown && draft !== null && draftKind !== 'new-node' && <section className="actions" aria-label="編集中の操作">
+    {modal && <dialog className="node-dialog" ref={dialog} aria-label={{note: '注釈', table: '表', block: 'コードブロック', image: '画像'}[draftKind as 'note' | MediaKind]}
+      onCancel={() => {composing.current = false; setDraft(null); setError('');}}>
+      <form onSubmit={event => {event.preventDefault(); commitDraft();}}>
+        {draftKind === 'note' && <label>注釈<textarea autoFocus rows={6} value={draft} disabled={state.busy}
+          onChange={event => setDraft(event.target.value)}/></label>}
+        {draftKind === 'table' ? <TableFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
+          : draftKind === 'image' ? <ImageFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
+          : draftKind === 'block' ? <BlockFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
+          : null}
+        {error && <div role="alert">{error}</div>}
+        <div className="dialog-actions">
+          <button type="button" disabled={state.busy} onClick={() => {setDraft(null); setError('');}}>取消</button>
+          <button type="submit" disabled={state.busy}>確定</button>
+        </div>
+      </form>
+    </dialog>}
+    {!markdown && draft !== null && draftKind === 'rename' && <section className="actions" aria-label="編集中の操作">
       <form className="draft-form" onPointerDown={event => {
         if (editingInline && event.target instanceof Element && event.target.closest('button')) {
           event.preventDefault();
@@ -665,13 +733,9 @@ export function App({platform}:{platform:Platform}) {
         event.preventDefault();
         commitDraft();
       }}>
-        {draftKind === 'table' ? <TableFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : draftKind === 'image' ? <ImageFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : draftKind === 'block' ? <BlockFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : null}
-        {draftKind === 'rename' && id !== ROOT_ID && selectedNode?.format !== 'heading' &&
+        {id !== ROOT_ID && selectedNode?.format !== 'heading' &&
           <button type="button" disabled={state.busy} onClick={insertLineBreak}>改行</button>}
-        {draftKind === 'rename' && id !== ROOT_ID && state.format === 'json' &&
+        {id !== ROOT_ID && state.format === 'json' &&
           <button type="button" disabled={state.busy} onClick={() => confirmText('before')}>上に追加</button>}
         <button type="submit" disabled={state.busy}>確定</button>
         <button type="button" disabled={state.busy} onClick={() => {composing.current = false; setDraft(null);}}>取消</button>
@@ -696,8 +760,6 @@ export function App({platform}:{platform:Platform}) {
           aria-label={arrowStart ? '矢印を取消' : '矢印'} onClick={() => setArrowStart(arrowStart ? undefined : {id, revision: state.revision})}>
           <EditorIcon name="arrow"/>
         </button>
-        <button disabled={!target.childCount} title={folded.has(id) ? '展開' : '折りたたむ'}
-          aria-label={folded.has(id) ? '展開' : '折りたたむ'} onClick={() => toggleFold()}><EditorIcon name="fold"/></button>
         {state.format === 'json' && editable && !target.root && <div className="node-formats" role="group" aria-label="リスト形式">
           {([['list', '箇条書き'], ['ordered', '番号付き'], ['task', 'チェック項目']] as const).map(([format, label]) =>
             <button key={format} disabled={state.busy} title={label} aria-label={label} aria-pressed={activeFormat === format}
