@@ -20,11 +20,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: xvfb-run -a npm run test:vscode
+        timeout-minutes: 2
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
-      - run: xvfb-run -a npm run test:vscode
-        timeout-minutes: 3
       - run: npm run package:pwa
       - run: npm run package:vscode
       - name: Rehearse the Pages check with the unpacked ZIP

@@ -90,7 +90,9 @@ async function run(){
   for(const [name,before,after] of cases){
     const uri=vscode.Uri.joinPath(root,name);
     await vscode.workspace.fs.writeFile(uri,Buffer.from(before));
+    console.log('Wrote '+name);
     const document=await vscode.workspace.openTextDocument(uri);
+    console.log('Loaded '+name);
     await vscode.commands.executeCommand('vscode.openWith',uri,'totonou.editor');
     console.log('Opened '+name);
     const revision=document.version;
@@ -110,4 +112,18 @@ async function run(){
   }
   await verifyWebview(root);
 }
-module.exports={run};
+async function monitoredRun() {
+  const timer = setTimeout(async () => {
+    const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.TOTONOU_TEST_DEBUG_PORT);
+    for (const page of browser.contexts().flatMap(context => context.pages())) {
+      console.log('VS Code test window:', (await page.locator('body').innerText()).slice(-1600));
+    }
+    await browser.close();
+  }, 30000);
+  try {
+    await run();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+module.exports={run: monitoredRun};

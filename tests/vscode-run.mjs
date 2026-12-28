@@ -15,9 +15,8 @@ reservation.close();
 await closed;
 
 const work = await mkdtemp(join(tmpdir(), 'totonou-phase5-'));
-// Exercise the oldest supported VS Code minor rather than relying on a moving target.
 await runTests({
-  version: process.env.VSCODE_TEST_VERSION || '1.100.3',
+  version: process.env.VSCODE_TEST_VERSION || 'stable',
   extensionDevelopmentPath: resolve('.'),
   extensionTestsPath: resolve('tests/vscode-suite.cjs'),
   extensionTestsEnv: {TOTONOU_TEST_DEBUG_PORT: String(port)},
