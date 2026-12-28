@@ -98,7 +98,7 @@ jobs:
           if grep -Fxq "refs/tags/$tag" <<< "$tags"; then exit 1; fi
       - id: publish
         uses: actions/deploy-pages@v4
-  release:
+  verify-published:
     needs: deploy
     timeout-minutes: 20
     runs-on: ubuntu-24.04
@@ -122,8 +122,30 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-site.mjs
+      - name: Determine whether to create a major release
+        id: release-policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ ! "$version" =~ ^[0-9]+\.0\.0$ ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Minor or patch version: deployment only."
+            exit 0
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ ! "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected latest release tag: $latest" >&2
+            exit 1
+          fi
+          latest=${latest#v}
+          if (( ${version%%.*} > ${latest%%.*} )); then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Release verified packages
-        if: "!contains(github.event.head_commit.message, '[deploy-only]')"
+        if: steps.release-policy.outputs.publish == 'true' && !contains(github.event.head_commit.message, '[deploy-only]')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
