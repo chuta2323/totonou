@@ -21,6 +21,6 @@ await runTests({
   extensionTestsPath: resolve('tests/vscode-suite.cjs'),
   extensionTestsEnv: {TOTONOU_TEST_DEBUG_PORT: String(port)},
   vscodeExecutablePath: process.env.VSCODE_TEST_EXECUTABLE,
-  launchArgs: [work, ...(process.env.VSCODE_TEST_HEADLESS ? ['--ozone-platform=headless', '--disable-gpu'] : []), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox',
+  launchArgs: [work, ...(process.env.VSCODE_TEST_HEADLESS ? ['--ozone-platform=headless', '--disable-gpu'] : []), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port],
 });

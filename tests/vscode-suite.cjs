@@ -1,7 +1,6 @@
 /** @file @brief Exercise the real VS Code text-document adapter and standard editor commands. */
 const assert=require('node:assert/strict');
 const vscode=require('vscode');
-const {replaceDocument}=require('../extension/extension.cjs');
 const {chromium} = require('@playwright/test');
 const {setTimeout: delay} = require('node:timers/promises');
 
@@ -81,7 +80,7 @@ async function run(){
   const extension=vscode.extensions.getExtension('chuta2323.totonou-editor');
   assert.ok(extension);
   console.log('Activating totonou.');
-  await extension.activate();
+  const {replaceDocument} = await extension.activate();
   console.log('Activated totonou.');
   const cases=[
     ['fixture.json','{"schemaVersion":1,"titleHeading":true,"title":"before","roots":[],"crossLinks":[]}','{"schemaVersion":1,"titleHeading":true,"title":"after","roots":[],"crossLinks":[]}'],
