@@ -65,7 +65,6 @@ async function saveNewDocument(document: vscode.TextDocument, panel: vscode.Webv
 export function activate(context: vscode.ExtensionContext) {
   const provider: vscode.CustomTextEditorProvider = {
     async resolveCustomTextEditor(document,panel) {
-      console.log('totonou: resolving editor');
       const dist=vscode.Uri.joinPath(context.extensionUri,'dist');
       panel.webview.options={enableScripts:true,localResourceRoots:[dist]};
       const nonce=crypto.randomBytes(18).toString('base64');
@@ -119,5 +118,4 @@ export function activate(context: vscode.ExtensionContext) {
   };
   context.subscriptions.push(vscode.window.registerCustomEditorProvider('totonou.editor',provider,{supportsMultipleEditorsPerDocument:true}));
   context.subscriptions.push(vscode.commands.registerCommand('totonou.newDocument', newDocument));
-  return {replaceDocument};
 }

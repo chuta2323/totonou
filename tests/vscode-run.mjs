@@ -16,11 +16,10 @@ await closed;
 
 const work = await mkdtemp(join(tmpdir(), 'totonou-phase5-'));
 await runTests({
-  version: process.env.VSCODE_TEST_VERSION || 'stable',
   extensionDevelopmentPath: resolve('.'),
   extensionTestsPath: resolve('tests/vscode-suite.cjs'),
   extensionTestsEnv: {TOTONOU_TEST_DEBUG_PORT: String(port)},
   vscodeExecutablePath: process.env.VSCODE_TEST_EXECUTABLE,
-  launchArgs: [work, '--disable-extensions', '--log=trace', ...(process.env.VSCODE_TEST_HEADLESS ? ['--ozone-platform=headless', '--disable-gpu'] : []), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox',
+  launchArgs: [work, ...(process.env.VSCODE_TEST_HEADLESS ? ['--ozone-platform=headless', '--disable-gpu'] : []), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port],
 });

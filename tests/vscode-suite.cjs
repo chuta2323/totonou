@@ -56,9 +56,7 @@ async function verifyWebview(folder) {
     await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
     console.log('PASS actual VS Code Webview map edit, save, undo and redo');
     await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
-    console.log('Opening a new untitled map');
     await vscode.commands.executeCommand('totonou.newDocument');
-    console.log('New Document command completed');
     await waitFor(async () => {
       for (const page of browser.contexts().flatMap(context => context.pages())) {
         for (const candidate of page.frames()) {
@@ -79,21 +77,9 @@ async function run(){
   const root=vscode.workspace.workspaceFolders[0].uri;
   const extension=vscode.extensions.getExtension('chuta2323.totonou-editor');
   assert.ok(extension);
-  console.log('Activating totonou.');
-  const {replaceDocument} = await extension.activate();
-  console.log('Activated totonou.');
-  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.TOTONOU_TEST_DEBUG_PORT);
-  for (const page of browser.contexts().flatMap(context => context.pages())) {
-    page.on('console', msg => {
-      if (/totonou|customEditor|webview/i.test(msg.text()) || msg.type()==='error') console.log('Renderer:', msg.text().slice(0,400));
-    });
-    page.on('pageerror', error => console.log('Renderer error:', String(error)));
-  }
-  console.log('Command registered:', (await vscode.commands.getCommands()).includes('totonou.newDocument'));
-  await vscode.commands.executeCommand('totonou.newDocument');
-  console.log('New Document opened');
-  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
-  await browser.close();
+  await extension.activate();
+  assert.ok((await vscode.commands.getCommands()).includes('totonou.newDocument'));
+  const {replaceDocument} = require('../extension/extension.cjs');
   const cases=[
     ['fixture.json','{"schemaVersion":1,"titleHeading":true,"title":"before","roots":[],"crossLinks":[]}','{"schemaVersion":1,"titleHeading":true,"title":"after","roots":[],"crossLinks":[]}'],
     ['fixture.md','# before\n- item\n','# after\n- item\n']
@@ -101,11 +87,8 @@ async function run(){
   for(const [name,before,after] of cases){
     const uri=vscode.Uri.joinPath(root,name);
     await vscode.workspace.fs.writeFile(uri,Buffer.from(before));
-    console.log('Wrote '+name);
     const document=await vscode.workspace.openTextDocument(uri);
-    console.log('Loaded '+name);
     await vscode.commands.executeCommand('vscode.openWith',uri,'totonou.editor');
-    console.log('Opened '+name);
     const revision=document.version;
     await replaceDocument(document,revision,after);
     assert.equal(document.getText(),after);
@@ -123,18 +106,4 @@ async function run(){
   }
   await verifyWebview(root);
 }
-async function monitoredRun() {
-  const timer = setTimeout(async () => {
-    const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.TOTONOU_TEST_DEBUG_PORT);
-    for (const page of browser.contexts().flatMap(context => context.pages())) {
-      console.log('VS Code test window:', (await page.locator('body').innerText()).slice(-1600));
-    }
-    await browser.close();
-  }, 30000);
-  try {
-    await run();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-module.exports={run: monitoredRun};
+module.exports={run};
