@@ -3,14 +3,24 @@ import {useEffect, useRef, useState, type ChangeEvent} from 'react';
 import {prepareImage} from '../platform/browser/embedded-image.ts';
 import {Tree, type Block} from '../domain/document.ts';
 
+type FieldsProps = {
+  value: string; change: (value: string) => void; disabled: boolean;
+};
+
+/** @brief Load the selected media form on demand.
+ * @param [in] props Form type and shared draft controls.
+ * @return Active form fields. */
+export default function MediaEditor({kind, ...props}: FieldsProps & {kind: 'table' | 'image' | 'block'}) {
+  const Fields = {table: TableFields, image: ImageFields, block: BlockFields}[kind];
+  return <Fields {...props}/>;
+}
+
 /** @brief Editable table data in the same format as the tree model. */
 type Table = NonNullable<ReturnType<typeof Tree.tableInfo>>;
 const ALIGNMENTS = [['', '指定なし'], ['left', '左揃え'], ['center', '中央揃え'], ['right', '右揃え']] as const;
 
 /** @brief Edit individual cells while preserving the table's column alignment. */
-export function TableFields({value, change, disabled}: {
-  value: string; change: (value: string) => void; disabled: boolean;
-}) {
+function TableFields({value, change, disabled}: FieldsProps) {
   const table: Table = JSON.parse(value);
   const columns = table.rows[0].length;
 
@@ -52,9 +62,7 @@ export function TableFields({value, change, disabled}: {
 }
 
 /** @brief Select a local image or change its alternative text. */
-export function ImageFields({value, change, disabled}: {
-  value: string; change: (value: string) => void; disabled: boolean;
-}) {
+function ImageFields({value, change, disabled}: FieldsProps) {
   const image: {src: string; alt: string} = JSON.parse(value);
   const latest = useRef(image);
   latest.current = image;
@@ -122,9 +130,7 @@ export function ImageFields({value, change, disabled}: {
 }
 
 /** @brief Edit Markdown block content using fields suited to the block type. */
-export function BlockFields({value, change, disabled}: {
-  value: string; change: (value: string) => void; disabled: boolean;
-}) {
+function BlockFields({value, change, disabled}: FieldsProps) {
   const block = JSON.parse(value) as Block;
   return <fieldset disabled={disabled} className="block-fields">
     <legend>コードブロック</legend>

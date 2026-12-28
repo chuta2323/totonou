@@ -17,7 +17,7 @@ type NodeFormat = Node['format'];
 type Link = NonNullable<Document['crossLinks']>[number];
 type NodeContent = Pick<Node, 'text' | 'children' | 'note' | 'block' | 'format'> & {id: string | null};
 /** @brief Dimensions and display content measured before node positioning. */
-interface MeasureContent {
+export interface MeasureContent {
   image: {src: string; alt: string} | null; table: {rows: string[][]; align: string[]} | null;
   block: Block | null;
   task: {checked: boolean; body: string} | null; ordinal?: number;
@@ -1599,7 +1599,12 @@ const Tree = (() => {
      * @return 配置用部分木 */
     function measure(item: NodeContent, depth = 0): MeasuredNode {
       const id = item.id ?? DOCUMENT_ROOT_ID;
-      const content = editorSize?.baseNodes?.get(id) ?? measureContent(item);
+      const cache = editorSize?.baseNodes;
+      let content = cache?.get(id);
+      if (!content) {
+        content = measureContent(item);
+        cache?.set(id, content);
+      }
       const editing = editorSize && editorSize.id === id;
       const w = editing ? editorSize.w : content.w, h = editing ? editorSize.h : content.h;
       widths[depth] = Math.max(widths[depth] ?? 0,w);
@@ -1633,6 +1638,7 @@ const Tree = (() => {
     }
     place(center, PAD, PAD + totalH / 2, null);
     const width = nodes.reduce((max, item) => Math.max(max, item.x + item.w + (item.hiddenCount ? 74 : controlWidth)), 0) + PAD;
+    if (!doc.crossLinks?.length) return {nodes, edges, crossLinks: [], width, height: totalH + PAD * 2};
     const byId = new Map(nodes.map(node=>[node.id ?? DOCUMENT_ROOT_ID,node]));
     const crossLinks = (doc.crossLinks ?? []).filter(link=>byId.has(link.from)&&byId.has(link.to)).map(link=>({from:byId.get(link.from)!,to:byId.get(link.to)!}));
     return {nodes, edges, crossLinks, width, height: totalH + PAD * 2};

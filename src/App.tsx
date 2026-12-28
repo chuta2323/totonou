@@ -5,7 +5,6 @@ import {lazy, Suspense, useCallback,useEffect,useMemo,useRef,useState, type Keyb
 import {flushSync} from 'react-dom';
 import {ROOT_ID, Tree, writeDocument, type Edit, type Insertion, type MediaKind} from './domain/document.ts';
 import {prepareImage} from './platform/browser/embedded-image.ts';
-import {BlockFields, ImageFields, TableFields} from './components/MediaEditor.tsx';
 import {useEditorHeight} from './components/useEditorHeight.ts';
 import {useInlineEditor} from './components/useInlineEditor.ts';
 import {Header, type OutputFormat} from './components/Header.tsx';
@@ -18,6 +17,7 @@ import {insertText, renameText, previewEntry, PENDING_ENTRY_ID} from './applicat
 import {applyEdit, applyMarkdown, parseMarkdownDraft, UnmatchedArrows} from './application/commands.ts';
 import type {Platform,Snapshot} from './platform/types.ts';
 
+const MediaEditor = lazy(() => import('./components/MediaEditor.tsx'));
 const MarkdownEditor = lazy(async () => ({default: (await import('./components/Markdown/Editor.tsx')).MarkdownEditor}));
 const PrintView = lazy(async () => ({default: (await import('./components/PrintView.tsx')).PrintView}));
 
@@ -109,9 +109,12 @@ export function App({platform}:{platform:Platform}) {
   const preview = useMemo(() => state && editingInline && draftKind === 'new-node'
     ? previewEntry(state.doc, selected, placement) : state?.doc,
     [state?.doc, editingInline, draftKind, selected, placement]);
+  // Only the editor dimensions change while typing. Insertion can renumber siblings.
+  const baseNodes = useMemo(() => editingInline ? new Map<string, import('./domain/tree.ts').MeasureContent>() : undefined,
+    [editingInline, preview, nodeWidth, measureRun]);
   const displayedLayout = useMemo(() => preview && editingInline
-    ? Tree.layout(preview, folded, nodeWidth, measureRun, {id: inlineId, ...editorSize}, !wide || !evenSpacing, CONTROL_WIDTH)
-    : layout, [preview, editingInline, folded, nodeWidth, measureRun, inlineId, editorSize, wide, evenSpacing, layout]);
+    ? Tree.layout(preview, folded, nodeWidth, measureRun, {id: inlineId, ...editorSize, baseNodes}, !wide || !evenSpacing, CONTROL_WIDTH)
+    : layout, [baseNodes, preview, editingInline, folded, nodeWidth, measureRun, inlineId, editorSize, wide, evenSpacing, layout]);
   const focusMembers = useMemo(() => {
     const item = focusId && state && Tree.find(state.doc.roots, focusId)?.item;
     if (!item) return;
@@ -804,10 +807,10 @@ export function App({platform}:{platform:Platform}) {
       <form onSubmit={event => {event.preventDefault(); commitDraft();}}>
         {draftKind === 'note' && <label>注釈<textarea autoFocus rows={6} value={draft} disabled={state.busy}
           onChange={event => setDraft(event.target.value)}/></label>}
-        {draftKind === 'table' ? <TableFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : draftKind === 'image' ? <ImageFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : draftKind === 'block' ? <BlockFields value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
-          : null}
+        {(draftKind === 'table' || draftKind === 'image' || draftKind === 'block') &&
+          <Suspense fallback={<span role="status">読み込み中…</span>}>
+            <MediaEditor kind={draftKind} value={draft} change={setDraft} disabled={Boolean(state.busy)}/>
+          </Suspense>}
         {error && <div role="alert">{error}</div>}
         <div className="dialog-actions">
           <button type="button" disabled={state.busy} onClick={() => {setDraft(null); setError('');}}>取消</button>

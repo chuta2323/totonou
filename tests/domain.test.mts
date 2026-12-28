@@ -147,3 +147,22 @@ test('short footnote IDs avoid collisions and preserve legacy notes', () => {
   assert.ok(source.includes('[^2]: メモ'));
   assert.equal(readDocument(source, 'markdown').note, 'メモ');
 });
+
+/** @brief Resizing an inline editor must preserve placement without remeasuring adjacent text. */
+test('reuse text measurements only within one inline preview', () => {
+  const doc = readDocument(JSON.stringify({schemaVersion: 1, title: 'Map', roots: Array.from({length: 200}, (_, i) => ({text: 'Node' + i, children: []}))}), 'json');
+  const baseNodes = new Map();
+  let calls = 0;
+  const measure = (run: {text: string}) => {
+    calls++;
+    return run.text.length * 8;
+  };
+  const editor = {id: doc.roots[0].id, w: 80, h: 48};
+  Tree.layout(doc, null, 180, measure, {...editor, baseNodes});
+  assert.equal(calls, 201);
+  calls = 0;
+  const resized = {...editor, w: 150, h: 88};
+  const cached = Tree.layout(doc, null, 180, measure, {...resized, baseNodes});
+  assert.equal(calls, 0);
+  assert.deepEqual(cached, Tree.layout(doc, null, 180, measure, resized));
+});
