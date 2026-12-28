@@ -166,3 +166,25 @@ test('reuse text measurements only within one inline preview', () => {
   assert.equal(calls, 0);
   assert.deepEqual(cached, Tree.layout(doc, null, 180, measure, resized));
 });
+
+test('nested extension fields survive JSON edits without affecting ordinary documents', () => {
+  const source = {schemaVersion: 1, titleHeading: true, title: '文書', roots: [{text: '親', children: [{text: '子', children: []}]}], crossLinks: []};
+  const plain = readDocument(JSON.stringify(source), 'json');
+  assert.equal(plain.jsonExtras, undefined);
+  assert.deepEqual(JSON.parse(writeDocument(plain, 'json')), source);
+  const extension = {id: 'external', nested: [0, false, null]};
+  Object.assign(source.roots[0].children[0], {extension});
+  const doc = readDocument('\uFEFF' + JSON.stringify(source), 'json');
+  const changed = editDocument(doc, {kind: 'rename', id: doc.roots[0].children[0].id, text: '更新'});
+  source.roots[0].children[0].text = '更新';
+  assert.deepEqual(JSON.parse(writeDocument(changed, 'json')), source);
+});
+
+test('plain inline text keeps UTF-16 offsets and Markdown delimiters still parse', () => {
+  const text = '日本語🌳';
+  assert.deepEqual(Tree.inlineRuns(text, true), [{kind: 'text', text, start: 0, end: text.length}]);
+  assert.deepEqual(Tree.inlineRuns(''), []);
+  assert.equal(Tree.inlineRuns('**太字**')[0].kind, 'bold');
+  assert.equal(Tree.inlineRuns('[外部](https://example.com)')[0].kind, 'link');
+  assert.equal(Tree.inlineRuns('\\*')[0].text, '*');
+});

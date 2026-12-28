@@ -12,13 +12,10 @@ interface JsonExtras {
 }
 
 /** @brief JSON node shape used by the existing file format. */
-interface JsonNode {
+export interface JsonNode {
   children: JsonNode[];
   [key: string]: unknown;
 }
-
-const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'roots', 'crossLinks', 'note', 'markdownSource']);
-const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
 
 /** @brief Legacy layout result. */
 export interface Position {id: string | null; text: string; x: number; y: number; w: number; h: number; root: boolean; depth: number; task?: {checked: boolean; body: string}; childCount: number; table?: {rows: string[][]; align: string[]}; lines: string[]; styledLines: TextRun[][]; note?: string; noteBox?: {x:number;y:number;w:number;h:number}; image?: {src:string;alt:string}}
@@ -43,34 +40,9 @@ export const ROOT_ID = Tree.DOCUMENT_ROOT_ID;
  * @param [in] name File name
  * @return Parsed document */
 export function readDocument(raw: string, format: Format, name = ''): Document {
-  const doc = Tree.parse(raw, format, name);
+  const doc = Tree.parse(raw, format, name, true);
   if (format === 'markdown') {
     doc.originalMarkdown = raw;
-    return doc;
-  }
-
-  const json = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, unknown> & {roots: JsonNode[]};
-  const nodes: JsonExtras['nodes'] = {};
-  /** @brief Preserve fields the legacy parser does not model. */
-  function retainFields(source: JsonNode[], parsed: Node[]) {
-    parsed.forEach((node, index) => {
-      const original = source[index];
-      const extras = Object.fromEntries(Object.entries(original).filter(([key]) => !NODE_FIELDS.has(key)));
-      if (Object.keys(extras).length) {
-        nodes[node.id] = extras;
-      }
-      retainFields(original.children, node.children);
-    });
-  }
-  retainFields(json.roots, doc.roots);
-  doc.jsonExtras = {document: Object.fromEntries(Object.entries(json).filter(([key]) => !DOCUMENT_FIELDS.has(key))), nodes};
-  if (doc.warning) {
-    const warnings = doc.warning.split('\n').filter(item => item !== 'JSONの補助情報は保持しません。');
-    if (warnings.length) {
-      doc.warning = warnings.join('\n');
-    } else {
-      delete doc.warning;
-    }
   }
   return doc;
 }
@@ -104,9 +76,9 @@ export function writeDocument(doc: Document, format: Format): string {
 /** @brief Compare document meaning without generated IDs or raw text formatting. */
 function sameContent(first: Document, second: Document): boolean {
   function comparable(model: Document) {
-    const value = JSON.parse(Tree.toJson(Tree.parse(Tree.toJson(model), 'json')));
-    delete value.markdownSource;
-    return JSON.stringify(value);
+    const normalized = Tree.parse(Tree.toJson(model), 'json');
+    delete normalized.markdownSource;
+    return Tree.toJson(normalized);
   }
   return comparable(first) === comparable(second);
 }

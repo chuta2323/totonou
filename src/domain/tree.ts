@@ -1,5 +1,5 @@
 /** @file @brief 共通階層モデル、ファイル形式変換、マップ配置。 */
-import type {Document, Node, Position, Edge, Block} from './document.ts';
+import type {JsonNode, Document, Node, Position, Edge, Block} from './document.ts';
 
 /** @brief A text run with Markdown presentation and optional source bounds. */
 interface RunData {
@@ -331,7 +331,7 @@ const Tree = (() => {
         imageTotal += image.src.length;
         if (++images > MAX_IMAGES || imageTotal > MAX_IMAGE_TOTAL) throw Error('埋め込み画像の合計上限を超えています。');
       }
-      if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text) || item.text.split('\n').some(line=>!line.trim()) || (item.format === 'heading' && item.text.includes('\n')))) throw Error('項目は1〜'+MAX_LABEL+'文字、空行なしで入力してください。見出しは1行のみです。');
+      if (!table && !block && (!item.text.trim() || (!image && item.text.length > MAX_LABEL) || /[^\u0009\u000A\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(item.text) || (item.text.includes('\n') && item.text.split('\n').some(line=>!line.trim())) || (item.format === 'heading' && item.text.includes('\n')))) throw Error('項目は1〜'+MAX_LABEL+'文字、空行なしで入力してください。見出しは1行のみです。');
       const text = !table && !block && !image && item.text.includes('\n') ? item.text.split('\n').map(line=>line.trim()).join('\n') : item.text;
       if (item.format !== undefined && !['heading', 'list', 'ordered'].includes(item.format)) throw Error('項目の書式が正しくありません。');
       if (item.number !== undefined && (!Number.isSafeInteger(item.number) || item.number < 0 || item.number > 999999999 || item.format !== 'ordered')) throw Error('番号付きリストの番号が不正です。');
@@ -930,12 +930,35 @@ const Tree = (() => {
     }
     return doc;
   }
+  const DOCUMENT_FIELDS = new Set(['schemaVersion', 'titleHeading', 'title', 'roots', 'crossLinks', 'note', 'markdownSource']);
+  const NODE_FIELDS = new Set(['id', 'text', 'children', 'format', 'block', 'number', 'note']);
+
+  /** @brief Bind unknown JSON fields to stable IDs only when metadata exists.
+   * @param [in,out] doc Normalized document.
+   * @param [in] json Original parsed data. */
+  function retainMetadata(doc: Document, json: Record<string, unknown> & {roots: JsonNode[]}) {
+    const nodes: NonNullable<Document['jsonExtras']>['nodes'] = {};
+    /** @brief Preserve fields the legacy parser does not model. */
+    function retainFields(source: JsonNode[], parsed: Node[]) {
+      parsed.forEach((node, index) => {
+        const original = source[index];
+        const extras = Object.fromEntries(Object.entries(original).filter(([key]) => !NODE_FIELDS.has(key)));
+        if (Object.keys(extras).length) {
+          nodes[node.id] = extras;
+        }
+        retainFields(original.children, node.children);
+      });
+    }
+    retainFields(json.roots, doc.roots);
+    doc.jsonExtras = {document: Object.fromEntries(Object.entries(json).filter(([key]) => !DOCUMENT_FIELDS.has(key))), nodes};
+  }
   /** @brief 入力形式を判定し階層へ変換する。
    * @param [in] source ファイル内容
    * @param [in] format 形式
    * @param [in] filename ファイル名
+   * @param [in] preserveMetadata JSONの補助情報を編集用に保持するか
    * @return ドキュメント */
-  function parse(source: string, format: string, filename = ''): Document {
+  function parse(source: string, format: string, filename = '', preserveMetadata = false): Document {
     if (source.length > MAX_JSON_SOURCE_LENGTH) throw Error('ファイルが大きすぎます（最大2400万文字）。');
     source = source.replace(/^\uFEFF/, '');
     const title = filename.replace(/\.[^.]+$/, '') || '無題';
@@ -1003,13 +1026,15 @@ const Tree = (() => {
         loadArrows(result,data.crossLinks);
       }
       const stack = [...data.roots];
-      let ignored = Object.keys(data).some(key => !['schemaVersion', 'title', 'roots', 'markdownSource', 'titleHeading', 'note', 'crossLinks'].includes(key));
+      let ignored = Object.keys(data).some(key => !DOCUMENT_FIELDS.has(key));
       while (stack.length && !ignored) {
         const item = stack.pop();
-        ignored = Object.keys(item).some(key => !['id', 'text', 'children', 'format','block','number','note'].includes(key));
+        ignored = Object.keys(item).some(key => !NODE_FIELDS.has(key));
         stack.push(...item.children);
       }
-      if (ignored) {
+      if (ignored && preserveMetadata) {
+        retainMetadata(result, data);
+      } else if (ignored) {
         result.warning = [result.warning, 'JSONの補助情報は保持しません。'].filter(Boolean).join('\n');
       }
       return result;
@@ -1255,6 +1280,9 @@ const Tree = (() => {
   function inlineRuns(source: string, withRanges: true): RangedRun[];
   function inlineRuns(source: string, withRanges?: false): TextRun[];
   function inlineRuns(source: string, withRanges = false): TextRun[] {
+    if (source && !/[\\`*_~\[]/.test(source)) {
+      return [withRanges ? {kind:'text', text:source, start:0, end:source.length} : {kind:'text', text:source}];
+    }
     const pattern = /\\([!-/:-@\[-\x60{-~])|\x60([^\x60]+)\x60|\*\*\*([^*]+)\*\*\*|___([^_]+)___|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_|!?\[([^\]]+)\]\(([^()\s]+)\)/g;
     const runs: TextRun[] = [];
     let end = 0;
