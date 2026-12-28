@@ -55,7 +55,11 @@ async function verifyWebview(folder) {
     await root.filter({hasText:'BeforeWebview'}).waitFor({timeout:10000});
     await vscode.commands.executeCommand('redo');
     await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
+    console.log('PASS actual VS Code Webview map edit, save, undo and redo');
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    console.log('Opening a new untitled map');
     await vscode.commands.executeCommand('totonou.newDocument');
+    console.log('New Document command completed');
     await waitFor(async () => {
       for (const page of browser.contexts().flatMap(context => context.pages())) {
         for (const candidate of page.frames()) {
@@ -64,7 +68,7 @@ async function verifyWebview(folder) {
       }
     }, '新規文書がマップで開きません。');
     assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.input.uri.scheme, 'untitled');
-    console.log('PASS actual VS Code Webview map edit, save, undo and redo');
+    console.log('PASS untitled map displayed');
   } finally {
     await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     await browser.close();
