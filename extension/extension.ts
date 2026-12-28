@@ -1,5 +1,6 @@
 /** @file @brief VS Code text-document adapter; one WorkspaceEdit per logical edit. */
 import * as vscode from 'vscode';
+import {readDocument, writeDocument} from '../src/domain/document.ts';
 import * as fs from 'node:fs/promises';
 import * as crypto from 'node:crypto';
 
@@ -27,9 +28,42 @@ export async function replaceDocument(document: vscode.TextDocument, version: nu
   if(!await vscode.workspace.applyEdit(edit))throw Error('変更を反映できませんでした。');
 }
 
+/** @brief Open a distinct untitled text model so VS Code owns history and dirty state. */
+async function newDocument() {
+  const content = JSON.stringify({schemaVersion: 1, titleHeading: true, title: '無題', roots: [], crossLinks: []}, null, 2);
+  const document = await vscode.workspace.openTextDocument({language: 'json', content});
+  await vscode.commands.executeCommand('vscode.openWith', document.uri, 'totonou.editor', {preview: false});
+}
+
+/** @brief Save an untitled map in the format selected by the destination extension.
+ * @param [in] document Current untitled JSON model.
+ * @param [in] panel Editor that requested the save. */
+async function saveNewDocument(document: vscode.TextDocument, panel: vscode.WebviewPanel) {
+  const version = document.version;
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const uri = await vscode.window.showSaveDialog({
+    defaultUri: folder && vscode.Uri.joinPath(folder, '無題.json'),
+    filters: {JSON: ['json'], Markdown: ['md']},
+  });
+  if (!uri) return;
+  if (!/\.(json|md)$/i.test(uri.path)) throw Error('拡張子は .json または .md を指定してください。');
+  if (!panel.active || document.version !== version) throw Error('文書が変わりました。もう一度保存してください。');
+  if (vscode.workspace.textDocuments.some(item => item.uri.toString() === uri.toString() && item.isDirty)) {
+    throw Error('保存先に未保存の変更があります。');
+  }
+  const text = document.getText();
+  const data = /\.md$/i.test(uri.path) ? writeDocument(readDocument(text, 'json'), 'markdown') : text;
+  await vscode.workspace.fs.writeFile(uri, Buffer.from(data, 'utf8'));
+  if (panel.active && document.version === version) {
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  }
+  await vscode.commands.executeCommand('vscode.openWith', uri, 'totonou.editor', {preview: false});
+}
+
 /** @brief Register a shared webview editor.
  * @param [in] context Extension context */
 export function activate(context: vscode.ExtensionContext) {
+  context.subscriptions.push(vscode.commands.registerCommand('totonou.newDocument', newDocument));
   const provider: vscode.CustomTextEditorProvider = {
     async resolveCustomTextEditor(document,panel) {
       const dist=vscode.Uri.joinPath(context.extensionUri,'dist');
@@ -55,6 +89,10 @@ export function activate(context: vscode.ExtensionContext) {
           if(message.type==='edit'){
             await replaceDocument(document,message.version,message.text);
           } else if(message.type==='save'){
+            if (document.isUntitled) {
+              await saveNewDocument(document, panel);
+              return;
+            }
             if(!await document.save())throw Error('保存できませんでした。');
           } else if(message.type==='undo'||message.type==='redo'){
             if(!panel.active)throw Error('対象エディターがアクティブではありません。');

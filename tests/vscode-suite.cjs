@@ -51,10 +51,19 @@ async function verifyWebview(folder) {
       const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
       return JSON.parse(text).title === 'AfterWebview';
     }, 'Webviewの保存がファイルに反映されません。');
-    await frame.getByRole('button', {name:'Undo', exact:true}).click({timeout:10000});
+    await vscode.commands.executeCommand('undo');
     await root.filter({hasText:'BeforeWebview'}).waitFor({timeout:10000});
-    await frame.getByRole('button', {name:'Redo', exact:true}).click({timeout:10000});
+    await vscode.commands.executeCommand('redo');
     await root.filter({hasText:'AfterWebview'}).waitFor({timeout:10000});
+    await vscode.commands.executeCommand('totonou.newDocument');
+    await waitFor(async () => {
+      for (const page of browser.contexts().flatMap(context => context.pages())) {
+        for (const candidate of page.frames()) {
+          if (await candidate.locator('[data-root=true]').filter({hasText:'無題'}).isVisible().catch(() => false)) return true;
+        }
+      }
+    }, '新規文書がマップで開きません。');
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.input.uri.scheme, 'untitled');
     console.log('PASS actual VS Code Webview map edit, save, undo and redo');
   } finally {
     await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');

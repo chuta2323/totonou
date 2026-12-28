@@ -7,9 +7,9 @@ test('edit, history, persistence, isolation and offline restart',async({page,con
   await page.getByRole('textbox',{name:'項目名'}).fill('変更済み');
   await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Undo'}).click();
+  await page.keyboard.press('Control+z');
   await expect(page.getByRole('button',{name:'無題',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Redo'}).click();
+  await page.keyboard.press('Control+Shift+z');
   await expect(page.getByRole('button',{name:'変更済み',exact:true})).toBeVisible();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
@@ -63,9 +63,9 @@ test('no-recovery isolates the document, history and draft from storage', async 
   await page.getByRole('textbox', {name: '項目名'}).fill('隔離モード');
   await page.getByRole('textbox', {name: '項目名'}).press('F2');
   await expect(page.getByRole('button', {name: '隔離モード', exact: true})).toBeVisible();
-  await page.getByRole('button', {name: 'Undo'}).click();
+  await page.keyboard.press('Control+z');
   await expect(item).toBeVisible();
-  await page.getByRole('button', {name: 'Redo'}).click();
+  await page.keyboard.press('Control+Shift+z');
   await expect(page.getByRole('button', {name: '隔離モード', exact: true})).toBeVisible();
   expect(await page.evaluate(() => window.storageCalls)).toEqual([]);
   await page.reload();
@@ -88,7 +88,7 @@ test('legacy JSON keeps structure, links and unknown metadata', async ({page}) =
   await page.getByRole('button', {name: '親', exact: true}).click();
   await page.getByRole('button', {name: 'チェック項目', exact: true}).click();
   await page.getByRole('button', {name: '完了にする'}).click();
-  await page.getByRole('button', {name: 'Undo'}).click();
+  await page.keyboard.press('Control+z');
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name: '保存', exact: true}).click();
   await page.getByRole('button', {name: 'JSON', exact: true}).click();
@@ -264,7 +264,7 @@ test('table and text drafts survive reload without entering undo history before 
   await expect(page.getByRole('textbox', {name: '3行1列', exact: true})).toHaveValue('数学');
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect(page.getByRole('button', {name: /科目.*数学/})).toBeVisible();
-  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await page.keyboard.press('Control+z');
   await expect(page.getByRole('button', {name: /科目.*数学/})).toHaveCount(0);
 });
 
@@ -388,7 +388,7 @@ test('structured clipboard copies a branch in one undo step without dropping its
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
   expect(saved.roots[1].custom).toBe(5);
   expect(saved.crossLinks).toHaveLength(2);
-  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await page.keyboard.press('Control+z');
   await expect(parent).toHaveCount(1);
 });
 
@@ -418,7 +418,7 @@ test('migrates legacy zoom, scroll and collapsed branches without altering the o
     ], crossLinks: []}};
   await page.addInitScript(value => localStorage.setItem('totonou:recovery:/one/', value), JSON.stringify(legacy));
   await page.goto('/one/');
-  await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('170');
+  await expect(page.getByRole('button', {name: '等倍に戻す'})).toHaveText('170%');
   await expect(page.getByRole('button', {name: '一時非表示', exact: true})).toHaveCount(0);
   await expect.poll(() => page.locator('.map-viewport').evaluate(element => element.scrollLeft)).toBe(125);
   await page.locator('.map-viewport').evaluate(element => { element.scrollLeft = 190; });
@@ -445,6 +445,8 @@ test('map display controls, checklist toggling and keyboard undo work independen
   await expect(page.getByRole('button', {name: '完了にする', exact: true})).toBeVisible();
   await page.getByRole('combobox', {name: 'ノードの最大幅'}).selectOption('120');
   await expect(page.getByRole('combobox', {name: 'ノードの最大幅'})).toHaveValue('120');
+  await page.getByRole('button', {name: '等倍に戻す'}).click();
+  await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('100');
   await page.getByRole('button', {name: '全体表示', exact: true}).click();
   await expect(page.getByRole('slider', {name: '倍率'})).toHaveValue('100');
 });
@@ -461,7 +463,7 @@ test('new document asks before replacing content and supports undo', async ({pag
   page.once('dialog', dialog => dialog.accept());
   await button.click();
   await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toHaveCount(0);
-  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await page.keyboard.press('Control+z');
   await expect(page.getByRole('button', {name: '新しい項目', exact: true})).toBeVisible();
 });
 
@@ -497,7 +499,7 @@ for (const hasTouch of [false, true]) {
       }
       await expect(parent).toHaveCount(0);
       await expect(child).toHaveCount(0);
-      await page.getByRole('button', {name: 'Undo'}).click();
+      await page.keyboard.press('Control+z');
       await expect(child).toBeVisible();
     });
   });
@@ -530,7 +532,7 @@ test('node entry confirms one edit at a time and continues with child and siblin
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('totonou-phase1:/one/:document')));
   expect((await read()).roots.map(child => child.text)).toEqual(['最初の子', '次の子']);
   expect((await read()).roots[1].children[0].text).toBe('孫ノード');
-  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await page.keyboard.press('Control+z');
   expect((await read()).roots[1].children).toHaveLength(0);
 });
 
@@ -642,7 +644,7 @@ test('compact toolbar keeps the map usable and opens notes in place', async ({pa
   await note.fill('変更済み');
   await page.getByRole('button', {name: '確定', exact: true}).click();
   await expect(page.getByRole('button', {name: '注釈を表示・編集: 変更済み'})).toBeVisible();
-  await page.getByRole('button', {name: 'Undo', exact: true}).click();
+  await page.keyboard.press('Control+z');
   await expect(page.getByRole('button', {name: '注釈を表示・編集: 確認事項'})).toBeVisible();
 });
 
@@ -660,6 +662,7 @@ test('save menu downloads each format', async ({page}) => {
 test('header and footer separate document commands from map controls', async ({page}) => {
   await page.goto('/one/');
   const header = page.locator('header');
+  await expect(header.getByRole('button', {name: /Undo|Redo/})).toHaveCount(0);
   await expect(header.locator('.view-tools [aria-label="キーボードショートカット"]')).toBeVisible();
   await expect(header.locator('.document-line, .paste-import, .map-tools')).toHaveCount(0);
   for (const width of [320, 390, 1024]) {
@@ -900,7 +903,8 @@ test('mobile software Return keeps a focused sibling entry and preserves page sc
     await page.goto('http://127.0.0.1:4173/one/');
     const meta = page.locator('meta[name=viewport]');
     const originalMeta = await meta.getAttribute('content');
-    const slider = page.getByRole('slider', {name: '倍率'});
+    const slider = page.locator('.zoom-control input');
+    await expect(slider).toBeHidden();
     await page.getByRole('button', {name: '縮小', exact: true}).tap();
     await expect(slider).toHaveValue('90');
     await page.getByRole('button', {name: 'この項目の子を入力'}).tap();
@@ -1014,6 +1018,8 @@ test.describe('compact touch editors', () => {
     const labels = await panel.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
     expect(labels).toEqual(['枝をコピー', '貼り付け', '削除', '注釈', '矢印', 'その他の編集操作']);
     await panel.getByRole('button', {name: 'その他の編集操作'}).tap();
+    await expect(panel.getByLabel('Undo')).toBeVisible();
+    await expect(panel.getByLabel('Redo')).toBeVisible();
     for (const name of ['注釈', '表を追加', 'コードブロックを追加']) {
       await panel.getByRole('button', {name, exact: true}).tap();
       await expect(dialog).toBeVisible();
@@ -1102,7 +1108,7 @@ test('arrow endpoint click and drag reconnect one link with undo', async ({page}
   await arrow.click();
   await page.getByRole('button', {name:'丙',exact:true}).click();
   expect(await links()).toEqual([{from:[0],to:[2]}]);
-  await page.getByLabel('Undo').click();
+  await page.keyboard.press('Control+z');
   expect(await links()).toEqual([{from:[0],to:[1]}]);
   await arrow.click();
   await page.getByLabel('始点を変更').dragTo(page.getByRole('button', {name:'丙',exact:true}));

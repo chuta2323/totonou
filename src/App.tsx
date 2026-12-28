@@ -173,6 +173,26 @@ export function App({platform}:{platform:Platform}) {
       platform.writeDraft?.(undefined, state.revision);
     }
   }, [platform, state?.doc, state?.revision, draft, draftKind, sourceDraft, selected, draftRevision, insertMedia, placement]);
+  // After closing a dialog or deleting a node the browser can return focus to the page.
+  useEffect(() => {
+    function pageHistory(event: globalThis.KeyboardEvent) {
+      if (event.target === document.body && platform.kind === 'vscode' && !state?.busy && draft === null &&
+          sourceDraft === undefined && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' &&
+          !event.shiftKey && !event.altKey && !event.defaultPrevented) {
+        event.preventDefault();
+        platform.save();
+        return;
+      }
+      if (event.target !== document.body || state?.busy || draft !== null || sourceDraft !== undefined ||
+          event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      (key === 'y' || event.shiftKey ? platform.redo : platform.undo)();
+    }
+    window.addEventListener('keydown', pageHistory);
+    return () => window.removeEventListener('keydown', pageHistory);
+  }, [state?.busy, draft, sourceDraft, platform]);
   const target = layout?.nodes.find(node => (node.id ?? ROOT_ID) === selected) ?? layout?.nodes[0];
   const id = target?.id ?? ROOT_ID;
   const canClipboard = Boolean(state && !markdown && !state.busy && draft === null && !arrowStart && state.format === 'json');
@@ -557,11 +577,11 @@ export function App({platform}:{platform:Platform}) {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (platform.kind === 'vscode' && shortcut && event.key.toLowerCase() === 's' &&
-        (draft !== null || sourceDraft !== undefined)) {
+    if (platform.kind === 'vscode' && shortcut && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
       event.preventDefault();
       if (sourceDraft !== undefined) void saveSource(false, true);
-      else commitDraft(true);
+      else if (draft !== null) commitDraft(true);
+      else platform.save();
       return;
     }
     const input = event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches('input, textarea, select'));
@@ -827,6 +847,10 @@ export function App({platform}:{platform:Platform}) {
         <button disabled={!editable || state.busy} aria-label="注釈" title="注釈" onClick={() => editNote()}><EditorIcon name="note"/></button>
         {!wide && arrowButton}
         {!wide && <button aria-label="その他の編集操作" aria-expanded={moreActions} onClick={() => setMoreActions(!moreActions)}>⋯</button>}
+        {!wide && moreActions && <div className="node-formats" role="group" aria-label="編集履歴">
+          <button disabled={state.busy || state.canUndo === false} title="元に戻す" aria-label="Undo" onClick={platform.undo}><EditorIcon name="undo"/></button>
+          <button disabled={state.busy || state.canRedo === false} title="やり直す" aria-label="Redo" onClick={platform.redo}><EditorIcon name="redo"/></button>
+        </div>}
         {(wide || moreActions) && <>
         {state.format === 'json' && <>
           <button disabled={state.busy || (!editable && !table)} aria-label={table ? '表を編集' : '表を追加'} title={table ? '表を編集' : '表を追加'} onClick={() => beginMedia('table')}><EditorIcon name="table"/></button>

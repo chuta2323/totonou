@@ -76,8 +76,6 @@ export function Header({platform, state, editing, markdown, toggleView, copyDocu
         aria-label={markdown ? 'Mindmapへ' : 'Markdownへ'} onClick={toggleView}><EditorIcon name={markdown ? 'map' : 'markdown'}/></button>
       <div className="spacer"/>
       <button type="button" aria-label="キーボードショートカット" title="キーボードショートカット" aria-expanded={shortcutHelp} aria-controls="shortcutPanel" onClick={toggleHelp}><EditorIcon name="keyboard"/></button>
-    <button disabled={disabled || state.canUndo === false} title="元に戻す" aria-label="Undo" onClick={platform.undo}><EditorIcon name="undo"/></button>
-    <button disabled={disabled || state.canRedo === false} title="やり直す" aria-label="Redo" onClick={platform.redo}><EditorIcon name="redo"/></button>
     </div>
   </header>;
 }

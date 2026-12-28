@@ -1,6 +1,6 @@
 {
   "name": "totonou-editor",
-  "version": "7.2.0",
+  "version": "7.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -37,6 +37,13 @@
     "onCustomEditor:totonou.editor"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "totonou.newDocument",
+        "category": "totonou.",
+        "title": "New Document"
+      }
+    ],
     "customEditors": [
       {
         "viewType": "totonou.editor",
