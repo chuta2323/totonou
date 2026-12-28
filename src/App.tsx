@@ -871,7 +871,7 @@ export function App({platform}:{platform:Platform}) {
       <button onClick={platform.discardRecoveryDraft}>下書きを破棄</button>
     </aside>}
     </div>
-    <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart?.previous ? '端点をドラッグするか、接続するノードを選択してください。余白で取消。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom}
+    <Footer message={copyNotice || error || (platform.kind === 'vscode' && (draft !== null || sourceDraft !== undefined) && !state.busy ? '未確定の入力があります。確定してから保存してください。' : arrowStart?.previous ? '端点をドラッグするか、接続するノードを選択してください。余白で取消。' : arrowStart ? '矢印の接続先を選択してください。' : state.status)} count={itemCount} zoom={zoom} changeZoom={setZoom} fitView={() => fitMap.current?.()}
       mapControls={!markdown && <div className="map-controls" aria-label="表示設定">
         <label>最大幅 <select aria-label="ノードの最大幅" value={nodeWidth}
           onChange={event => changePreferences(Number(event.target.value), evenSpacing)}>
@@ -879,7 +879,6 @@ export function App({platform}:{platform:Platform}) {
         </select></label>
         {wide && <button aria-pressed={evenSpacing} aria-label="等間隔" title="等間隔" onClick={() => changePreferences(nodeWidth, !evenSpacing)}><EditorIcon name="align"/></button>}
         <button aria-pressed={Boolean(focusMembers)} disabled={id === ROOT_ID && !focusMembers} aria-label="フォーカス" title="フォーカス" onClick={toggleFocus}><EditorIcon name="focus"/></button>
-        <button aria-label="全体表示" title="全体表示" onClick={() => fitMap.current?.()}><EditorIcon name="fit"/></button>
       </div>}/>
   </div>;
 }

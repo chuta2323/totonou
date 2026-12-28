@@ -77,7 +77,7 @@
 .map-tools { margin-left: auto; justify-content: flex-end; flex-wrap: wrap; }
 footer [role="status"] { display: flex; gap: 1px 10px; flex-wrap: wrap; }
 footer .map-tools button { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 5px; font-size: 16px; }
-footer .zoom-control button { border-radius: 50%; }
+footer .zoom-control .zoom-step { width: 22px; height: 22px; border-radius: 50%; font-size: 14px; line-height: 1; }
 footer .map-tools svg { width: 18px; height: 18px; }
 footer .map-controls { gap: 4px; }
 footer .map-controls select { height: 24px; }
@@ -132,7 +132,7 @@ footer { padding: 2px 14px; border-top: 1px solid var(--line); }
 
 .node-actions.docked { position: relative; inset: auto !important; flex-shrink: 0; align-self: center; }
 .zoom-control { display: flex; align-items: center; gap: 4px; border-left: 1px solid var(--line); padding-left: 6px; }
-footer .zoom-control .actual-size { width: 5ch; border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; }
+footer .zoom-control .actual-size { width: auto; min-width: 44px; padding-inline: 4px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 @media (pointer: coarse) {
   .map-viewport .node, .node-branch-control { touch-action: manipulation; }

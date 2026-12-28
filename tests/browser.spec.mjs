@@ -669,11 +669,18 @@ test('header and footer separate document commands from map controls', async ({p
     await page.setViewportSize({width, height: 700});
     const tools = page.locator('footer .map-tools');
     await expect(tools).toBeVisible();
-    await expect(tools.locator('.map-controls > :last-child')).toHaveAttribute('aria-label', '全体表示');
+    await expect(tools.locator('.zoom-control > :first-child')).toHaveAttribute('aria-label', '全体表示');
     await expect(tools.getByRole('button', {name: '拡大'})).toHaveCSS('border-radius', '50%');
     const box = await tools.boundingBox();
     expect(box.height).toBeLessThanOrEqual(28);
-    await expect(tools.getByRole('button', {name: '拡大'})).toHaveCSS('height', '26px');
+    for (const name of ['縮小', '拡大']) {
+      const step = tools.getByRole('button', {name});
+      await expect(step).toHaveCSS('height', '22px');
+      await expect(step).toHaveCSS('width', '22px');
+    }
+    const percentage = tools.locator('.zoom-control > :first-child + .actual-size');
+    await expect(percentage).toBeVisible();
+    expect(await percentage.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeCloseTo(width - (width > 760 ? 14 : 8), 0);
     expect(await tools.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
