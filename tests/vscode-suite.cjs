@@ -82,6 +82,18 @@ async function run(){
   console.log('Activating totonou.');
   const {replaceDocument} = await extension.activate();
   console.log('Activated totonou.');
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.TOTONOU_TEST_DEBUG_PORT);
+  for (const page of browser.contexts().flatMap(context => context.pages())) {
+    page.on('console', msg => {
+      if (/totonou|customEditor|webview/i.test(msg.text()) || msg.type()==='error') console.log('Renderer:', msg.text().slice(0,400));
+    });
+    page.on('pageerror', error => console.log('Renderer error:', String(error)));
+  }
+  console.log('Command registered:', (await vscode.commands.getCommands()).includes('totonou.newDocument'));
+  await vscode.commands.executeCommand('totonou.newDocument');
+  console.log('New Document opened');
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  await browser.close();
   const cases=[
     ['fixture.json','{"schemaVersion":1,"titleHeading":true,"title":"before","roots":[],"crossLinks":[]}','{"schemaVersion":1,"titleHeading":true,"title":"after","roots":[],"crossLinks":[]}'],
     ['fixture.md','# before\n- item\n','# after\n- item\n']
