@@ -80,7 +80,9 @@ async function run(){
   const root=vscode.workspace.workspaceFolders[0].uri;
   const extension=vscode.extensions.getExtension('chuta2323.totonou-editor');
   assert.ok(extension);
+  console.log('Activating totonou.');
   await extension.activate();
+  console.log('Activated totonou.');
   const cases=[
     ['fixture.json','{"schemaVersion":1,"titleHeading":true,"title":"before","roots":[],"crossLinks":[]}','{"schemaVersion":1,"titleHeading":true,"title":"after","roots":[],"crossLinks":[]}'],
     ['fixture.md','# before\n- item\n','# after\n- item\n']
@@ -90,6 +92,7 @@ async function run(){
     await vscode.workspace.fs.writeFile(uri,Buffer.from(before));
     const document=await vscode.workspace.openTextDocument(uri);
     await vscode.commands.executeCommand('vscode.openWith',uri,'totonou.editor');
+    console.log('Opened '+name);
     const revision=document.version;
     await replaceDocument(document,revision,after);
     assert.equal(document.getText(),after);
