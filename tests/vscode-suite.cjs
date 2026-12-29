@@ -19,6 +19,35 @@ async function waitFor(check, message, timeout = 20000) {
   throw Error(message);
 }
 
+/** @brief Check live theme changes without reloading the open document.
+ * @param [in] frame Active editor Webview in the isolated test workspace. */
+async function verifyTheme(frame) {
+  const config = vscode.workspace.getConfiguration('workbench');
+  const previous = config.inspect('colorTheme').workspaceValue;
+  try {
+    for (const [name, kind] of [['Default Light Modern', 'vscode-light'], ['Default Dark Modern', 'vscode-dark'],
+      ['Default High Contrast', 'vscode-high-contrast'], ['Default High Contrast Light', 'vscode-high-contrast-light']]) {
+      await config.update('colorTheme', name, vscode.ConfigurationTarget.Workspace);
+      await waitFor(() => frame.evaluate(expected => {
+        const body = document.body;
+        if (!body.classList.contains(expected)) return false;
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--vscode-editor-background)';
+        probe.style.color = 'var(--vscode-editor-foreground)';
+        body.append(probe);
+        const palette = getComputedStyle(probe);
+        const actual = getComputedStyle(body);
+        const matches = palette.backgroundColor === actual.backgroundColor && palette.color === actual.color;
+        probe.remove();
+        return matches && body.innerText.includes('BeforeWebview');
+      }, kind), 'Theme mismatch: ' + name, 8000);
+      console.log('PASS live theme ' + name);
+    }
+  } finally {
+    await config.update('colorTheme', previous, vscode.ConfigurationTarget.Workspace);
+  }
+}
+
 /** @brief Verify real clicks, history and save through the installed Webview bridge.
  * @param [in] folder Isolated workspace root */
 async function verifyWebview(folder) {
@@ -37,6 +66,7 @@ async function verifyWebview(folder) {
         }
       }
     }, 'VS CodeのWebviewにマップが表示されません。');
+    await verifyTheme(frame);
     const root = frame.locator('[data-root=true]');
     await root.dblclick({timeout:10000});
     await frame.getByLabel('項目名', {exact:true}).fill('AfterWebview', {timeout:10000});

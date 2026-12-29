@@ -111,9 +111,12 @@ export function activate(context: vscode.ExtensionContext) {
         save.dispose();
         receive.dispose();
       });
-      const html=await fs.readFile(vscode.Uri.joinPath(dist,'index.html').fsPath,'utf8');
+      const [html, theme] = await Promise.all([
+        fs.readFile(vscode.Uri.joinPath(dist, 'index.html').fsPath, 'utf8'),
+        fs.readFile(vscode.Uri.joinPath(context.extensionUri, 'extension', 'theme.css').fsPath, 'utf8'),
+      ]);
       const csp=`default-src 'none'; script-src 'nonce-${nonce}' ${panel.webview.cspSource}; style-src ${panel.webview.cspSource} 'unsafe-inline'; img-src ${panel.webview.cspSource} data:; font-src ${panel.webview.cspSource};`;
-      panel.webview.html=html.replace(/<link[^>]*rel="manifest"[^>]*>/g,'').replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="${csp}">`).replace(/(src|href)="\.\/([^"]+)"/g,(_,attr,path)=>`${attr}="${panel.webview.asWebviewUri(vscode.Uri.joinPath(dist,path))}"`).replace(/<script /g,`<script nonce="${nonce}" `);
+      panel.webview.html=html.replace('</head>', `<style>${theme}</style></head>`).replace(/<link[^>]*rel="manifest"[^>]*>/g,'').replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="${csp}">`).replace(/(src|href)="\.\/([^"]+)"/g,(_,attr,path)=>`${attr}="${panel.webview.asWebviewUri(vscode.Uri.joinPath(dist,path))}"`).replace(/<script /g,`<script nonce="${nonce}" `);
     }
   };
   context.subscriptions.push(vscode.window.registerCustomEditorProvider('totonou.editor',provider,{supportsMultipleEditorsPerDocument:true}));

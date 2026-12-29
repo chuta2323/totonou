@@ -1,6 +1,6 @@
 {
   "name": "totonou-editor",
-  "version": "8.0.0",
+  "version": "8.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -28,6 +28,12 @@
     "vite": "7.3.1"
   },
   "displayName": "totonou.",
+  "description": "JSONやMarkdownの文書をマインドマップとテキストで編集できる日本語エディターです。",
+  "categories": ["Visualization", "Other"],
+  "keywords": ["mindmap", "mind map", "markdown", "json", "マインドマップ"],
+  "icon": "dist/icons/icon-192.png",
+  "homepage": "https://github.com/chuta2323/totonou#readme",
+  "bugs": {"url": "https://github.com/chuta2323/totonou/issues"},
   "publisher": "chuta2323",
   "main": "extension/extension.cjs",
   "engines": {

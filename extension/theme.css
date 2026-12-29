@@ -1,0 +1,41 @@
+/** @file @brief Map VS Code's live Webview palette to the shared editor. */
+@media screen {
+  body {
+    --bg: var(--vscode-editor-background);
+    --ink: var(--vscode-editor-foreground);
+    --surface: var(--vscode-editorWidget-background, var(--bg));
+    --muted: var(--vscode-descriptionForeground, var(--ink));
+    --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, var(--muted))));
+    --branch: var(--vscode-contrastBorder, var(--vscode-descriptionForeground, var(--ink)));
+    --accent: var(--vscode-button-background, var(--ink));
+    --soft: var(--vscode-list-hoverBackground, var(--surface));
+    --signal: var(--vscode-focusBorder, var(--ink));
+    accent-color: var(--accent);
+    padding: 0;
+  }
+  body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
+  body.vscode-light, body.vscode-high-contrast-light { color-scheme: light; }
+  .node.root, .dialog-actions button[type="submit"] {
+    color: var(--vscode-button-foreground, var(--bg));
+  }
+  .note {
+    background: var(--vscode-editorHoverWidget-background, var(--surface));
+    color: var(--vscode-editorHoverWidget-foreground, var(--ink));
+    box-shadow: inset 0 0 0 1px var(--branch);
+  }
+  .shell textarea, .shell input, .shell select {
+    background-color: var(--vscode-input-background, var(--bg));
+    color: var(--vscode-input-foreground, var(--ink));
+    border-color: var(--vscode-input-border, var(--line));
+  }
+  .markdown-view .source { background: var(--bg); color: var(--ink); }
+  .output-options { color: var(--ink); }
+  .node-actions, .output-options, #shortcutPanel, .node-dialog {
+    box-shadow: 0 4px 14px var(--vscode-widget-shadow, transparent);
+  }
+  .node-dialog [role="alert"] { color: var(--vscode-errorForeground, var(--ink)); }
+  a { color: var(--vscode-textLink-foreground, var(--ink)); }
+  a:hover { color: var(--vscode-textLink-activeForeground, var(--ink)); }
+  button:focus-visible, .node.selected { outline-color: var(--vscode-contrastActiveBorder, var(--signal)); }
+  button[aria-pressed="true"] { outline: 1px solid var(--vscode-contrastActiveBorder, transparent); }
+}
