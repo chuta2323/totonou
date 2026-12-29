@@ -10,7 +10,7 @@
 
 ## 共通
 
-コピー操作では選択した内容がシステムのクリップボードに入ります。OSの同期設定をご確認ください。外部リンクを開いた場合はリンク先のサービスが、Web版の配信にはホスティング事業者が、それぞれの方針に従って通信情報を扱います。不具合報告には個人情報や機密文書を含めないでください。
+コピー操作では選択した内容がシステムのクリップボードに入ります。OSの同期設定をご確認ください。外部リンクを開いた場合はリンク先のサービスが、Web版の配信にはホスティング事業者が、それぞれの方針に従って通信情報を扱います。
 
 ## English
 
@@ -18,4 +18,4 @@ The VS Code extension uses the VS Code document model and file system. It requir
 
 The web app keeps documents, recovery data and preferences in browser storage. People sharing the same browser profile may have access. Export a JSON backup before clearing site data. Clearing data can affect other apps on the same origin.
 
-Copy operations use the system clipboard, which may sync across devices. Web hosting and external sites you visit handle connection data under their own policies. Please omit sensitive information from [public issues](https://github.com/chuta2323/totonou/issues).
+Copy operations use the system clipboard, which may sync across devices. Web hosting and external sites you visit handle connection data under their own policies.

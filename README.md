@@ -34,6 +34,6 @@ Requires VS Code 1.100.0 or later. To install manually, use **Extensions → …
 
 The web app uses its own colors and saves work in browser storage. Export JSON to back up a document or move it between devices. It does not automatically sync with VS Code.
 
-## サポート / Support
+---
 
-[不具合報告 / Issues](https://github.com/chuta2323/totonou/issues) · [変更履歴 / Changelog](https://github.com/chuta2323/totonou/blob/main/CHANGELOG.md) · [プライバシー / Privacy](https://github.com/chuta2323/totonou/blob/main/PRIVACY.md) · [MIT License](https://github.com/chuta2323/totonou/blob/main/LICENSE)
+[変更履歴 / Changelog](https://github.com/chuta2323/totonou/blob/main/CHANGELOG.md) · [プライバシー / Privacy](https://github.com/chuta2323/totonou/blob/main/PRIVACY.md) · [MIT License](https://github.com/chuta2323/totonou/blob/main/LICENSE)

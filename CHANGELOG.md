@@ -1,5 +1,10 @@
 # Changelog
 
+## 8.1.1
+
+- 拡張機能の説明と関連リンクを整理しました。
+- Updated the extension description and related links.
+
 ## 8.1.0
 
 - VS Codeの配色変更が、開いているマップとMarkdown画面に反映されます。ライト、ダーク、高コントラストに対応しました。ブラウザ版の配色は従来どおりです。
