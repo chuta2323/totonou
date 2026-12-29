@@ -1,21 +1,39 @@
 # > totonou.
 
-マインドマップで広げた考えを、同じ文書のMarkdownで整理できます。
+マインドマップで考えを広げ、同じ文書をMarkdownで整理できます。VS Codeの配色テーマに合わせて、編集中でも表示色が切り替わります。
 
-[ブラウザで開く](https://chuta2323.github.io/totonou/) · [配布ファイル](https://github.com/chuta2323/totonou/releases/latest)
+**Plan visually, then refine the same document in Markdown.** The editor follows your VS Code color theme. The interface is in Japanese.
 
-1. マップのノードをダブルクリックまたはダブルタップして編集します。「＋」で下の階層に項目を追加できます。
-2. 「Markdownへ」で文章を確認し、入力欄を離れるかマップに戻ると変更が反映されます。コードの言語・引用・水平線はMarkdownで指定します。
-3. ブラウザに編集中の文書を自動保存します。「保存」から形式（JSON・Markdown・OPML・SVG・PNG）を選択できます。JSONを選ぶと文書を手元に残せます。矢印などの構造を保持する場合や、別端末に移す場合はJSONを使います。
+![持ち物をチェックリストにしたマップ / Mind map with a packing checklist](https://raw.githubusercontent.com/chuta2323/totonou/main/docs/map.png)
 
-初回のオンライン読み込みが済むとオフラインでも利用できます。VS CodeではVSIXをインストールし、JSONまたはMarkdownを「エディターを再度開く」から totonou. で開きます。保存とUndo/RedoはVS Codeの標準操作です。
+## VS Codeで使う
 
-VS Code版はエディターの配色テーマに自動で追従します。テーマ変更は開いているマップとMarkdown画面にも反映されます。ブラウザ版の配色は固定です。
+VS Code 1.100.0以降に対応しています。手動で導入する場合は、拡張機能ビューの「…」から「VSIXからのインストール」を選びます。
 
-VS Codeで新規作成するには、コマンドパレット（Ctrl / ⌘ + Shift + P）から `totonou.: New Document` を実行します。初回保存はマップの保存ボタンまたは Ctrl / ⌘ + S で、保存先に `.json` または `.md` を指定します。矢印などMarkdownに保持できない情報がある場合はJSONを選んでください。
+1. **新規作成**　Ctrl + Shift + P（Macは ⌘ + Shift + P）でコマンドパレットを開き、`totonou.: New Document` を実行します。
+2. **編集**　中心の「無題」をダブルクリックして名前を付けます。「＋」で子項目を追加し、「Markdownへ」で原文とプレビューを確認できます。
+3. **保存**　保存ボタンまたは Ctrl + S（Macは ⌘ + S）で保存します。矢印や独自の追加情報を残す場合は、totonou.形式の `.json` を選んでください。
 
-PCでは Ctrl / ⌘ + Z で元に戻し、Ctrl / ⌘ + Shift + Z でやり直せます。スマホではマップの「⋯」に両操作があります。フッターの倍率を押すと100%に戻ります。
+既存の `.md` またはtotonou.形式の `.json` は、エディターのタブを右クリックし「エディターを再度開く」から **totonou.** を選びます。一般のJSONファイルは対象外です。Markdownにはマップ固有の矢印を保存できません。元の書式を維持できない変更は制限される場合があります。
 
-VS CodeではCtrl / ⌘ + Sで入力途中の内容も保存できます。復元できない下書きがある場合は、表示されたボタンで書き出せます。Markdown・OPMLでは保持できる情報に制限があります。
+![同じ文書のMarkdown原文とプレビュー / Markdown source and preview](https://raw.githubusercontent.com/chuta2323/totonou/main/docs/markdown.png)
 
-自分のサーバーではReleaseのPWA ZIPをHTTPSで静的配信できます。[IISの設定と開発手順](CONTRIBUTING.md)
+## Getting started in VS Code
+
+Requires VS Code 1.100.0 or later. To install manually, use **Extensions → … → Install from VSIX**.
+
+1. Run **totonou.: New Document** from the Command Palette. For an existing Markdown or totonou. JSON file, right-click its tab and choose **Reopen Editor With… → totonou.**
+2. Double-click a node to edit it. Use **+** to add a child. Choose **Markdownへ** to view the source and preview.
+3. Save with Ctrl + S or ⌘ + S. Choose totonou. JSON to keep cross-links and custom metadata. Arbitrary JSON files are unsupported. Some edits are restricted when the original Markdown formatting cannot be preserved.
+
+## ブラウザ版 / Web app
+
+[ブラウザで開く](https://chuta2323.github.io/totonou/) · [配布ファイル](https://github.com/chuta2323/totonou/releases/latest) · [IISの設定と開発手順](https://github.com/chuta2323/totonou/blob/main/CONTRIBUTING.md)
+
+ブラウザ版は固定配色です。編集中の文書をブラウザに自動保存し、初回読込後はオフラインでも利用できます。端末間で移す場合は「保存」でJSONを書き出してください。Markdown・OPML・SVG・PNGにも出力できます。スマホではダブルタップで編集し、「⋯」から元に戻す・やり直すを選べます。フッターの倍率を押すと等倍に戻ります。
+
+The web app uses its own colors and saves work in browser storage. Export JSON to back up a document or move it between devices. It does not automatically sync with VS Code.
+
+## サポート / Support
+
+[不具合報告 / Issues](https://github.com/chuta2323/totonou/issues) · [変更履歴 / Changelog](https://github.com/chuta2323/totonou/blob/main/CHANGELOG.md) · [プライバシー / Privacy](https://github.com/chuta2323/totonou/blob/main/PRIVACY.md) · [MIT License](https://github.com/chuta2323/totonou/blob/main/LICENSE)
