@@ -26,14 +26,10 @@ Requires VS Code 1.100.0 or later. To install manually, use **Extensions → …
 2. Double-click a node to edit it. Use **+** to add a child. Choose **Markdownへ** to view the source and preview.
 3. Save with Ctrl + S or ⌘ + S. Choose totonou. JSON to keep cross-links and custom metadata. Arbitrary JSON files are unsupported. Some edits are restricted when the original Markdown formatting cannot be preserved.
 
-## ブラウザ版 / Web app
+## プライバシー / Privacy
 
-[ブラウザで開く](https://chuta2323.github.io/totonou/) · [配布ファイル](https://github.com/chuta2323/totonou/releases/latest) · [IISの設定と開発手順](https://github.com/chuta2323/totonou/blob/main/CONTRIBUTING.md)
+文書はVS Codeの保存先で管理されます。拡張機能独自の利用状況の収集や、開発者への文書送信はありません。
 
-ブラウザ版は固定配色です。編集中の文書をブラウザに自動保存し、初回読込後はオフラインでも利用できます。端末間で移す場合は「保存」でJSONを書き出してください。Markdown・OPML・SVG・PNGにも出力できます。スマホではダブルタップで編集し、「⋯」から元に戻す・やり直すを選べます。フッターの倍率を押すと等倍に戻ります。
+Documents are stored through VS Code. This extension does not collect usage telemetry or send your documents to the developer.
 
-The web app uses its own colors and saves work in browser storage. Export JSON to back up a document or move it between devices. It does not automatically sync with VS Code.
-
----
-
-[変更履歴 / Changelog](https://github.com/chuta2323/totonou/blob/main/CHANGELOG.md) · [プライバシー / Privacy](https://github.com/chuta2323/totonou/blob/main/PRIVACY.md) · [MIT License](https://github.com/chuta2323/totonou/blob/main/LICENSE)
+MIT License

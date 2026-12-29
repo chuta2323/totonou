@@ -1,6 +1,6 @@
 {
   "name": "totonou-editor",
-  "version": "8.1.1",
+  "version": "8.1.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -32,7 +32,6 @@
   "categories": ["Visualization", "Other"],
   "keywords": ["mindmap", "mind map", "markdown", "json", "マインドマップ"],
   "icon": "dist/icons/icon-192.png",
-  "homepage": "https://github.com/chuta2323/totonou#readme",
   "publisher": "chuta2323",
   "main": "extension/extension.cjs",
   "engines": {
